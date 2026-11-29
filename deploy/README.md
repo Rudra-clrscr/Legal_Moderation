@@ -28,7 +28,7 @@ On the server:
 sudo git clone https://github.com/Rudra-clrscr/Legal_Moderation.git /opt/bonc-legal
 cd /opt/bonc-legal
 sudo cp deploy/.env.example deploy/.env
-sudo nano deploy/.env        # DOMAIN, CERTBOT_EMAIL, LEGAL_AUTH_* , LEGAL_CORS_ORIGINS (and APP_PORT if 8600 is taken)
+sudo nano deploy/.env        # DOMAIN, LEGAL_AUTH_*, LEGAL_CORS_ORIGINS, optional CERTBOT_EMAIL (and APP_PORT if 8600 is taken)
 sudo bash deploy/setup.sh
 ```
 
