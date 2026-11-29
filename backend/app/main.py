@@ -54,13 +54,16 @@ def create_app(
         if container is None:
             c.llm.close()  # stop the LLM worker process
 
+    s = settings or (container.settings if container else get_settings())
+    # Under a path of a shared domain (deploy URL_PREFIX, e.g. /legal), nginx strips the prefix and
+    # uvicorn's --root-path (UVICORN_ROOT_PATH) puts it back in the ASGI scope, so Swagger loads
+    # <prefix>/openapi.json and sends "Try it out" calls to <prefix>/api/...
     app = FastAPI(title="Legal Document Analysis API", version="0.1.0", lifespan=lifespan)
 
     @app.exception_handler(LegalBotError)
     async def handle_domain_error(_: Request, exc: LegalBotError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.to_dict()})
 
-    s = settings or (container.settings if container else get_settings())
     if s.cors_origin_list:
         # Browser frontends on other domains (the BONC admin site). The token travels in the
         # Authorization header, never a cookie, so credentials stay off. Preflight OPTIONS requests
@@ -80,8 +83,8 @@ def create_app(
         app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
     else:  # API-only server: the Swagger docs are the front page
         @app.get("/", include_in_schema=False)
-        async def to_docs() -> RedirectResponse:
-            return RedirectResponse("/docs")
+        async def to_docs(request: Request) -> RedirectResponse:
+            return RedirectResponse(request.scope.get("root_path", "").rstrip("/") + "/docs")
     return app
 
 

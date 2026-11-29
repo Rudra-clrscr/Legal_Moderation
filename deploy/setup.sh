@@ -36,6 +36,7 @@ VERIFY_URL="$(env_get LEGAL_AUTH_VERIFY_URL)"
 APP_PORT="$(env_get APP_PORT 8600)"
 MODEL="$(env_get OLLAMA_MODEL qwen2.5:3b)"
 MAX_MB="$(env_get LEGAL_MAX_UPLOAD_MB 50)"
+PREFIX="$(env_get URL_PREFIX)"; PREFIX="${PREFIX%/}"
 
 [[ -n "$DOMAIN" && "$DOMAIN" != "legal.example.com" ]] || die "Set DOMAIN in deploy/.env"
 # The email is optional: Let's Encrypt only uses it for expiry and security notices.
@@ -44,6 +45,7 @@ if [[ "$EMAIL" == *@example.com ]]; then EMAIL=""; fi
 [[ "$VERIFY_URL" == https://* && "$VERIFY_URL" != *bonc-api.example.com* ]] \
   || die "Set LEGAL_AUTH_VERIFY_URL in deploy/.env to the real BONC verify endpoint (https://...)"
 [[ "$APP_PORT" =~ ^[0-9]+$ ]] || die "APP_PORT must be a number"
+[[ -z "$PREFIX" || "$PREFIX" =~ ^(/[A-Za-z0-9._~-]+)+$ ]] || die "URL_PREFIX must look like /legal (or be empty)"
 
 say "Checking the server"
 . /etc/os-release
@@ -97,7 +99,72 @@ for i in $(seq 90); do
   echo -n "."; sleep 5
 done
 
+# nginx sites (other than BONC Legal's own) that answer for $DOMAIN.
+other_sites_for_domain() {
+  local dom_re="${DOMAIN//./[.]}"
+  grep -lsE "(^|[[:space:];{])server_name[^;]*[[:space:]]${dom_re}([[:space:]]|;)" \
+    /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v "/$SITE\$" || true
+}
+
+if [[ -n "$PREFIX" ]]; then
+  # --- Shared domain: BONC Legal under https://$DOMAIN$PREFIX/ on another app's nginx site -----
+  say "Adding BONC Legal under https://$DOMAIN$PREFIX/ (a path of an existing site)"
+  host_sites="$(other_sites_for_domain)"
+  [[ -n "$host_sites" ]] || die "No nginx site serves $DOMAIN yet. URL_PREFIX puts BONC Legal under a path of an existing site; leave URL_PREFIX empty to give BONC Legal its own site and certificate."
+  mkdir -p /etc/nginx/snippets
+  snippet=/etc/nginx/snippets/$SITE.conf
+  sed -e "s#__PREFIX__#$PREFIX#g" -e "s/__APP_PORT__/$APP_PORT/g" -e "s/__MAX_BODY__/$((MAX_MB + 5))m/g" \
+    "$REPO_DIR/deploy/nginx-bonc-legal-location.conf" > "$snippet"
+  if [[ -L "/etc/nginx/sites-enabled/$SITE" ]]; then
+    rm -f "/etc/nginx/sites-enabled/$SITE"   # BONC Legal's own site from a run without URL_PREFIX
+    echo "Removed BONC Legal's own nginx site (not used with URL_PREFIX)."
+  fi
+  if ! grep -qsE "^[[:space:]]*include[[:space:]]+(/etc/nginx/)?snippets/$SITE[.]conf;" /etc/nginx/sites-enabled/*; then
+    nginx -t && systemctl reload nginx
+    cat <<EOF
+
+One manual step left. Open the site that serves $DOMAIN:
+
+    sudo nano $(echo $host_sites | awk '{print $1}')
+
+Inside its HTTPS server block (the one with "listen 443 ssl" and "server_name $DOMAIN"),
+add this line next to the other "location" blocks:
+
+    include snippets/$SITE.conf;
+
+Then run:  sudo nginx -t && sudo systemctl reload nginx
+and re-run: sudo bash deploy/setup.sh   (to check it)
+EOF
+    exit 0
+  fi
+  nginx -t || die "nginx rejected the configuration. See the error above."
+  systemctl reload nginx
+  if curl -fsS --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN$PREFIX/api/health" >/dev/null; then
+    echo "https://$DOMAIN$PREFIX/api/health answers."
+  else
+    warn "https://$DOMAIN$PREFIX/api/health did not answer. Check that the include line is in the HTTPS (443) server block."
+  fi
+  say "Done"
+  cat <<EOF
+BONC Legal API is running at https://$DOMAIN$PREFIX/  (the rest of $DOMAIN is untouched)
+
+  Swagger docs:     https://$DOMAIN$PREFIX/docs   (use "Authorize" with a BONC admin token to try calls)
+  Health (public):  https://$DOMAIN$PREFIX/api/health
+  Every other $PREFIX/api call needs the header  Authorization: Bearer <BONC admin token>
+
+  Logs:     sudo docker compose -f deploy/docker-compose.yml logs -f app
+  Update:   sudo bash deploy/update.sh
+EOF
+  exit 0
+fi
+
 say "Adding the nginx site for $DOMAIN"
+# Another site already answering for $DOMAIN would get BONC Legal's certificate (certbot edits
+# whichever site holds the name), and nginx would ignore one of the two. Stop instead.
+others="$(other_sites_for_domain)"
+if [[ -n "$others" ]]; then
+  die "$DOMAIN is already served by another nginx site: $(echo $others). Either set URL_PREFIX=/legal in deploy/.env to put BONC Legal under a path of that domain, or give BONC Legal its own name (a new DNS A record) in DOMAIN."
+fi
 conf="/etc/nginx/sites-available/$SITE"
 if [[ -f "$conf" ]] && grep -q "ssl_certificate" "$conf"; then
   echo "Site already has HTTPS from an earlier run; leaving it as is."

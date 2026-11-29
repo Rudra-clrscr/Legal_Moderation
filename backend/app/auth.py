@@ -223,7 +223,10 @@ async def require_admin(
 ) -> dict[str, Any] | None:
     """Router dependency: the verified admin (``adminId``, ``role``, ``sessionId``), or None when off."""
     verifier: AdminVerifier | None = getattr(request.app.state, "admin_verifier", None)
-    if verifier is None or request.url.path in PUBLIC_API_PATHS:
+    path, prefix = request.url.path, request.scope.get("root_path", "")
+    if prefix and path.startswith(prefix + "/"):  # served under a path prefix (uvicorn --root-path)
+        path = path[len(prefix):]
+    if verifier is None or path in PUBLIC_API_PATHS:
         return None
     from bonc_auth.fastapi import FastAPIAdminGuard
 

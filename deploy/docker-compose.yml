@@ -37,6 +37,8 @@ services:
       LEGAL_OLLAMA_BASE_URL: http://ollama:11434
       LEGAL_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
       LEGAL_AUTH_VERIFY_URL: ${LEGAL_AUTH_VERIFY_URL:?Set LEGAL_AUTH_VERIFY_URL in deploy/.env (the BONC .NET verify-admin endpoint)}
+      # URL_PREFIX (e.g. /legal) when served under a path of a shared domain; nginx strips it, uvicorn adds it back.
+      UVICORN_ROOT_PATH: ${URL_PREFIX:-}
     ports:
       - "127.0.0.1:${APP_PORT:-8600}:8080"
     volumes:
