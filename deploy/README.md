@@ -1,6 +1,6 @@
-# Deploying BONC Legal on a Linux server
+# Deploying SVM Astra AI on a Linux server
 
-This sets up the BONC Legal **API** on one Ubuntu server (written for Ubuntu 24.04, CPU only, no GPU needed) behind HTTPS, with BONC admin sign-in. The server serves the API endpoints and their Swagger docs (`/docs`) only. The demo and profile web pages are not deployed, and `/` redirects to `/docs`.
+This sets up the SVM Astra AI **API** on one Ubuntu server (written for Ubuntu 24.04, CPU only, no GPU needed) behind HTTPS, with BONC admin sign-in. The server serves the API endpoints and their Swagger docs (`/docs`) only. The demo and profile web pages are not deployed, and `/` redirects to `/docs`.
 
 ```
 internet ──HTTPS──▶ nginx (:443, Let's Encrypt) ──▶ app container (127.0.0.1:8600) ──▶ ollama container (internal only)
@@ -44,16 +44,16 @@ The first document upload also downloads the SVM vision models (~3 GB) into the 
 
 ## Sharing a domain with another app
 
-If another app on the server already has an nginx site and certificate for your domain (e.g. the moderation API), BONC Legal can live under a path of it instead of needing its own name. Set this in `deploy/.env`:
+If another app on the server already has an nginx site and certificate for your domain (e.g. the moderation API), SVM Astra AI can live under a path of it instead of needing its own name. Set this in `deploy/.env`:
 
 ```
 DOMAIN=<the shared domain>
-URL_PREFIX=/legal
+URL_PREFIX=/svm
 ```
 
-Then run `sudo bash deploy/setup.sh`. BONC Legal is then at `https://<DOMAIN>/legal/docs` and `https://<DOMAIN>/legal/api/...`, and the other app keeps everything else. The script:
+Then run `sudo bash deploy/setup.sh`. SVM Astra AI is then at `https://<DOMAIN>/svm/docs` and `https://<DOMAIN>/svm/api/...`, and the other app keeps everything else. The script:
 
-- writes `/etc/nginx/snippets/bonc-legal.conf` (a `location /legal/` block that forwards to BONC Legal);
+- writes `/etc/nginx/snippets/bonc-legal.conf` (a `location /svm/` block that forwards to SVM Astra AI);
 - doesn't request a certificate (the other site's certificate covers the domain);
 - doesn't edit the other site. It prints the one line to add to that site's HTTPS (`listen 443`) server block yourself: `include snippets/bonc-legal.conf;`.
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Update BONC Legal to the latest main branch and restart it. Run from the repo root:
+# Update SVM Astra AI to the latest main branch and restart it. Run from the repo root:
 #   sudo bash deploy/update.sh
 # Uploaded documents and downloaded models live in Docker volumes and are kept.
 set -euo pipefail

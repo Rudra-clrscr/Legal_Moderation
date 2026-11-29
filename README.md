@@ -1,4 +1,6 @@
-# Legal Document Analysis Chatbot
+# SVM Astra AI
+
+BONC Astra AI - Structural Vision Model (SVM). This project was first called the Legal Document Analysis Chatbot.
 
 A local RAG backend that reads contracts (including scanned ones), answers questions, flags risks with
 validated citations, and produces map-reduce summaries. Everything runs on your machine: Marker OCR,

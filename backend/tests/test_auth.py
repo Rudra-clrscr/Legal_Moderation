@@ -230,7 +230,7 @@ def test_cors_lets_listed_frontends_call_the_api(env):  # noqa: F811
         assert client.get("/api/documents", headers={"Origin": "https://admin.example.com"}).status_code == 401
 
 
-# --- Served under a path of a shared domain (deploy URL_PREFIX -> uvicorn --root-path), e.g. /legal ---
+# --- Served under a path of a shared domain (deploy URL_PREFIX -> uvicorn --root-path), e.g. /svm ---
 
 def test_api_under_a_path_prefix(env):  # noqa: F811
     _, container = env
@@ -239,10 +239,10 @@ def test_api_under_a_path_prefix(env):  # noqa: F811
     app = create_app(container=container, admin_verifier=verifier)
 
     async def uvicorn_root_path(scope, receive, send):
-        """What `uvicorn --root-path /legal` does to each request nginx forwards (prefix stripped)."""
+        """What `uvicorn --root-path /svm` does to each request nginx forwards (prefix stripped)."""
         if scope["type"] == "http":
-            scope = {**scope, "root_path": "/legal", "path": "/legal" + scope["path"],
-                     "raw_path": b"/legal" + scope.get("raw_path", scope["path"].encode())}
+            scope = {**scope, "root_path": "/svm", "path": "/svm" + scope["path"],
+                     "raw_path": b"/svm" + scope.get("raw_path", scope["path"].encode())}
         await app(scope, receive, send)
 
     with TestClient(uvicorn_root_path) as client:
@@ -250,7 +250,7 @@ def test_api_under_a_path_prefix(env):  # noqa: F811
         assert client.get("/api/documents").status_code == 401
         assert client.get("/api/documents", headers=bearer("admin-token")).status_code == 200
         docs = client.get("/docs")
-        assert docs.status_code == 200 and "/legal/openapi.json" in docs.text
-        assert client.get("/openapi.json").json()["servers"] == [{"url": "/legal"}]   # "Try it out" -> /legal/api/...
-        assert client.get("/", follow_redirects=False).headers["location"] == "/legal/docs"
+        assert docs.status_code == 200 and "/svm/openapi.json" in docs.text
+        assert client.get("/openapi.json").json()["servers"] == [{"url": "/svm"}]   # "Try it out" -> /svm/api/...
+        assert client.get("/", follow_redirects=False).headers["location"] == "/svm/docs"
     assert verifier.tokens == ["admin-token"]

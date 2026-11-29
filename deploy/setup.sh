@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# First-time install of BONC Legal on an Ubuntu server (tested target: Ubuntu 24.04, CPU only).
+# First-time install of SVM Astra AI on an Ubuntu server (tested target: Ubuntu 24.04, CPU only).
 #
 #   sudo git clone https://github.com/Rudra-clrscr/Legal_Moderation.git /opt/bonc-legal
 #   cd /opt/bonc-legal && sudo cp deploy/.env.example deploy/.env && sudo nano deploy/.env
@@ -45,7 +45,7 @@ if [[ "$EMAIL" == *@example.com ]]; then EMAIL=""; fi
 [[ "$VERIFY_URL" == https://* && "$VERIFY_URL" != *bonc-api.example.com* ]] \
   || die "Set LEGAL_AUTH_VERIFY_URL in deploy/.env to the real BONC verify endpoint (https://...)"
 [[ "$APP_PORT" =~ ^[0-9]+$ ]] || die "APP_PORT must be a number"
-[[ -z "$PREFIX" || "$PREFIX" =~ ^(/[A-Za-z0-9._~-]+)+$ ]] || die "URL_PREFIX must look like /legal (or be empty)"
+[[ -z "$PREFIX" || "$PREFIX" =~ ^(/[A-Za-z0-9._~-]+)+$ ]] || die "URL_PREFIX must look like /svm (or be empty)"
 
 say "Checking the server"
 . /etc/os-release
@@ -63,7 +63,7 @@ port_owner() { ss -Hltnp "sport = :$1" 2>/dev/null | grep -o 'users:(("[^"]*"' |
 for p in 80 443; do
   owner="$(port_owner "$p")"
   if [[ -n "$owner" && "$owner" != nginx ]]; then
-    die "Port $p is used by '$owner', not nginx. This script only adds a site to nginx; put BONC Legal behind '$owner' by hand (proxy to 127.0.0.1:$APP_PORT) or move '$owner' behind nginx."
+    die "Port $p is used by '$owner', not nginx. This script only adds a site to nginx; put SVM Astra AI behind '$owner' by hand (proxy to 127.0.0.1:$APP_PORT) or move '$owner' behind nginx."
   fi
 done
 if ss -Hltn "sport = :$APP_PORT" | grep -q . && ! "${COMPOSE[@]}" ps --status running app 2>/dev/null | grep -q app; then
@@ -99,7 +99,7 @@ for i in $(seq 90); do
   echo -n "."; sleep 5
 done
 
-# nginx sites (other than BONC Legal's own) that answer for $DOMAIN.
+# nginx sites (other than SVM Astra AI's own) that answer for $DOMAIN.
 other_sites_for_domain() {
   local dom_re="${DOMAIN//./[.]}"
   grep -lsE "(^|[[:space:];{])server_name[^;]*[[:space:]]${dom_re}([[:space:]]|;)" \
@@ -107,17 +107,17 @@ other_sites_for_domain() {
 }
 
 if [[ -n "$PREFIX" ]]; then
-  # --- Shared domain: BONC Legal under https://$DOMAIN$PREFIX/ on another app's nginx site -----
-  say "Adding BONC Legal under https://$DOMAIN$PREFIX/ (a path of an existing site)"
+  # --- Shared domain: SVM Astra AI under https://$DOMAIN$PREFIX/ on another app's nginx site -----
+  say "Adding SVM Astra AI under https://$DOMAIN$PREFIX/ (a path of an existing site)"
   host_sites="$(other_sites_for_domain)"
-  [[ -n "$host_sites" ]] || die "No nginx site serves $DOMAIN yet. URL_PREFIX puts BONC Legal under a path of an existing site; leave URL_PREFIX empty to give BONC Legal its own site and certificate."
+  [[ -n "$host_sites" ]] || die "No nginx site serves $DOMAIN yet. URL_PREFIX puts SVM Astra AI under a path of an existing site; leave URL_PREFIX empty to give SVM Astra AI its own site and certificate."
   mkdir -p /etc/nginx/snippets
   snippet=/etc/nginx/snippets/$SITE.conf
   sed -e "s#__PREFIX__#$PREFIX#g" -e "s/__APP_PORT__/$APP_PORT/g" -e "s/__MAX_BODY__/$((MAX_MB + 5))m/g" \
     "$REPO_DIR/deploy/nginx-bonc-legal-location.conf" > "$snippet"
   if [[ -L "/etc/nginx/sites-enabled/$SITE" ]]; then
-    rm -f "/etc/nginx/sites-enabled/$SITE"   # BONC Legal's own site from a run without URL_PREFIX
-    echo "Removed BONC Legal's own nginx site (not used with URL_PREFIX)."
+    rm -f "/etc/nginx/sites-enabled/$SITE"   # SVM Astra AI's own site from a run without URL_PREFIX
+    echo "Removed SVM Astra AI's own nginx site (not used with URL_PREFIX)."
   fi
   if ! grep -qsE "^[[:space:]]*include[[:space:]]+(/etc/nginx/)?snippets/$SITE[.]conf;" /etc/nginx/sites-enabled/*; then
     nginx -t && systemctl reload nginx
@@ -152,7 +152,7 @@ EOF
   fi
   say "Done"
   cat <<EOF
-BONC Legal API is running at https://$DOMAIN$PREFIX/  (the rest of $DOMAIN is untouched)
+SVM Astra AI API is running at https://$DOMAIN$PREFIX/  (the rest of $DOMAIN is untouched)
 
   Swagger docs:     https://$DOMAIN$PREFIX/docs   (use "Authorize" with a BONC admin token to try calls)
   Health (public):  https://$DOMAIN$PREFIX/api/health
@@ -165,11 +165,11 @@ EOF
 fi
 
 say "Adding the nginx site for $DOMAIN"
-# Another site already answering for $DOMAIN would get BONC Legal's certificate (certbot edits
+# Another site already answering for $DOMAIN would get SVM Astra AI's certificate (certbot edits
 # whichever site holds the name), and nginx would ignore one of the two. Stop instead.
 others="$(other_sites_for_domain)"
 if [[ -n "$others" ]]; then
-  die "$DOMAIN is already served by another nginx site: $(echo $others). Either set URL_PREFIX=/legal in deploy/.env to put BONC Legal under a path of that domain, or give BONC Legal its own name (a new DNS A record) in DOMAIN."
+  die "$DOMAIN is already served by another nginx site: $(echo $others). Either set URL_PREFIX=/svm in deploy/.env to put SVM Astra AI under a path of that domain, or give SVM Astra AI its own name (a new DNS A record) in DOMAIN."
 fi
 conf="/etc/nginx/sites-available/$SITE"
 if [[ -f "$conf" ]] && grep -q "ssl_certificate" "$conf"; then
@@ -207,7 +207,7 @@ fi
 
 say "Done"
 cat <<EOF
-BONC Legal API is running at https://$DOMAIN
+SVM Astra AI API is running at https://$DOMAIN
 
   Swagger docs:     https://$DOMAIN/docs   (use "Authorize" with a BONC admin token to try calls)
   Health (public):  https://$DOMAIN/api/health
