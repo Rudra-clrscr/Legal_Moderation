@@ -38,7 +38,9 @@ MODEL="$(env_get OLLAMA_MODEL qwen2.5:3b)"
 MAX_MB="$(env_get LEGAL_MAX_UPLOAD_MB 50)"
 
 [[ -n "$DOMAIN" && "$DOMAIN" != "legal.example.com" ]] || die "Set DOMAIN in deploy/.env"
-[[ -n "$EMAIL" && "$EMAIL" != "admin@example.com" ]] || die "Set CERTBOT_EMAIL in deploy/.env"
+# The email is optional: Let's Encrypt only uses it for expiry and security notices.
+# Renewal is automatic either way. The example placeholder counts as "no email".
+if [[ "$EMAIL" == *@example.com ]]; then EMAIL=""; fi
 [[ "$VERIFY_URL" == https://* && "$VERIFY_URL" != *bonc-api.example.com* ]] \
   || die "Set LEGAL_AUTH_VERIFY_URL in deploy/.env to the real BONC verify endpoint (https://...)"
 [[ "$APP_PORT" =~ ^[0-9]+$ ]] || die "APP_PORT must be a number"
@@ -118,7 +120,13 @@ if [[ -z "$dns_ip" ]]; then
 elif [[ "$dns_ip" != "$server_ip" ]]; then
   warn "$DOMAIN points at $dns_ip, but this server's first address is $server_ip. If that's wrong, certbot will fail."
 fi
-certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$EMAIL" --redirect --keep-until-expiring
+if [[ -n "$EMAIL" ]]; then
+  email_args=(-m "$EMAIL")
+else
+  email_args=(--register-unsafely-without-email)
+  warn "No CERTBOT_EMAIL: no expiry notices will be sent. Renewal is still automatic."
+fi
+certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos "${email_args[@]}" --redirect --keep-until-expiring
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 'Nginx Full' >/dev/null && echo "Firewall (ufw): allowed HTTP and HTTPS."
