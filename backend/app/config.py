@@ -95,6 +95,19 @@ class Settings(BaseSettings):
     # resumes (and False here) use the same OCR chain as legal/normal documents.
     profile_prefer_text_layer: bool = True
 
+    # --- Web pages ------------------------------------------------------------
+    # The demo / profile pages in app/static. The server deploy turns them off: it serves only the
+    # API and its Swagger docs (/docs), and "/" redirects to /docs.
+    serve_ui: bool = True
+
+    # --- Sign-in (BONC admin tokens, verified by the BONC .NET backend; see app/auth.py) ---
+    # Unset = sign-in off (local development). Set it on any server reachable from outside.
+    auth_verify_url: str | None = None  # e.g. https://<bonc-api>/api/auth/verify-admin
+    auth_verify_method: Literal["GET", "POST"] = "GET"
+    auth_timeout_s: float = 5.0
+    # Extra headers for service-to-service auth with the verifier, as JSON: {"X-Api-Key": "..."}
+    auth_service_headers: dict[str, str] = Field(default_factory=dict)
+
     @property
     def documents_dir(self) -> Path:
         return self.data_dir / "documents"

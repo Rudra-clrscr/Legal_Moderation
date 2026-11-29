@@ -148,6 +148,14 @@ pytest
 
 The tests use stub LLM and vector-store implementations, so they don't need the models.
 
+### Deploy on a server
+
+[deploy/README.md](deploy/README.md) sets the API up on an Ubuntu server with Docker, Ollama (CPU), nginx and HTTPS: `sudo bash deploy/setup.sh`. The server serves the API and its Swagger docs (`/docs`) only. `LEGAL_SERVE_UI=false` turns off the web pages, and `/` then redirects to `/docs`.
+
+### Sign-in
+
+Set `LEGAL_AUTH_VERIFY_URL` to the BONC .NET verify-admin endpoint and every `/api` route except `/api/health` needs `Authorization: Bearer <BONC admin token>`, checked through [bonc-auth](https://github.com/Shreyansh2025/bonc-auth) (`app/auth.py`). In Swagger (`/docs`), use **Authorize** to send it. Unset (the default) = sign-in off, for local development only.
+
 ## How it works
 
 ### Ingestion (Phase A)

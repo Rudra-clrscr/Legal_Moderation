@@ -7,11 +7,12 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi import Depends, FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
+from app.auth import AdminVerifier, build_admin_verifier, require_admin
 from app.config import Settings, get_settings
 from app.container import Container, build_container
 from app.errors import LegalBotError
@@ -32,11 +33,16 @@ async def _warm_up(container: Container) -> None:
         logger.warning("LLM not loaded: %s", exc.message)
 
 
-def create_app(settings: Settings | None = None, container: Container | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    container: Container | None = None,
+    admin_verifier: AdminVerifier | None = None,
+) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         c = container or build_container(settings or get_settings())
         app.state.container = c
+        app.state.admin_verifier = admin_verifier or build_admin_verifier(c.settings)
         c.registry.recover_interrupted()
         warm_task = None
         if container is None and c.settings.llm_load_on_startup:
@@ -53,8 +59,15 @@ def create_app(settings: Settings | None = None, container: Container | None = N
     async def handle_domain_error(_: Request, exc: LegalBotError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.to_dict()})
 
-    app.include_router(router, prefix="/api")
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
+    # Every /api route except /api/health needs a BONC admin token when sign-in is on (app/auth.py).
+    app.include_router(router, prefix="/api", dependencies=[Depends(require_admin)])
+    serve_ui = (settings or (container.settings if container else get_settings())).serve_ui
+    if serve_ui and STATIC_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
+    else:  # API-only server: the Swagger docs are the front page
+        @app.get("/", include_in_schema=False)
+        async def to_docs() -> RedirectResponse:
+            return RedirectResponse("/docs")
     return app
 
 

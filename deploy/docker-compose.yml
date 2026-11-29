@@ -1,0 +1,55 @@
+# BONC Legal on a CPU Linux server. Run from the repo root through deploy/setup.sh or deploy/update.sh,
+# or by hand:  docker compose -f deploy/docker-compose.yml up -d --build
+# Settings come from deploy/.env (copy deploy/.env.example). Nothing here is reachable from the
+# internet directly: the app listens on 127.0.0.1 only and nginx (HTTPS) sits in front of it.
+# The server serves the API and its Swagger docs only (no web pages).
+name: bonc-legal
+
+services:
+  ollama:
+    # BONC Astra AI runs on Ollama (Qwen2.5, see backend/app/branding.py). No port is published:
+    # Ollama has no authentication, so only the app container can reach it.
+    image: ollama/ollama:${OLLAMA_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_MAX_LOADED_MODELS: "1"
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+
+  app:
+    build:
+      context: ../backend
+    image: bonc-legal:latest
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      LEGAL_SERVE_UI: "false"           # API + Swagger (/docs) only, no web pages
+      LEGAL_LLM_PROVIDER: ollama
+      LEGAL_OLLAMA_BASE_URL: http://ollama:11434
+      LEGAL_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      LEGAL_AUTH_VERIFY_URL: ${LEGAL_AUTH_VERIFY_URL:?Set LEGAL_AUTH_VERIFY_URL in deploy/.env (the BONC .NET verify-admin endpoint)}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8600}:8080"
+    volumes:
+      - data:/app/data            # uploaded documents, parse results, vector index
+      - cache:/home/app/.cache    # downloaded vision (SVM) and embedding models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+
+volumes:
+  ollama:
+  data:
+  cache:

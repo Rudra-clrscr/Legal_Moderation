@@ -14,10 +14,16 @@ opencv-python-headless>=4.9
 chromadb>=0.5.20
 sentence-transformers>=3.0
 
-# LLM inference. DirectML build for GPU acceleration on Windows (DirectX 12 on NVIDIA / AMD).
-# For CPU-only environments, swap to onnxruntime and onnxruntime-genai.
-onnxruntime-directml>=1.24.4
-onnxruntime-genai-directml>=0.13.1
+# ONNX LLM fallback (Ollama is the usual provider). Windows: DirectML build for GPU acceleration
+# (DirectX 12 on NVIDIA / AMD). Linux / macOS: CPU builds (DirectML wheels exist only for Windows).
+onnxruntime-directml>=1.24.4; sys_platform == "win32"
+onnxruntime-genai-directml>=0.13.1; sys_platform == "win32"
+onnxruntime>=1.20; sys_platform != "win32"
+onnxruntime-genai>=0.13.1; sys_platform != "win32"
+
+# API sign-in: BONC admin tokens verified by the BONC .NET backend (app/auth.py).
+# Pinned to a commit: the repo has no release tags yet.
+bonc-auth[fastapi] @ https://github.com/Shreyansh2025/bonc-auth/archive/1a314e3e6db9959bc9a1f47db7a15d8bded155e7.zip
 
 # Word (.doc/.docx) conversion through MS Word on Windows. LibreOffice (soffice on PATH) is used when present.
 pywin32>=306; sys_platform == "win32"
