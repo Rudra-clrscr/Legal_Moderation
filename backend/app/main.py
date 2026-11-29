@@ -55,10 +55,15 @@ def create_app(
             c.llm.close()  # stop the LLM worker process
 
     s = settings or (container.settings if container else get_settings())
-    # Under a path of a shared domain (deploy URL_PREFIX, e.g. /legal), nginx strips the prefix and
+    # Under a path of a shared domain (deploy URL_PREFIX, e.g. /svm), nginx strips the prefix and
     # uvicorn's --root-path (UVICORN_ROOT_PATH) puts it back in the ASGI scope, so Swagger loads
     # <prefix>/openapi.json and sends "Try it out" calls to <prefix>/api/...
-    app = FastAPI(title="Legal Document Analysis API", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title="SVM Astra AI",
+        description="BONC Astra AI - Structural Vision Model (SVM): reads documents (scanned ones too), answers questions about them, flags risks, writes summaries and fills profiles from resumes.",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
 
     @app.exception_handler(LegalBotError)
     async def handle_domain_error(_: Request, exc: LegalBotError) -> JSONResponse:
