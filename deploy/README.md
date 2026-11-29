@@ -17,7 +17,7 @@ internet ──HTTPS──▶ nginx (:443, Let's Encrypt) ──▶ app containe
 |---|---|
 | Server | Ubuntu 22.04/24.04 with root (sudo). **About 7 GB of free RAM**, 4+ CPU cores, 20 GB free disk |
 | Domain | A DNS **A record** (e.g. `legal.yourcompany.com`) pointing at the server's IP. Let's Encrypt needs it before setup |
-| Sign-in endpoint | The BONC .NET **verify-admin** URL (HTTPS) from the .NET team. Also ask whether it needs a service key. See [Sign-in](#sign-in) |
+| Sign-in endpoint | The BONC .NET URL that checks tokens (HTTPS): `getUserDetail` or a verify-admin endpoint. See [Sign-in](#sign-in) |
 | Ports | 80 and 443 free, or already used by nginx. If another web server (Apache, Caddy) owns them, the script stops and tells you |
 
 ## First install
@@ -28,7 +28,7 @@ On the server:
 sudo git clone https://github.com/Rudra-clrscr/Legal_Moderation.git /opt/bonc-legal
 cd /opt/bonc-legal
 sudo cp deploy/.env.example deploy/.env
-sudo nano deploy/.env        # DOMAIN, CERTBOT_EMAIL, LEGAL_AUTH_VERIFY_URL (and APP_PORT if 8600 is taken)
+sudo nano deploy/.env        # DOMAIN, CERTBOT_EMAIL, LEGAL_AUTH_* , LEGAL_CORS_ORIGINS (and APP_PORT if 8600 is taken)
 sudo bash deploy/setup.sh
 ```
 
@@ -44,24 +44,26 @@ The first document upload also downloads the SVM vision models (~3 GB) into the 
 
 ## Sign-in
 
-Sign-in uses [bonc-auth](https://github.com/Shreyansh2025/bonc-auth). This app has no login of its own: the BONC .NET backend issues the admin token, and the app checks it on every request.
+This app has no login of its own. Users sign in on BONC (the .NET backend, `POST /api/userService/login`) and send the `AuthToken` from that response as `Authorization: Bearer <token>`. The app checks the token with .NET at `LEGAL_AUTH_VERIFY_URL` on each request. `LEGAL_AUTH_STYLE` sets how:
 
-- Every `/api/...` request needs `Authorization: Bearer <BONC admin token>`. The app sends the token to `LEGAL_AUTH_VERIFY_URL`:
-  - **200**: allowed.
-  - **401**: invalid, expired or logged-out session.
-  - **403**: signed in, but not an admin.
-  - **No answer** (verifier unreachable): the app returns **503** and blocks access.
+- **`user-detail`** (what BONC staging uses). The app calls .NET's existing `GET /api/userService/getUserDetail?userRowId=<the token's UserRowId>` with the token. It lets the request in only if the record returned is the **same user**, is active, and has one of `LEGAL_AUTH_ADMIN_ROLES` (default `Admin,SuperAdmin`) in `UserRoles`.
+- **`verify-admin`**. A purpose-built .NET endpoint, called through [bonc-auth](https://github.com/Shreyansh2025/bonc-auth), that answers `200 {adminId, role, sessionId}`, `401` or `403`.
+
+Either way:
+
+| Answer | Meaning |
+|---|---|
+| **401** | Missing, invalid, expired or signed-out token, or a deactivated account |
+| **403** | Signed in, but not an admin |
+| **503** | .NET unreachable, or an unexpected answer. The app blocks access; it never lets a request through |
+
+An accepted token is trusted for `LEGAL_AUTH_CACHE_SECONDS` (default 60) before .NET is asked again, so signing out of BONC takes up to a minute to reach this API.
+
 - `/api/health`, `/docs`, `/redoc` and `/openapi.json` are public. They describe the API but return no data.
-- **Swagger:** open `https://<DOMAIN>/docs`, click **Authorize**, paste a BONC admin token, then use **Try it out** on any endpoint.
-- **API clients** (the BONC frontend, other services) send the token as `Authorization: Bearer <token>`. A browser frontend on another domain also needs CORS, which is not set up yet. Ask if you need it.
+- **Swagger:** open `https://<DOMAIN>/docs`, click **Authorize**, paste a BONC admin `AuthToken`, then use **Try it out**.
+- **Browser frontends on another domain** (the BONC admin site) need their origin in `LEGAL_CORS_ORIGINS`, e.g. `https://admin.example.com,https://stageadmin.example.com`. Calls from servers (the .NET backend) don't need CORS.
 
-Confirm with the BONC .NET team that the verify endpoint behaves as the bonc-auth README describes (`GET`, response containing `adminId`). If it needs a service key, add it to `deploy/.env`:
-
-```
-LEGAL_AUTH_SERVICE_HEADERS='{"X-Api-Key": "the-key"}'
-```
-
-Then run `sudo docker compose -f deploy/docker-compose.yml up -d app`.
+After changing any of these in `deploy/.env`, run `sudo docker compose -f deploy/docker-compose.yml up -d app`.
 
 ## Day to day
 
@@ -81,6 +83,6 @@ The certificate renews automatically (certbot's systemd timer). Containers resta
 ## Troubleshooting
 
 - **`LLM not loaded` in the logs / chat returns 503.** Check that Ollama has the model: `sudo docker compose -f deploy/docker-compose.yml exec ollama ollama list`.
-- **Everything returns 503 "Authentication service unavailable".** The app can't reach `LEGAL_AUTH_VERIFY_URL`. Test it from the server: `curl -i -H "Authorization: Bearer <token>" <url>`.
+- **Everything returns 503 "Authentication service unavailable".** The app can't reach `LEGAL_AUTH_VERIFY_URL`, or .NET answered something unexpected (the reason is in the app logs). Test it from the server: `curl -i -H "Authorization: Bearer <token>" "<url>?userRowId=<id>"`. Check `LEGAL_AUTH_STYLE` matches the endpoint.
 - **Out of memory / the container restarts during large PDFs.** The server needs more free RAM, or a swap file (`fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile`, plus an `/etc/fstab` line).
 - **Slow answers.** Generation runs on the CPU: resume autofill takes about 1.5 minutes, and the first fields appear after ~10 s. More CPU cores help; more RAM alone does not.
