@@ -16,7 +16,7 @@ internet ──HTTPS──▶ nginx (:443, Let's Encrypt) ──▶ app containe
 | | |
 |---|---|
 | Server | Ubuntu 22.04/24.04 with root (sudo). **About 7 GB of free RAM**, 4+ CPU cores, 20 GB free disk |
-| Domain | A DNS **A record** (e.g. `legal.yourcompany.com`) pointing at the server's IP. Let's Encrypt needs it before setup |
+| Domain | A DNS **A record** (e.g. `legal.yourcompany.com`) pointing at the server's IP, used by **no other site** on the server. Let's Encrypt needs it before setup |
 | Sign-in endpoint | The BONC .NET URL that checks tokens (HTTPS): `getUserDetail` or a verify-admin endpoint. See [Sign-in](#sign-in) |
 | Ports | 80 and 443 free, or already used by nginx. If another web server (Apache, Caddy) owns them, the script stops and tells you |
 

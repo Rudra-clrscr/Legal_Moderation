@@ -98,6 +98,13 @@ for i in $(seq 90); do
 done
 
 say "Adding the nginx site for $DOMAIN"
+# Another site already answering for $DOMAIN would get BONC Legal's certificate (certbot edits
+# whichever site holds the name), and nginx would ignore one of the two. Stop instead.
+dom_re="${DOMAIN//./[.]}"
+others="$(grep -lsE "(^|[[:space:];{])server_name[^;]*[[:space:]]${dom_re}([[:space:]]|;)" /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v "/$SITE\$" || true)"
+if [[ -n "$others" ]]; then
+  die "$DOMAIN is already served by another nginx site: $(echo $others). Give BONC Legal its own name (a new DNS A record) in DOMAIN; this script will not share or take over another site's domain."
+fi
 conf="/etc/nginx/sites-available/$SITE"
 if [[ -f "$conf" ]] && grep -q "ssl_certificate" "$conf"; then
   echo "Site already has HTTPS from an earlier run; leaving it as is."
