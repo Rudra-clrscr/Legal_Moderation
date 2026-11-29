@@ -1,0 +1,10 @@
+# Only the API code and the requirements files go into the image (no web pages: the server is API-only).
+.venv/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.env
+data/
+models/
+tests/
+app/static/

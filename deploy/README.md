@@ -1,0 +1,86 @@
+# Deploying BONC Legal on a Linux server
+
+This sets up the BONC Legal **API** on one Ubuntu server (written for Ubuntu 24.04, CPU only, no GPU needed) behind HTTPS, with BONC admin sign-in. The server serves the API endpoints and their Swagger docs (`/docs`) only. The demo and profile web pages are not deployed, and `/` redirects to `/docs`.
+
+```
+internet ──HTTPS──▶ nginx (:443, Let's Encrypt) ──▶ app container (127.0.0.1:8600) ──▶ ollama container (internal only)
+```
+
+- **app**: the FastAPI API with Swagger docs (`backend/Dockerfile`). It includes the Structural Vision Model (SVM) document reader and LibreOffice for `.doc`/`.docx` files.
+- **ollama**: runs BONC Astra AI. It has no published port, so only the app can reach it.
+- **nginx**: the server's existing nginx, or a new one. The script adds one site and leaves other sites alone.
+- **Data**: uploaded documents, the search index and downloaded models live in Docker volumes (`bonc-legal_data`, `bonc-legal_cache`, `bonc-legal_ollama`). Updates keep them.
+
+## What you need first
+
+| | |
+|---|---|
+| Server | Ubuntu 22.04/24.04 with root (sudo). **About 7 GB of free RAM**, 4+ CPU cores, 20 GB free disk |
+| Domain | A DNS **A record** (e.g. `legal.yourcompany.com`) pointing at the server's IP. Let's Encrypt needs it before setup |
+| Sign-in endpoint | The BONC .NET **verify-admin** URL (HTTPS) from the .NET team. Also ask whether it needs a service key. See [Sign-in](#sign-in) |
+| Ports | 80 and 443 free, or already used by nginx. If another web server (Apache, Caddy) owns them, the script stops and tells you |
+
+## First install
+
+On the server:
+
+```bash
+sudo git clone https://github.com/Rudra-clrscr/Legal_Moderation.git /opt/bonc-legal
+cd /opt/bonc-legal
+sudo cp deploy/.env.example deploy/.env
+sudo nano deploy/.env        # DOMAIN, CERTBOT_EMAIL, LEGAL_AUTH_VERIFY_URL (and APP_PORT if 8600 is taken)
+sudo bash deploy/setup.sh
+```
+
+`setup.sh` does the following, and is safe to re-run:
+
+1. Checks free RAM, disk, and who uses ports 80/443 and `APP_PORT`.
+2. Installs Docker, nginx and certbot if they are missing.
+3. Starts Ollama and pulls the model (~2 GB).
+4. Builds and starts the app. The first build downloads ~3 GB and can take 10–20 minutes.
+5. Adds the nginx site, gets the certificate and turns on the HTTP → HTTPS redirect.
+
+The first document upload also downloads the SVM vision models (~3 GB) into the cache volume, so it is slow once.
+
+## Sign-in
+
+Sign-in uses [bonc-auth](https://github.com/Shreyansh2025/bonc-auth). This app has no login of its own: the BONC .NET backend issues the admin token, and the app checks it on every request.
+
+- Every `/api/...` request needs `Authorization: Bearer <BONC admin token>`. The app sends the token to `LEGAL_AUTH_VERIFY_URL`:
+  - **200**: allowed.
+  - **401**: invalid, expired or logged-out session.
+  - **403**: signed in, but not an admin.
+  - **No answer** (verifier unreachable): the app returns **503** and blocks access.
+- `/api/health`, `/docs`, `/redoc` and `/openapi.json` are public. They describe the API but return no data.
+- **Swagger:** open `https://<DOMAIN>/docs`, click **Authorize**, paste a BONC admin token, then use **Try it out** on any endpoint.
+- **API clients** (the BONC frontend, other services) send the token as `Authorization: Bearer <token>`. A browser frontend on another domain also needs CORS, which is not set up yet. Ask if you need it.
+
+Confirm with the BONC .NET team that the verify endpoint behaves as the bonc-auth README describes (`GET`, response containing `adminId`). If it needs a service key, add it to `deploy/.env`:
+
+```
+LEGAL_AUTH_SERVICE_HEADERS='{"X-Api-Key": "the-key"}'
+```
+
+Then run `sudo docker compose -f deploy/docker-compose.yml up -d app`.
+
+## Day to day
+
+Run these from `/opt/bonc-legal`:
+
+| Task | Command |
+|---|---|
+| Update to the latest `main` | `sudo bash deploy/update.sh` |
+| Follow the app logs | `sudo docker compose -f deploy/docker-compose.yml logs -f app` |
+| Restart | `sudo docker compose -f deploy/docker-compose.yml restart app` |
+| Status | `sudo docker compose -f deploy/docker-compose.yml ps` |
+| Stop everything | `sudo docker compose -f deploy/docker-compose.yml down` (keeps the data volumes) |
+| Back up documents | `sudo docker run --rm -v bonc-legal_data:/d -v "$PWD":/b alpine tar czf /b/bonc-data-$(date +%F).tgz -C /d .` |
+
+The certificate renews automatically (certbot's systemd timer). Containers restart on their own after a reboot.
+
+## Troubleshooting
+
+- **`LLM not loaded` in the logs / chat returns 503.** Check that Ollama has the model: `sudo docker compose -f deploy/docker-compose.yml exec ollama ollama list`.
+- **Everything returns 503 "Authentication service unavailable".** The app can't reach `LEGAL_AUTH_VERIFY_URL`. Test it from the server: `curl -i -H "Authorization: Bearer <token>" <url>`.
+- **Out of memory / the container restarts during large PDFs.** The server needs more free RAM, or a swap file (`fallocate -l 8G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile`, plus an `/etc/fstab` line).
+- **Slow answers.** Generation runs on the CPU: resume autofill takes about 1.5 minutes, and the first fields appear after ~10 s. More CPU cores help; more RAM alone does not.
