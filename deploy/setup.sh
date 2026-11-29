@@ -139,7 +139,13 @@ EOF
   fi
   nginx -t || die "nginx rejected the configuration. See the error above."
   systemctl reload nginx
-  if curl -fsS --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN$PREFIX/api/health" >/dev/null; then
+  # A reload is graceful: old nginx workers answer for a moment, so give it a few tries.
+  ok=""
+  for _ in $(seq 10); do
+    if curl -fsS --max-time 15 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN$PREFIX/api/health" >/dev/null 2>&1; then ok=1; break; fi
+    sleep 1
+  done
+  if [[ -n "$ok" ]]; then
     echo "https://$DOMAIN$PREFIX/api/health answers."
   else
     warn "https://$DOMAIN$PREFIX/api/health did not answer. Check that the include line is in the HTTPS (443) server block."
