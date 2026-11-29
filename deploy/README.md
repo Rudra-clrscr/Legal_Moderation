@@ -16,7 +16,7 @@ internet ──HTTPS──▶ nginx (:443, Let's Encrypt) ──▶ app containe
 | | |
 |---|---|
 | Server | Ubuntu 22.04/24.04 with root (sudo). **About 7 GB of free RAM**, 4+ CPU cores, 20 GB free disk |
-| Domain | A DNS **A record** (e.g. `legal.yourcompany.com`) pointing at the server's IP, used by **no other site** on the server. Let's Encrypt needs it before setup |
+| Domain | A DNS **A record** (e.g. `legal.yourcompany.com`) pointing at the server's IP, used by **no other site** on the server. Let's Encrypt needs it before setup. Or share another app's domain under a path: see [Sharing a domain](#sharing-a-domain-with-another-app) |
 | Sign-in endpoint | The BONC .NET URL that checks tokens (HTTPS): `getUserDetail` or a verify-admin endpoint. See [Sign-in](#sign-in) |
 | Ports | 80 and 443 free, or already used by nginx. If another web server (Apache, Caddy) owns them, the script stops and tells you |
 
@@ -41,6 +41,23 @@ sudo bash deploy/setup.sh
 5. Adds the nginx site, gets the certificate and turns on the HTTP → HTTPS redirect.
 
 The first document upload also downloads the SVM vision models (~3 GB) into the cache volume, so it is slow once.
+
+## Sharing a domain with another app
+
+If another app on the server already has an nginx site and certificate for your domain (e.g. the moderation API), BONC Legal can live under a path of it instead of needing its own name. Set this in `deploy/.env`:
+
+```
+DOMAIN=<the shared domain>
+URL_PREFIX=/legal
+```
+
+Then run `sudo bash deploy/setup.sh`. BONC Legal is then at `https://<DOMAIN>/legal/docs` and `https://<DOMAIN>/legal/api/...`, and the other app keeps everything else. The script:
+
+- writes `/etc/nginx/snippets/bonc-legal.conf` (a `location /legal/` block that forwards to BONC Legal);
+- doesn't request a certificate (the other site's certificate covers the domain);
+- doesn't edit the other site. It prints the one line to add to that site's HTTPS (`listen 443`) server block yourself: `include snippets/bonc-legal.conf;`.
+
+After adding the line, run `sudo nginx -t && sudo systemctl reload nginx`, then run `setup.sh` again to check it.
 
 ## Sign-in
 
