@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -59,10 +60,23 @@ def create_app(
     async def handle_domain_error(_: Request, exc: LegalBotError) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content={"error": exc.to_dict()})
 
+    s = settings or (container.settings if container else get_settings())
+    if s.cors_origin_list:
+        # Browser frontends on other domains (the BONC admin site). The token travels in the
+        # Authorization header, never a cookie, so credentials stay off. Preflight OPTIONS requests
+        # are answered here, before the sign-in check.
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=s.cors_origin_list,
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=["Authorization", "Content-Type"],
+            allow_credentials=False,
+            max_age=600,
+        )
+
     # Every /api route except /api/health needs a BONC admin token when sign-in is on (app/auth.py).
     app.include_router(router, prefix="/api", dependencies=[Depends(require_admin)])
-    serve_ui = (settings or (container.settings if container else get_settings())).serve_ui
-    if serve_ui and STATIC_DIR.is_dir():
+    if s.serve_ui and STATIC_DIR.is_dir():
         app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
     else:  # API-only server: the Swagger docs are the front page
         @app.get("/", include_in_schema=False)

@@ -154,7 +154,7 @@ The tests use stub LLM and vector-store implementations, so they don't need the 
 
 ### Sign-in
 
-Set `LEGAL_AUTH_VERIFY_URL` to the BONC .NET verify-admin endpoint and every `/api` route except `/api/health` needs `Authorization: Bearer <BONC admin token>`, checked through [bonc-auth](https://github.com/Shreyansh2025/bonc-auth) (`app/auth.py`). In Swagger (`/docs`), use **Authorize** to send it. Unset (the default) = sign-in off, for local development only.
+Set `LEGAL_AUTH_VERIFY_URL` and every `/api` route except `/api/health` needs `Authorization: Bearer <BONC token>`, checked with the BONC .NET backend (`app/auth.py`). `LEGAL_AUTH_STYLE=user-detail` uses .NET's existing `getUserDetail` and lets in only active users with one of `LEGAL_AUTH_ADMIN_ROLES`. `verify-admin` (the default) uses a purpose-built verifier through [bonc-auth](https://github.com/Shreyansh2025/bonc-auth). In Swagger (`/docs`), use **Authorize** to send the token. `LEGAL_CORS_ORIGINS` lists browser frontends on other domains. Unset `LEGAL_AUTH_VERIFY_URL` (the default) = sign-in off, for local development only. Details: [deploy/README.md](deploy/README.md#sign-in).
 
 ## How it works
 

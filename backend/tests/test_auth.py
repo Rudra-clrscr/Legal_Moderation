@@ -4,7 +4,13 @@ token) and the API-only mode the server deploy uses (no web pages, Swagger at /d
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth import build_admin_verifier
+import asyncio
+import base64
+import json
+
+import httpx
+
+from app.auth import CachedVerifier, UserDetailAuth, build_admin_verifier
 from app.config import Settings
 from app.main import create_app
 from bonc_auth import AuthServiceUnavailable, Forbidden, InvalidToken
@@ -72,7 +78,7 @@ def test_server_serves_only_the_api_and_swagger(server_env):
     # Swagger's "Authorize" button sends the BONC token as a Bearer header.
     schema = client.get("/openapi.json").json()
     assert schema["components"]["securitySchemes"]["BONC admin token"] == {
-        "type": "http", "scheme": "bearer", "description": "BONC admin access token issued by the BONC .NET backend.",
+        "type": "http", "scheme": "bearer", "description": "BONC admin access token (the AuthToken from the BONC .NET sign-in).",
     }
     assert verifier.tokens == []
 
@@ -86,8 +92,139 @@ def test_verifier_is_built_from_settings():
     verifier = build_admin_verifier(Settings(
         auth_verify_url="https://bonc.example/api/auth/verify-admin",
         auth_service_headers={"X-Api-Key": "k"},
+        auth_cache_seconds=0,
     ))
     assert verifier.verify_url == "https://bonc.example/api/auth/verify-admin"
     assert verifier.service_headers == {"X-Api-Key": "k"}
     with pytest.raises(ValueError):  # bonc-auth refuses plain HTTP to a remote verifier
         build_admin_verifier(Settings(auth_verify_url="http://bonc.example/verify"))
+
+
+# --- user-detail style: .NET's existing getUserDetail, roles checked here -------------------------
+
+USER_DETAIL_URL = "https://bonc.example/api/userService/getUserDetail"
+
+
+def jwt(claims):
+    """An unsigned JWT-shaped token (.NET checks signatures; this service only reads the claims)."""
+    def part(obj):
+        return base64.urlsafe_b64encode(json.dumps(obj).encode()).rstrip(b"=").decode()
+    return f"{part({'alg': 'HS256'})}.{part(claims)}.sig"
+
+
+def fake_dotnet(records, status=200, calls=None):
+    """getUserDetail as .NET answers it: {Success, Data} for the userRowId asked about."""
+    def handler(request: httpx.Request):
+        if calls is not None:
+            calls.append(request)
+        if status != 200:
+            return httpx.Response(status)
+        rid = request.url.params["userRowId"]
+        return httpx.Response(200, json={"Success": True, "Message": "", "Data": records.get(rid, {"UserRowId": rid})})
+    return httpx.MockTransport(handler)
+
+
+def user_detail(records, status=200, calls=None):
+    return UserDetailAuth(USER_DETAIL_URL, admin_roles=["Admin", "SuperAdmin"],
+                          transport=fake_dotnet(records, status, calls))
+
+
+def verify(verifier, token):
+    return asyncio.run(verifier.verify_async(token))
+
+
+def test_user_detail_lets_in_an_active_admin():
+    calls = []
+    v = user_detail({"u-1": {"UserRowId": "U-1", "IsActive": True, "UserRoles": "Basic, superadmin"}}, calls=calls)
+    token = jwt({"UserRowId": "u-1"})
+    assert verify(v, token) == {"adminId": "U-1", "role": "SuperAdmin", "sessionId": None}
+    req = calls[0]
+    assert req.url.params["userRowId"] == "u-1"
+    assert req.headers["Authorization"] == f"Bearer {token}"
+
+
+def test_user_detail_refusals_fail_closed():
+    records = {
+        "basic": {"UserRowId": "basic", "IsActive": True, "UserRoles": "Basic"},
+        "off": {"UserRowId": "off", "IsActive": False, "UserRoles": "Admin"},
+        "other": {"UserRowId": "someone-else", "UserRoles": "Admin"},
+    }
+    v = user_detail(records)
+    with pytest.raises(Forbidden):
+        verify(v, jwt({"UserRowId": "basic"}))           # signed in, not an admin -> 403
+    with pytest.raises(InvalidToken):
+        verify(v, jwt({"UserRowId": "off"}))             # deactivated -> 401
+    with pytest.raises(AuthServiceUnavailable):
+        verify(v, jwt({"UserRowId": "other"}))           # record for a different user -> 503
+    for token in ("not-a-jwt", jwt({"sub": "x"})):
+        with pytest.raises(InvalidToken):                # no UserRowId claim -> 401, .NET not asked
+            verify(v, token)
+    with pytest.raises(InvalidToken):
+        verify(user_detail({}, status=401), jwt({"UserRowId": "x"}))
+    with pytest.raises(AuthServiceUnavailable):
+        verify(user_detail({}, status=500), jwt({"UserRowId": "x"}))
+
+    def success_false(_):
+        return httpx.Response(200, json={"Success": False, "Message": "nope", "Data": None})
+    v2 = UserDetailAuth(USER_DETAIL_URL, admin_roles=["Admin"], transport=httpx.MockTransport(success_false))
+    with pytest.raises(AuthServiceUnavailable):
+        verify(v2, jwt({"UserRowId": "x"}))
+
+
+def test_cache_keeps_only_acceptances():
+    calls = []
+    now = [0.0]
+    records = {"a": {"UserRowId": "a", "UserRoles": "Admin"}, "b": {"UserRowId": "b", "UserRoles": "Basic"}}
+    v = CachedVerifier(user_detail(records, calls=calls), ttl=60, clock=lambda: now[0])
+    admin, basic = jwt({"UserRowId": "a"}), jwt({"UserRowId": "b"})
+    verify(v, admin); verify(v, admin)
+    assert len(calls) == 1
+    for _ in range(2):
+        with pytest.raises(Forbidden):
+            verify(v, basic)
+    assert len(calls) == 3                      # refusals are asked again every time
+    now[0] = 61
+    verify(v, admin)
+    assert len(calls) == 4                      # expired -> asked again
+
+
+def test_user_detail_style_from_settings():
+    v = build_admin_verifier(Settings(auth_verify_url=USER_DETAIL_URL, auth_style="User-Detail",
+                                      auth_admin_roles="Admin, SuperAdmin"))
+    assert isinstance(v, CachedVerifier) and v.ttl == 60
+    assert isinstance(v.inner, UserDetailAuth) and set(v.inner.admin_roles.values()) == {"Admin", "SuperAdmin"}
+    with pytest.raises(ValueError):
+        build_admin_verifier(Settings(auth_verify_url=USER_DETAIL_URL, auth_style="user-detail", auth_admin_roles=" , "))
+
+
+# --- CORS for the BONC admin frontend ------------------------------------------------------------
+
+def test_cors_origins_are_exact():
+    s = Settings(cors_origins="https://admin.example.com/, https://stage.example.com,http://localhost:5173")
+    assert s.cors_origin_list == ["https://admin.example.com", "https://stage.example.com", "http://localhost:5173"]
+    assert Settings().cors_origin_list == []
+    for bad in ("*", "https://*.example.com", "admin.example.com", "https://admin.example.com/login"):
+        with pytest.raises(ValueError):
+            Settings(cors_origins=bad)
+
+
+def test_cors_lets_listed_frontends_call_the_api(env):  # noqa: F811
+    _, container = env
+    container.settings.serve_ui = False
+    container.settings.cors_origins = "https://admin.example.com"
+    verifier = FakeVerifier()
+    with TestClient(create_app(container=container, admin_verifier=verifier)) as client:
+        pre = client.options("/api/documents", headers={
+            "Origin": "https://admin.example.com",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        })
+        assert pre.status_code == 200                                     # preflight needs no token
+        assert pre.headers["access-control-allow-origin"] == "https://admin.example.com"
+        assert "authorization" in pre.headers["access-control-allow-headers"].lower()
+        assert "access-control-allow-credentials" not in pre.headers
+        ok = client.get("/api/documents", headers={**bearer("admin-token"), "Origin": "https://admin.example.com"})
+        assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == "https://admin.example.com"
+        other = client.get("/api/documents", headers={**bearer("admin-token"), "Origin": "https://evil.example"})
+        assert "access-control-allow-origin" not in other.headers
+        assert client.get("/api/documents", headers={"Origin": "https://admin.example.com"}).status_code == 401

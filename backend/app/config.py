@@ -102,11 +102,49 @@ class Settings(BaseSettings):
 
     # --- Sign-in (BONC admin tokens, verified by the BONC .NET backend; see app/auth.py) ---
     # Unset = sign-in off (local development). Set it on any server reachable from outside.
-    auth_verify_url: str | None = None  # e.g. https://<bonc-api>/api/auth/verify-admin
-    auth_verify_method: Literal["GET", "POST"] = "GET"
+    auth_verify_url: str | None = None  # e.g. https://<bonc-api>/api/userService/getUserDetail
+    # verify-admin = purpose-built .NET verifier (bonc-auth contract: {adminId, role, sessionId});
+    # user-detail  = .NET's existing getUserDetail, roles checked here (what BONC staging uses).
+    auth_style: Literal["verify-admin", "user-detail"] = "verify-admin"
+    auth_admin_roles: str = "Admin,SuperAdmin"  # user-detail: comma-separated roles that count as admin
+    auth_cache_seconds: float = 60.0  # trust an accepted token this long before asking .NET again (0 = every call)
+    auth_verify_method: Literal["GET", "POST"] = "GET"  # verify-admin only
     auth_timeout_s: float = 5.0
     # Extra headers for service-to-service auth with the verifier, as JSON: {"X-Api-Key": "..."}
     auth_service_headers: dict[str, str] = Field(default_factory=dict)
+
+    # --- CORS (browser frontends on other domains, e.g. the BONC admin site) ---------------------
+    # Comma-separated exact origins (scheme://host[:port], no path, no wildcard). Empty = no CORS;
+    # server-to-server calls (the .NET backend) never need it.
+    cors_origins: str = ""
+
+    @field_validator("auth_style", mode="before")
+    @classmethod
+    def _normalise_auth_style(cls, v: object) -> object:
+        return v.strip().lower() if isinstance(v, str) else v
+
+    @field_validator("cors_origins")
+    @classmethod
+    def _check_cors_origins(cls, v: str) -> str:
+        out: list[str] = []
+        for part in v.split(","):
+            origin = part.strip().rstrip("/")
+            if not origin:
+                continue
+            if "*" in origin or "://" not in origin:
+                raise ValueError(f"LEGAL_CORS_ORIGINS: {part.strip()!r} is not an exact origin like https://admin.example.com")
+            if "/" in origin.split("://", 1)[1]:
+                raise ValueError(f"LEGAL_CORS_ORIGINS: {part.strip()!r} has a path; give the origin only")
+            out.append(origin)
+        return ",".join(dict.fromkeys(out))
+
+    @property
+    def auth_admin_role_list(self) -> list[str]:
+        return [r.strip() for r in self.auth_admin_roles.split(",") if r.strip()]
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o for o in self.cors_origins.split(",") if o]
 
     @property
     def documents_dir(self) -> Path:
