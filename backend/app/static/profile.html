@@ -350,6 +350,46 @@
   .resume-file .name { flex: 1; min-width: 0; font-weight: 600; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .resume-file .name small { display: block; font-weight: 400; color: var(--sub); font-size: 12px; }
 
+  /* Job Profile controls & Astra AI instructions */
+  .count-pill { font-size: 12px; font-weight: 600; color: var(--sub); margin-left: 6px; }
+  .sub-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .sub-section-title { margin: 0 0 10px; font-size: 13px; font-weight: 700; color: var(--ink); }
+  .input-unit { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip-toggle {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px;
+    border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--surface);
+    color: var(--ink-2); font-size: 13px; font-weight: 500; cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .chip-toggle:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+  .chip-toggle.on { background: var(--brand-soft); border-color: var(--brand); color: var(--brand); font-weight: 600; }
+  .chip-toggle:disabled { opacity: .45; cursor: not-allowed; }
+  .chip-more { background: none; border: 0; color: var(--brand); font-size: 12.5px; font-weight: 600; padding: 6px 2px 0; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+  .chip-more:hover { text-decoration: underline; }
+  .empty-cta {
+    display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%;
+    border: 1.5px dashed var(--line-2); border-radius: var(--r-md); padding: 15px;
+    background: var(--surface-2); color: var(--ink-2); font-size: 13.5px; font-weight: 600; cursor: pointer;
+    transition: border-color .15s, background .15s, color .15s;
+  }
+  .empty-cta:hover { border-color: var(--brand); background: var(--brand-soft); color: var(--brand); }
+  .outcome-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+  .astra-guide { margin-top: 12px; border: 1px solid var(--brand-border); border-radius: var(--r-md); background: var(--brand-soft); }
+  .astra-guide summary {
+    padding: 10px 14px; font-size: 13px; font-weight: 600; color: var(--brand); cursor: pointer;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; list-style: none;
+  }
+  .astra-guide summary::-webkit-details-marker { display: none; }
+  .astra-guide summary span.sub { font-weight: 400; font-size: 12px; color: var(--muted); }
+  .astra-guide-body { padding: 0 14px 14px; border-top: 1px solid var(--brand-border); background: var(--surface); border-radius: 0 0 var(--r-md) var(--r-md); }
+  .astra-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin-top: 12px; }
+  .astra-block h4 { margin: 0 0 6px; font-size: 12.5px; font-weight: 700; color: var(--ink); }
+  .astra-block ul { margin: 0; padding-left: 17px; font-size: 12.5px; color: var(--muted); }
+  .astra-block li + li { margin-top: 4px; }
+  .astra-note { margin: 10px 0 0; padding: 8px 10px; border-radius: var(--r-sm); background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  @media (max-width: 760px) { .astra-grid, .input-unit { grid-template-columns: minmax(0, 1fr); } }
+
   @media (max-width: 760px) {
     .skill-row { grid-template-columns: minmax(0, 1fr) auto; }
     .skill-row .rating { grid-column: 1 / -1; grid-row: 2; }
@@ -415,8 +455,8 @@
   <section class="card autofill" aria-labelledby="afTitle">
     <div class="autofill-head">
       <div>
-        <h2 id="afTitle">Autofill from resume <span class="new-pill">New</span></h2>
-        <p>Upload your resume and we'll fill in your profile. You can review every field before saving.</p>
+        <h2 id="afTitle">BONC Astra AI · Autofill from resume <span class="new-pill">Astra AI</span></h2>
+        <p>Upload your resume and BONC Astra AI will read it and fill in your profile. Review every ✦ field before saving.</p>
       </div>
     </div>
 
@@ -447,20 +487,57 @@
     </div>
 
     <div id="afResult" aria-live="polite"></div>
+
+    <details class="astra-guide">
+      <summary>
+        <span>✦ Astra AI filling instructions &amp; field guide</span>
+        <span class="sub">Click to view extraction rules &amp; tips ▾</span>
+      </summary>
+      <div class="astra-guide-body">
+        <div class="astra-grid">
+          <div class="astra-block">
+            <h4>What BONC Astra AI fills automatically</h4>
+            <ul>
+              <li><strong>Basic Details &amp; Networking:</strong> Name, alternate phone (skips your registered primary number), address, headline/profession, bio, and profile links (LinkedIn, GitHub, portfolio).</li>
+              <li><strong>Education &amp; Experience:</strong> All degrees/schooling and employer roles with start/end dates, ongoing <em>Present</em> status, employment type, and descriptions.</li>
+              <li><strong>Job Profile:</strong> Primary skills (top 5) &amp; Secondary skills (up to 6 autofilled), Tools &amp; platforms (up to 20), Industry clusters (up to 3), Sub-domains, Target roles (up to 5), Preferred locations, Work modes, Fresher/total experience, Current company &amp; designation, Notice period, Location, LinkedIn URL, Key outcomes (attributed to the company, project, or role where each contribution was made, up to 500 chars), Languages, and Certifications.</li>
+            </ul>
+          </div>
+          <div class="astra-block">
+            <h4>What Astra AI leaves for you (never guessed)</h4>
+            <ul>
+              <li><strong>Salary &amp; Availability:</strong> Current salary, Expected salary, and unstated notice period or relocation preferences.</li>
+              <li><strong>Visibility &amp; Security:</strong> Visibility switches (<em>Open to work</em>, public profile, resume sharing) and Password settings.</li>
+              <li><strong>Personal details if omitted:</strong> Gender and Date of birth are only filled when explicitly written.</li>
+            </ul>
+            <h4 style="margin-top:10px">Resume tips for best accuracy</h4>
+            <ul>
+              <li>Include measurable achievements with numbers (<code>%</code>, <code>₹</code>, team size) for Key outcomes.</li>
+              <li>Separate spoken languages from software/tools, and keep clickable or full LinkedIn/GitHub URLs.</li>
+            </ul>
+          </div>
+        </div>
+        <p class="astra-note"><strong>Grounded extraction:</strong> Every field filled by BONC Astra AI is verified against your resume text and tagged with <code>✦ From resume</code>. Unclear or conflicting items appear as warnings above the tabs.</p>
+      </div>
+    </details>
   </section>
 
   <!-- Tabs -->
   <nav class="tabs" role="tablist" aria-label="Profile sections">
     <button class="tab" role="tab" data-tab="basic" id="tab-basic" aria-controls="panel-basic">Basic Details <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
+    <button class="tab" role="tab" data-tab="password" id="tab-password" aria-controls="panel-password">Password <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="networking" id="tab-networking" aria-controls="panel-networking">Networking <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="education" id="tab-education" aria-controls="panel-education">Education &amp; Experience <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
+    <button class="tab" role="tab" data-tab="job" id="tab-job" aria-controls="panel-job">Job Profile <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="career" id="tab-career" aria-controls="panel-career">Career Preferences <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
   </nav>
 
   <form id="profileForm" novalidate autocomplete="off">
     <div role="tabpanel" id="panel-basic" aria-labelledby="tab-basic"></div>
+    <div role="tabpanel" id="panel-password" aria-labelledby="tab-password" hidden></div>
     <div role="tabpanel" id="panel-networking" aria-labelledby="tab-networking" hidden></div>
     <div role="tabpanel" id="panel-education" aria-labelledby="tab-education" hidden></div>
+    <div role="tabpanel" id="panel-job" aria-labelledby="tab-job" hidden></div>
     <div role="tabpanel" id="panel-career" aria-labelledby="tab-career" hidden></div>
   </form>
 </main>
@@ -516,7 +593,9 @@ const ENUMS = {
   platform: ['LinkedIn', 'Twitter', 'Instagram', 'Facebook', 'GitHub', 'Website', 'Other'],
   expEmployment: ['Full-time', 'Part-time', 'Contract', 'Internship'],
   careerEmployment: ['Full-Time', 'Part-Time', 'Contract', 'Internship', 'Freelance'],
-  workMode: ['Hybrid', 'Remote', 'On-Site'],
+  workMode: ['Remote', 'Hybrid', 'Onsite'],
+  salaryUnit: ['INR / Year', 'LPA', 'INR / Month', 'USD / Year'],
+  noticeUnit: ['Days', 'Weeks', 'Months'],
   mode: ['Looking for Job', 'Looking for Talent'],
   jobCategory: [
     'Information Technology', 'Sales & Marketing', 'Finance & Accounting', 'Human Resources',
@@ -524,16 +603,17 @@ const ENUMS = {
     'Education & Training', 'Design & Creative', 'Legal & Compliance', 'Customer Support',
     'Business Development', 'Research & Development', 'Supply Chain',
   ],
-  // Tier 1: fixed list so recruiter search can index on it.
+  // Tier 1: fixed list (first 11 shown, remaining 6 under "Show 6 more").
   industry: [
-    'Technology & Software', 'Banking, Financial Services & Insurance', 'Healthcare & Pharma', 'Consumer & Retail',
-    'Logistics & Supply Chain', 'Manufacturing & Industrial', 'Energy & Utilities', 'Telecom & Media',
-    'Education & EdTech', 'Real Estate & Construction', 'Automotive & Mobility', 'Travel, Hospitality & Food Services',
-    'Professional Services & Consulting', 'Government & Public Sector', 'Agriculture & Food Processing', 'Non-Profit & Social Impact',
+    'Technology & Software', 'Healthcare & Pharma', 'Consumer & Retail', 'Logistics & Supply Chain',
+    'Banking, Financial Services & Insurance', 'Manufacturing & Industrial', 'Energy & Utilities', 'Education & EdTech',
+    'Media, Entertainment & Gaming', 'Real Estate & Construction', 'Telecom',
+    'Automotive & Mobility', 'Travel, Hospitality & Food Services', 'Professional Services & Consulting',
+    'Government & Public Sector', 'Agriculture & Food Processing', 'Non-Profit & Social Impact',
   ],
   langProf: ['Elementary', 'Conversational', 'Professional', 'Fluent', 'Native / Bilingual'],
 };
-const LIMITS = { primary: 5, secondary: 15, tools: 30, industry: 3, subDomains: 10, roles: 10, locations: 10, languages: 10, certifications: 20, outcomes: 500 };
+const LIMITS = { primary: 5, secondary: 15, tools: 20, industry: 3, subDomains: 10, roles: 5, locations: 10, languages: 10, certifications: 20, outcomes: 500 };
 // 1–3 Basic, 4–6 Intermediate, 7–8 Advanced, 9–10 Master.
 function skillTier(n) { return n == null ? null : n <= 3 ? 'Basic' : n <= 6 ? 'Intermediate' : n <= 8 ? 'Advanced' : 'Master'; }
 
@@ -584,7 +664,8 @@ const SUGGEST = {
 // Loose synonyms the extractor may emit → canonical enum value.
 const SYNONYMS = {
   m: 'Male', f: 'Female', man: 'Male', woman: 'Female',
-  onsite: 'On-Site', office: 'On-Site', inoffice: 'On-Site', wfo: 'On-Site', wfh: 'Remote', workfromhome: 'Remote',
+  onsite: 'Onsite', office: 'Onsite', inoffice: 'Onsite', wfo: 'Onsite', wfh: 'Remote', workfromhome: 'Remote',
+  telecommedia: 'Telecom', telecomandmedia: 'Telecom', media: 'Media, Entertainment & Gaming',
   x: 'Twitter', portfolio: 'Website', blog: 'Website', personalwebsite: 'Website',
   it: 'Information Technology', software: 'Information Technology', hr: 'Human Resources',
   intern: 'Internship',
@@ -597,17 +678,24 @@ const EXP_FIELDS = ['company_name', 'designation', 'employment_type', 'location'
 const SKILL_FIELDS = ['name', 'proficiency', 'years'];
 const LANG_FIELDS = ['language', 'proficiency'];
 const CERT_FIELDS = ['name', 'issuer', 'issue_date', 'expiry_date', 'does_not_expire', 'credential_url'];
-// Multi-value string fields shown as pills: [path, limit, enum options or null].
+// Multi-value string fields shown as pills or chip selectors: [path, limit, enum options or null].
 const TAG_LISTS = [
-  ['education_and_experience.tools', LIMITS.tools, null],
-  ['education_and_experience.industry_clusters', LIMITS.industry, 'industry'],
-  ['education_and_experience.sub_domains', LIMITS.subDomains, null],
-  ['career_preferences.target_roles', LIMITS.roles, null],
-  ['career_preferences.work_modes', 3, 'workMode'],
-  ['career_preferences.preferred_locations', LIMITS.locations, null],
+  ['job_profile.target_roles', LIMITS.roles, null],
+  ['job_profile.tools', LIMITS.tools, null],
+  ['job_profile.preferred_locations', LIMITS.locations, null],
+  ['job_profile.sub_domains', LIMITS.subDomains, null],
+  ['job_profile.industry_clusters', LIMITS.industry, 'industry'],
+  ['job_profile.work_modes', 3, 'workMode'],
 ];
 const TAG_LIMIT = Object.fromEntries(TAG_LISTS.map(([p, n]) => [p, n]));
-const TABS = { basic: 'basic_details', networking: 'networking', education: 'education_and_experience', career: 'career_preferences' };
+const TABS = {
+  basic: 'basic_details',
+  password: 'password',
+  networking: 'networking',
+  education: 'education_and_experience',
+  job: 'job_profile',
+  career: 'career_preferences',
+};
 const SECTION_TAB = Object.fromEntries(Object.entries(TABS).map(([t, s]) => [s, t]));
 
 const SCALAR_PATHS = [
@@ -615,11 +703,13 @@ const SCALAR_PATHS = [
   'basic_details.alternate_phone_number', 'basic_details.gender',
   ...ADDRESS_FIELDS.map(f => 'basic_details.primary_address.' + f),
   'networking.profession', 'networking.location', 'networking.date_of_birth', 'networking.tag_line', 'networking.about',
+  'job_profile.is_fresher', 'job_profile.total_experience_years', 'job_profile.current_company', 'job_profile.current_designation',
+  'job_profile.current_salary_amount', 'job_profile.current_salary_unit', 'job_profile.expected_salary_amount', 'job_profile.expected_salary_unit',
+  'job_profile.join_immediately', 'job_profile.serving_notice_period', 'job_profile.notice_period_value', 'job_profile.notice_period_unit',
+  'job_profile.country', 'job_profile.state', 'job_profile.city', 'job_profile.open_to_relocation', 'job_profile.linkedin_url',
   'career_preferences.mode', 'career_preferences.job_category', 'career_preferences.employment_type',
-  'career_preferences.preferred_country', 'career_preferences.preferred_state', 'career_preferences.preferred_city',
   'career_preferences.experience_years_min', 'career_preferences.experience_years_max',
   'career_preferences.salary_inr_per_year_min', 'career_preferences.salary_inr_per_year_max',
-  'career_preferences.open_to_relocation',
 ];
 
 /* ======================================================================
@@ -631,18 +721,30 @@ const blankItem = {
   'networking.social_links': () => ({ platform: 'LinkedIn', url: null }),
   'education_and_experience.education': () => ({ institute_name: null, degree: null, field_of_study: null, location: null, from_date: null, to_date: null, currently_studying_here: false, description: null }),
   'education_and_experience.experience': () => ({ company_name: null, designation: null, employment_type: null, location: null, from_date: null, to_date: null, currently_working_here: false, description: null, key_outcomes: null }),
-  'education_and_experience.skills.primary': () => ({ name: null, proficiency: null, years: null }),
-  'education_and_experience.skills.secondary': () => ({ name: null, proficiency: null, years: null }),
-  'education_and_experience.languages': () => ({ language: null, proficiency: null }),
-  'education_and_experience.certifications': () => ({ name: null, issuer: null, issue_date: null, expiry_date: null, does_not_expire: false, credential_url: null }),
+  'job_profile.skills.primary': () => ({ name: null, proficiency: null, years: null }),
+  'job_profile.skills.secondary': () => ({ name: null, proficiency: null, years: null }),
+  'job_profile.languages': () => ({ language: null, proficiency: null }),
+  'job_profile.certifications': () => ({ name: null, issuer: null, issue_date: null, expiry_date: null, does_not_expire: false, credential_url: null }),
 };
 function defaultProfile() {
   return {
     basic_details: { first_name: null, middle_name: null, last_name: null, alternate_phone_number: null, gender: null, primary_address: emptyAddress(), additional_addresses: [] },
+    password: { current_password: null, new_password: null, confirm_password: null },
     networking: { profession: null, location: null, date_of_birth: null, tag_line: null, about: null, social_links: [] },
     education_and_experience: {
       education: [], experience: [],
       skills: { primary: [], secondary: [] }, tools: [], industry_clusters: [], sub_domains: [], languages: [], certifications: [],
+    },
+    job_profile: {
+      resume_file_name: null,
+      skills: { primary: [], secondary: [] },
+      target_roles: [], tools: [], preferred_locations: [], sub_domains: [], industry_clusters: [], work_modes: [],
+      is_fresher: false, total_experience_years: null, current_company: null, current_designation: null,
+      current_salary_amount: null, current_salary_unit: null, expected_salary_amount: null, expected_salary_unit: null,
+      join_immediately: false, serving_notice_period: false, notice_period_value: null, notice_period_unit: null,
+      country: null, state: null, city: null, open_to_relocation: false, linkedin_url: null,
+      key_outcomes: [], languages: [], certifications: [],
+      open_to_work: true, show_job_profile_on_public_profile: true, let_signed_in_members_open_resume: true, share_resume_with_verified_businesses: true,
     },
     career_preferences: {
       mode: 'Looking for Job', job_category: null, employment_type: null,
@@ -654,6 +756,7 @@ function defaultProfile() {
     profile_image: null,
   };
 }
+let showAllIndustries = false;
 
 let state = defaultProfile();
 let saved = clone(state);
@@ -777,7 +880,7 @@ function normalizeProfile(raw) {
     return lines.length ? lines.map(l => '• ' + l).join('\n').slice(0, LIMITS.outcomes) : null;
   };
 
-  const b = obj(raw.basic_details), n = obj(raw.networking), ee = obj(raw.education_and_experience), c = obj(raw.career_preferences);
+  const b = obj(raw.basic_details), n = obj(raw.networking), ee = obj(raw.education_and_experience), jp = obj(raw.job_profile), c = obj(raw.career_preferences);
 
   const B = o.basic_details;
   B.first_name = str(b.first_name); B.middle_name = str(b.middle_name); B.last_name = str(b.last_name);
@@ -834,7 +937,7 @@ function normalizeProfile(raw) {
     return { name, proficiency: p != null && p >= 1 && p <= 10 ? p : null, years: y != null && y <= 60 ? y : null };
   };
   const skillList = v => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(skill).filter(Boolean);
-  const rawSkills = ee.skills;
+  const rawSkills = jp.skills && (Array.isArray(jp.skills) || typeof jp.skills === 'string' || obj(jp.skills).primary?.length || obj(jp.skills).secondary?.length) ? jp.skills : ee.skills;
   let primary = [], secondary = [];
   if (Array.isArray(rawSkills) || typeof rawSkills === 'string') primary = skillList(rawSkills); // one ranked list
   else { primary = skillList(obj(rawSkills).primary); secondary = skillList(obj(rawSkills).secondary); }
@@ -843,16 +946,18 @@ function normalizeProfile(raw) {
   primary = primary.filter(fresh); secondary = secondary.filter(fresh);
   E.skills.primary = primary.slice(0, LIMITS.primary);
   E.skills.secondary = [...primary.slice(LIMITS.primary), ...secondary].slice(0, LIMITS.secondary);
-  E.tools = tags(ee.tools, LIMITS.tools);
-  E.industry_clusters = tags(ee.industry_clusters, 20).map(v => matchEnum(v, ENUMS.industry)).filter((v, i, a) => v && a.indexOf(v) === i).slice(0, LIMITS.industry);
-  E.sub_domains = tags(ee.sub_domains, LIMITS.subDomains);
+  E.tools = tags(jp.tools?.length ? jp.tools : ee.tools, LIMITS.tools);
+  E.industry_clusters = tags(jp.industry_clusters?.length ? jp.industry_clusters : ee.industry_clusters, 20).map(v => matchEnum(v, ENUMS.industry)).filter((v, i, a) => v && a.indexOf(v) === i).slice(0, LIMITS.industry);
+  E.sub_domains = tags(jp.sub_domains?.length ? jp.sub_domains : ee.sub_domains, LIMITS.subDomains);
   const seenLang = new Set();
-  E.languages = (Array.isArray(ee.languages) ? ee.languages : []).map(l => {
+  const rawLangs = Array.isArray(jp.languages) && jp.languages.length ? jp.languages : ee.languages;
+  E.languages = (Array.isArray(rawLangs) ? rawLangs : []).map(l => {
     l = obj(typeof l === 'string' ? { language: l } : l);
     const language = str(l.language, 40);
     return language ? { language, proficiency: matchEnum(l.proficiency, ENUMS.langProf) } : null;
   }).filter(l => l && !seenLang.has(normKey(l.language)) && seenLang.add(normKey(l.language))).slice(0, LIMITS.languages);
-  E.certifications = (Array.isArray(ee.certifications) ? ee.certifications : []).map(c => {
+  const rawCerts = Array.isArray(jp.certifications) && jp.certifications.length ? jp.certifications : ee.certifications;
+  E.certifications = (Array.isArray(rawCerts) ? rawCerts : []).map(c => {
     c = obj(typeof c === 'string' ? { name: c } : c);
     const name = str(c.name);
     if (!name) return null;
@@ -868,18 +973,115 @@ function normalizeProfile(raw) {
   C.job_category = en(c.job_category, ENUMS.jobCategory, 'Job category');
   C.employment_type = en(c.employment_type, ENUMS.careerEmployment, 'Preferred employment type');
   // work_modes is multi-select; the single work_mode (original schema) is folded in.
-  C.work_modes = [...tags(c.work_modes, 10), ...tags([c.work_mode], 1)]
+  C.work_modes = [...tags(jp.work_modes?.length ? jp.work_modes : c.work_modes, 10), ...tags([c.work_mode], 1)]
     .map(v => matchEnum(v, ENUMS.workMode)).filter((v, i, a) => v && a.indexOf(v) === i);
   if (str(c.work_mode) && !matchEnum(c.work_mode, ENUMS.workMode)) warn.push(`Work mode: “${str(c.work_mode)}” isn't an available option. Please pick one.`);
   C.preferred_country = str(c.preferred_country); C.preferred_state = str(c.preferred_state); C.preferred_city = str(c.preferred_city);
   C.experience_years_min = num(c.experience_years_min); C.experience_years_max = num(c.experience_years_max);
   C.salary_inr_per_year_min = num(c.salary_inr_per_year_min, true); C.salary_inr_per_year_max = num(c.salary_inr_per_year_max, true);
-  C.target_roles = tags(c.target_roles, LIMITS.roles, 100);
-  C.preferred_locations = tags(c.preferred_locations, LIMITS.locations);
-  C.open_to_relocation = c.open_to_relocation === true;
-  C.resume_file_name = str(c.resume_file_name, 200);
+  C.target_roles = tags(jp.target_roles?.length ? jp.target_roles : c.target_roles, LIMITS.roles, 100);
+  C.preferred_locations = tags(jp.preferred_locations?.length ? jp.preferred_locations : c.preferred_locations, LIMITS.locations);
+  C.open_to_relocation = jp.open_to_relocation === true || c.open_to_relocation === true;
+  C.resume_file_name = str(jp.resume_file_name, 200) || str(c.resume_file_name, 200);
   C.share_with_verified_recruiters = c.share_with_verified_recruiters === true;
   C.show_resume_on_public_profile = c.show_resume_on_public_profile === true;
+
+  // Job Profile (mirror shared sections cleanly)
+  const J = o.job_profile;
+  J.resume_file_name = C.resume_file_name;
+  J.skills = clone(E.skills);
+  J.target_roles = [...C.target_roles];
+  J.tools = [...E.tools];
+  J.preferred_locations = [...C.preferred_locations];
+  J.sub_domains = [...E.sub_domains];
+  J.industry_clusters = [...E.industry_clusters];
+  J.work_modes = [...C.work_modes];
+  J.is_fresher = jp.is_fresher === true;
+  J.total_experience_years = num(jp.total_experience_years);
+  const activeRole = E.experience.find(e => e.currently_working_here) || E.experience[0] || null;
+  J.current_company = str(jp.current_company) || (!J.is_fresher && activeRole ? activeRole.company_name : null);
+  J.current_designation = str(jp.current_designation) || (!J.is_fresher && activeRole ? activeRole.designation : null);
+  J.current_salary_amount = num(jp.current_salary_amount);
+  J.current_salary_unit = matchEnum(jp.current_salary_unit, ENUMS.salaryUnit) || str(jp.current_salary_unit);
+  J.expected_salary_amount = num(jp.expected_salary_amount);
+  J.expected_salary_unit = matchEnum(jp.expected_salary_unit, ENUMS.salaryUnit) || str(jp.expected_salary_unit);
+  J.join_immediately = jp.join_immediately === true;
+  J.serving_notice_period = jp.serving_notice_period === true;
+  J.notice_period_value = num(jp.notice_period_value, true);
+  J.notice_period_unit = matchEnum(jp.notice_period_unit, ENUMS.noticeUnit) || str(jp.notice_period_unit);
+  J.country = str(jp.country) || C.preferred_country || B.primary_address.country;
+  J.state = str(jp.state) || C.preferred_state || B.primary_address.state;
+  J.city = str(jp.city) || C.preferred_city || B.primary_address.city;
+  J.open_to_relocation = C.open_to_relocation;
+  J.linkedin_url = str(jp.linkedin_url) || N.social_links.find(s => s.platform === 'LinkedIn')?.url || null;
+  const stripOutcomePrefix = s => {
+    let t = String(s || '').replace(/^\s*[•\-*–·]+\s*/, '').replace(/^(?:key\s+)?(?:contributions?|achievements?|accomplishments?|impact|results?)\s*[-–:]\s*/i, '').trim();
+    if (t && /^[a-z]/.test(t)) t = t[0].toUpperCase() + t.slice(1);
+    return t;
+  };
+  const roleContext = exp => {
+    const co = str(exp.company_name), role = str(exp.designation);
+    const m = /^\s*(?:project|client(?:\s+name)?)\s*[-–:]\s*([^\n]+)/im.exec(exp.description || '');
+    let proj = null;
+    if (m) {
+      const cand = m[1].trim().split(/\s+[-–—]\s+|\s*\(|\s*,\s*/)[0].replace(/[\s.:–-]+$/g, '').trim();
+      if (cand.length >= 2 && cand.length <= 40 && (!co || !co.toLowerCase().includes(cand.toLowerCase()))) proj = cand;
+    }
+    if (co && proj) return `At ${co} (${proj})`;
+    if (co && role && role.length <= 35 && !co.toLowerCase().includes(role.toLowerCase())) return `At ${co} (${role})`;
+    if (co) return `At ${co}`;
+    if (role) return `As ${role}`;
+    return null;
+  };
+  const trimAtWord = (t, lim) => {
+    if (t.length <= lim) return t;
+    const cut = t.slice(0, lim - 1).replace(/\s+\S*$/, '').replace(/[\s,;:-]+$/, '');
+    return (cut.length >= lim / 2 ? cut : t.slice(0, lim - 1).trimEnd()) + '…';
+  };
+  let rawOutcomes;
+  if (Array.isArray(jp.key_outcomes) && jp.key_outcomes.length) {
+    rawOutcomes = jp.key_outcomes;
+  } else {
+    const perRole = E.experience.map(exp => {
+      if (!exp.key_outcomes) return [];
+      const ctx = roleContext(exp);
+      return exp.key_outcomes.split('\n').map(line => {
+        const body = stripOutcomePrefix(line);
+        if (!body) return null;
+        const hasAttr = /^(?:at|as|for)\s+/i.test(body) || (exp.company_name && body.toLowerCase().includes(exp.company_name.toLowerCase()));
+        return !ctx || hasAttr ? body : `${ctx}: ${body}`;
+      }).filter(Boolean);
+    }).filter(r => r.length);
+    rawOutcomes = [];
+    const maxR = Math.max(0, ...perRole.map(r => r.length));
+    for (let r = 0; r < maxR; r++) for (const list of perRole) if (r < list.length) rawOutcomes.push(list[r]);
+  }
+  const seenOut = new Set();
+  let usedChars = 0;
+  J.key_outcomes = [];
+  for (const item of rawOutcomes) {
+    const clean = str(typeof item === 'string' ? item.replace(/^\s*[•\-*–·]+\s*/, '') : item);
+    if (!clean || seenOut.has(normKey(clean))) continue;
+    const extra = clean.length + (J.key_outcomes.length ? 1 : 0);
+    if (usedChars + extra > LIMITS.outcomes) {
+      if (!J.key_outcomes.length) {
+        const trimmed = trimAtWord(clean, LIMITS.outcomes);
+        J.key_outcomes.push(trimmed);
+        seenOut.add(normKey(clean));
+      }
+      continue;
+    }
+    seenOut.add(normKey(clean));
+    J.key_outcomes.push(clean);
+    usedChars += extra;
+  }
+  J.languages = clone(E.languages);
+  J.certifications = clone(E.certifications);
+  J.open_to_work = jp.open_to_work === true;
+  J.show_job_profile_on_public_profile = jp.show_job_profile_on_public_profile === true;
+  J.let_signed_in_members_open_resume = jp.let_signed_in_members_open_resume === true;
+  J.share_resume_with_verified_businesses = jp.share_resume_with_verified_businesses === true;
+
   o.profile_image = typeof raw.profile_image === 'string' && raw.profile_image.startsWith('data:image/') ? raw.profile_image : null;
 
   return { data: o, warnings: warn };
@@ -894,8 +1096,8 @@ const LISTS = [
   ['networking.social_links', s => (s.url ? normKey(String(s.url).replace(/^https?:\/\/(www\.)?/i, '').replace(/\/+$/, '')) : null), ['platform', 'url']],
   ['education_and_experience.education', e => (e.institute_name ? normKey(e.institute_name) + '|' + normKey(e.degree) : null), EDU_FIELDS],
   ['education_and_experience.experience', e => (e.company_name ? normKey(e.company_name) + '|' + normKey(e.designation) : null), EXP_FIELDS],
-  ['education_and_experience.languages', l => (l.language ? normKey(l.language) : null), LANG_FIELDS, LIMITS.languages, 'languages'],
-  ['education_and_experience.certifications', c => (c.name ? normKey(c.name) : null), CERT_FIELDS, LIMITS.certifications, 'certifications'],
+  ['job_profile.languages', l => (l.language ? normKey(l.language) : null), LANG_FIELDS, LIMITS.languages, 'languages'],
+  ['job_profile.certifications', c => (c.name ? normKey(c.name) : null), CERT_FIELDS, LIMITS.certifications, 'certifications'],
 ];
 const LIST_LABEL = { 'basic_details.additional_addresses': 'additional addresses' };
 
@@ -942,7 +1144,7 @@ function applyExtraction(raw, { replace = false } = {}) {
     }
   }
 
-  // Pills: add values not already present (never removes the user's own).
+  // Pills & chip toggles: add values not already present (never removes the user's own).
   const addedTo = sec => { filled++; perSection[sec] = (perSection[sec] || 0) + 1; };
   for (const [path, max] of TAG_LISTS) {
     const list = getPath(state, path);
@@ -958,20 +1160,35 @@ function applyExtraction(raw, { replace = false } = {}) {
     if (skipped) warnings.push(`Only ${max} values fit in ${path.split('.').pop().replace(/_/g, ' ')}; some were skipped.`);
   }
 
+  // Key outcomes (Job Profile, 500-char total budget)
+  const outcomes = state.job_profile.key_outcomes;
+  let usedOutcomeChars = outcomes.join('\n').length;
+  for (const line of x.job_profile.key_outcomes) {
+    if (outcomes.some(o => normKey(o) === normKey(line))) continue;
+    const extra = line.length + (outcomes.length ? 1 : 0);
+    if (usedOutcomeChars + extra > LIMITS.outcomes) break;
+    outcomes.push(line);
+    usedOutcomeChars += extra;
+    const idx = outcomes.length - 1;
+    aiItems.add(`job_profile.key_outcomes.${idx}`);
+    aiPaths.add(`job_profile.key_outcomes.${idx}`);
+    addedTo('job_profile');
+  }
+
   // Skills: new ones go to primary while it has room, then to secondary.
-  const S = state.education_and_experience.skills;
+  const S = state.job_profile.skills;
   const have = new Set([...S.primary, ...S.secondary].map(s => normKey(s.name)));
   let skillsSkipped = false;
-  for (const [tier, s] of [...x.education_and_experience.skills.primary.map(s => ['primary', s]), ...x.education_and_experience.skills.secondary.map(s => ['secondary', s])]) {
+  for (const [tier, s] of [...x.job_profile.skills.primary.map(s => ['primary', s]), ...x.job_profile.skills.secondary.map(s => ['secondary', s])]) {
     if (have.has(normKey(s.name))) continue;
     const target = tier === 'primary' && S.primary.length < LIMITS.primary ? 'primary' : S.secondary.length < LIMITS.secondary ? 'secondary' : null;
     if (!target) { skillsSkipped = true; continue; }
     S[target].push({ ...s });
     have.add(normKey(s.name));
-    const base = `education_and_experience.skills.${target}`;
+    const base = `job_profile.skills.${target}`;
     aiItems.add(`${base}.${S[target].length - 1}`);
     aiPaths.add(`${base}.${S[target].length - 1}.name`);
-    addedTo('education_and_experience');
+    addedTo('job_profile');
   }
   if (skillsSkipped) warnings.push(`Only ${LIMITS.primary} primary and ${LIMITS.secondary} secondary skills are allowed; some were skipped.`);
   fixups();
@@ -983,7 +1200,7 @@ function fixups() {
   for (const [list, flag] of [['education_and_experience.education', 'currently_studying_here'], ['education_and_experience.experience', 'currently_working_here']]) {
     getPath(state, list).forEach(e => { if (e[flag]) e.to_date = null; });
   }
-  state.education_and_experience.certifications.forEach(c => { if (c.does_not_expire) c.expiry_date = null; });
+  state.job_profile.certifications.forEach(c => { if (c.does_not_expire) c.expiry_date = null; });
   let seen = false;
   state.basic_details.additional_addresses.forEach(a => {
     if (a.set_as_default_address) { if (seen) a.set_as_default_address = false; seen = true; }
@@ -1079,10 +1296,10 @@ function Pills(path, label, o = {}) {
 }
 function tierLabel(n) { return n == null ? 'Not rated' : `${n}/10 · ${skillTier(n)}`; }
 function skillRows(tier) {
-  const base = `education_and_experience.skills.${tier}`;
+  const base = `job_profile.skills.${tier}`;
   const list = getPath(state, base);
   const other = tier === 'primary' ? 'secondary' : 'primary';
-  const otherFull = getPath(state, `education_and_experience.skills.${other}`).length >= LIMITS[other];
+  const otherFull = getPath(state, `job_profile.skills.${other}`).length >= LIMITS[other];
   const rows = list.map((s, i) => {
     const p = `${base}.${i}`;
     const unrated = s.proficiency == null;
@@ -1101,14 +1318,13 @@ function skillRows(tier) {
     </div>`;
   }).join('');
   const full = list.length >= LIMITS[tier];
-  return `<div class="sub-block">
-    <div class="sub-head"><h4>${tier === 'primary' ? 'Primary Skills' : 'Secondary Skills'}</h4><span>${list.length} of ${LIMITS[tier]}${tier === 'primary' ? ' · your strongest' : ''}</span></div>
-    <div class="skill-list">${rows || `<div class="empty">No ${tier} skills yet.</div>`}</div>
+  const emptyCta = tier === 'primary' ? '+ Add your first primary skill' : '+ Add a secondary skill';
+  return `
+    ${rows ? `<div class="skill-list">${rows}</div>` : `<button type="button" class="empty-cta" data-action="skill-focus" data-tier="${tier}">${esc(emptyCta)}</button>`}
     <div class="skill-add">
       <input class="input" type="text" id="skill-add-${tier}" data-skill-add="${tier}" list="dl-skills" autocomplete="off" maxlength="80" placeholder="${full ? `Limit of ${LIMITS[tier]} reached` : 'e.g. Six Sigma, Python, Agentic AI Workflows'}" aria-label="Add a ${tier} skill"${full ? ' disabled' : ''}>
-      <button type="button" class="btn btn-outline btn-sm" data-action="skill-add" data-tier="${tier}"${full ? ' disabled' : ''}>${PLUS} Add</button>
-    </div>
-  </div>`;
+      <button type="button" class="btn btn-outline btn-sm" data-action="skill-add" data-tier="${tier}"${full ? ' disabled' : ''}>${PLUS} Add skill</button>
+    </div>`;
 }
 function Switch(path, title, sub) {
   const id = fid(path);
@@ -1137,8 +1353,8 @@ function certStatus(c) {
 
 const TRASH = '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>';
 const PLUS = '<svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-function sectionHead(title, sub, action) {
-  return `<div class="section-head"><div><h3>${esc(title)}</h3>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${action || ''}</div>`;
+function sectionHead(title, sub, action, rawTitle = false) {
+  return `<div class="section-head"><div><h3>${rawTitle ? title : esc(title)}</h3>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${action || ''}</div>`;
 }
 function addBtn(list, label, disabled) {
   return `<button type="button" class="btn btn-ghost btn-sm" data-action="add" data-list="${list}"${disabled ? ' disabled' : ''}>${PLUS} ${esc(label)}</button>`;
@@ -1213,12 +1429,24 @@ function periodFields(p, flag, flagLabel) {
     ${F(p + '.to_date', 'To', { type: 'date', disabled: current, hint: current ? 'Present' : undefined })}
     <div class="field span-2">${Check(`${p}.${flag}`, flagLabel)}</div>`;
 }
+function renderPassword() {
+  return `
+  <section class="card section">
+    ${sectionHead('Change Password', 'Keep your BONC account secure. Password fields are never altered by BONC Astra AI.')}
+    <div class="grid">
+      ${F('password.current_password', 'Current Password', { type: 'password', placeholder: 'Enter current password', span: true })}
+      ${F('password.new_password', 'New Password', { type: 'password', placeholder: 'Minimum 8 characters' })}
+      ${F('password.confirm_password', 'Confirm New Password', { type: 'password', placeholder: 'Re-enter new password' })}
+    </div>
+  </section>`;
+}
+
 function renderEducation() {
   const ed = state.education_and_experience.education;
   const ex = state.education_and_experience.experience;
   return `
   <section class="card section">
-    ${sectionHead('Education', null, addBtn('education_and_experience.education', 'Add Education'))}
+    ${sectionHead('Education', null, addBtn('education_and_experience.education', 'Add education'))}
     <div class="items">
       ${ed.length ? ed.map((e, i) => {
         const p = `education_and_experience.education.${i}`;
@@ -1234,7 +1462,7 @@ function renderEducation() {
     </div>
   </section>
   <section class="card section">
-    ${sectionHead('Experience', null, addBtn('education_and_experience.experience', 'Add Experience'))}
+    ${sectionHead('Experience', null, addBtn('education_and_experience.experience', 'Add experience'))}
     <div class="items">
       ${ex.length ? ex.map((e, i) => {
         const p = `education_and_experience.experience.${i}`;
@@ -1251,54 +1479,179 @@ function renderEducation() {
             hint: `Lead with a number: %, ₹, time saved, team size. Aim for 300–500 characters. <span class="count" data-count-for="${p}.key_outcomes">${(e.key_outcomes || '').length}</span> / ${LIMITS.outcomes}` })}`);
       }).join('') : '<div class="empty">No experience added yet.</div>'}
     </div>
-  </section>
-  ${renderSkills()}
-  <section class="card section">
-    ${sectionHead('Tools, Frameworks & Systems', 'Software, platforms and methodologies you work with.')}
-    <div class="grid">${Pills('education_and_experience.tools', 'Tools & Frameworks', { list: 'tools', placeholder: 'e.g. Lean Six Sigma, PMP, .NET Core 8, Next.js, SQL Server' })}</div>
-  </section>
-  <section class="card section">
-    ${sectionHead('Industry & Domain', 'Helps recruiters find you by sector and niche.')}
-    <div class="grid">
-      ${Pills('education_and_experience.industry_clusters', 'Industry Clusters', { options: ENUMS.industry, placeholder: 'Add an industry…', hint: `Broad sectors from a standard list. Up to ${LIMITS.industry}.` })}
-      ${Pills('education_and_experience.sub_domains', 'Sub-Domains & Niche Fields', { placeholder: 'e.g. B2B SaaS, Quick Commerce, Hyperlocal Logistics', hint: 'Your own words for the specific niches you know. Press Enter or comma to add.' })}
-    </div>
-  </section>
-  ${renderLanguages()}
-  ${renderCertifications()}`;
-}
-
-function renderSkills() {
-  return `<section class="card section">
-    ${sectionHead('Skills & Proficiency', 'Rate each skill from 1 to 10 and add your years of experience.')}
-    <div class="tier-legend" aria-label="Rating scale"><span><b>1–3</b> Basic</span><span><b>4–6</b> Intermediate</span><span><b>7–8</b> Advanced</span><span><b>9–10</b> Master</span></div>
-    ${skillRows('primary')}
-    ${skillRows('secondary')}
   </section>`;
 }
-function renderLanguages() {
-  const langs = state.education_and_experience.languages;
-  return `<section class="card section">
-    ${sectionHead('Language Proficiency', `${langs.length} of ${LIMITS.languages} added`, addBtn('education_and_experience.languages', 'Add Language', langs.length >= LIMITS.languages))}
+
+function chipToggleGroup(path, label, options, max, { collapseAt = null } = {}) {
+  const values = getPath(state, path);
+  const ai = aiPaths.has(path);
+  const full = values.length >= max;
+  const visible = collapseAt && !showAllIndustries
+    ? options.filter((op, idx) => idx < collapseAt || values.includes(op))
+    : options;
+  const hiddenCount = options.length - visible.length;
+  const chips = visible.map(op => {
+    const on = values.includes(op);
+    return `<button type="button" class="chip-toggle${on ? ' on' : ''}" data-action="chip-toggle" data-path="${esc(path)}" data-value="${esc(op)}" aria-pressed="${on}"${!on && full ? ' disabled' : ''}>${esc(op)}</button>`;
+  }).join('');
+  const moreBtn = collapseAt && (hiddenCount > 0 || showAllIndustries)
+    ? `<button type="button" class="chip-more" data-action="toggle-industries">${showAllIndustries ? 'Show less ▴' : `Show ${hiddenCount} more ▾`}</button>`
+    : '';
+  return `<div class="field span-all">
+    <label>${esc(label)} <span class="count-pill">${values.length}/${max}</span>${ai ? AI_CHIP : ''}</label>
+    <div class="chips">${chips}</div>
+    ${moreBtn}
+  </div>`;
+}
+
+function unitInput(amountPath, unitPath, label, placeholder, units, { int = false } = {}) {
+  const amtId = fid(amountPath), unitId = fid(unitPath);
+  const amt = getPath(state, amountPath), unit = getPath(state, unitPath);
+  const ai = aiPaths.has(amountPath) || aiPaths.has(unitPath);
+  const err = errors[amountPath] || errors[unitPath];
+  return `<div class="field">
+    <label for="${amtId}">${esc(label)}${ai ? AI_CHIP : ''}</label>
+    <div class="input-unit">
+      <input type="number" id="${amtId}" name="${esc(amountPath)}" data-path="${esc(amountPath)}" class="input${aiPaths.has(amountPath) ? ' ai-filled' : ''}${errors[amountPath] ? ' invalid' : ''}" min="0" step="${int ? 1 : 'any'}"${int ? ' data-int="1"' : ''} value="${amt ?? ''}" placeholder="${esc(placeholder)}">
+      <select id="${unitId}" name="${esc(unitPath)}" data-path="${esc(unitPath)}" class="input${aiPaths.has(unitPath) ? ' ai-filled' : ''}" aria-label="${esc(label)} unit">
+        <option value="">Select</option>
+        ${units.map(u => `<option${u === unit ? ' selected' : ''}>${esc(u)}</option>`).join('')}
+      </select>
+    </div>
+    <div class="err" id="${amtId}-err">${err ? esc(err) : ''}</div>
+  </div>`;
+}
+
+function renderJob() {
+  const J = state.job_profile;
+  const file = J.resume_file_name;
+  const outcomes = J.key_outcomes;
+  const outcomeChars = outcomes.join('\n').length;
+  const langs = J.languages;
+  const certs = J.certifications;
+  return `
+  <section class="card section">
+    ${sectionHead('Resume', 'Used when you apply to jobs on BONC. Who can open it is set under Visibility.')}
+    ${file ? `
+      <div class="resume-file">
+        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--brand);flex:none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+        <div class="name">${esc(file)}<small>Attached to your job profile</small></div>
+        <label class="btn btn-outline btn-sm" for="resumeAttach" style="cursor:pointer">Replace</label>
+        <button type="button" class="btn btn-ghost btn-sm" data-action="resume-remove">Remove</button>
+      </div>
+    ` : `
+      <label class="empty-cta" for="resumeAttach" style="flex-direction:column;gap:3px;padding:18px">
+        <span>📎 Upload resume</span>
+        <small style="font-weight:400;color:var(--sub);font-size:12px">PDF or Word, up to 5 MB (or use BONC Astra AI above to autofill)</small>
+      </label>
+    `}
+  </section>
+
+  <section class="card section">
+    ${sectionHead(`Primary skills (${J.skills.primary.length}/${LIMITS.primary})`, 'The skills you are strongest in. Rate each from 1 to 10.')}
+    <div class="tier-legend" aria-label="Rating scale"><span><b>1–3</b> Basic</span><span><b>4–6</b> Intermediate</span><span><b>7–8</b> Advanced</span><span><b>9–10</b> Master</span></div>
+    ${skillRows('primary')}
+  </section>
+
+  <section class="card section">
+    ${sectionHead(`Secondary skills (${J.skills.secondary.length}/${LIMITS.secondary})`, 'Supporting skills you also bring')}
+    ${skillRows('secondary')}
+  </section>
+
+  <section class="card section">
+    ${sectionHead('Roles & focus')}
+    <div class="grid">
+      ${Pills('job_profile.target_roles', 'Target roles', { span: false, list: 'roles', placeholder: 'e.g. Product Manager' })}
+      ${Pills('job_profile.tools', 'Tools & platforms', { span: false, list: 'tools', placeholder: 'e.g. Jira, SAP' })}
+      ${Pills('job_profile.preferred_locations', 'Preferred locations', { span: false, list: 'locations', placeholder: 'e.g. Bengaluru' })}
+      ${Pills('job_profile.sub_domains', 'Sub-domains', { span: false, placeholder: 'e.g. B2B SaaS, Quick Commerce' })}
+      ${chipToggleGroup('job_profile.industry_clusters', 'Industry clusters', ENUMS.industry, LIMITS.industry, { collapseAt: 11 })}
+      ${chipToggleGroup('job_profile.work_modes', 'Work modes', ENUMS.workMode, 3)}
+    </div>
+  </section>
+
+  <section class="card section">
+    ${sectionHead('Experience & availability')}
+    <div>${Check('job_profile.is_fresher', "I'm a fresher")}</div>
+
+    <div class="sub-section">
+      <h4 class="sub-section-title">Current role</h4>
+      <div class="grid">
+        ${F('job_profile.total_experience_years', 'Total experience (years)', { type: 'number', step: 0.5, placeholder: 'e.g. 5', disabled: J.is_fresher })}
+        ${F('job_profile.current_company', 'Current company', { placeholder: 'e.g. Acme Pvt Ltd', disabled: J.is_fresher })}
+        ${F('job_profile.current_designation', 'Current designation', { placeholder: 'e.g. Senior Analyst', disabled: J.is_fresher })}
+      </div>
+    </div>
+
+    <div class="sub-section">
+      <h4 class="sub-section-title">Salary</h4>
+      <div class="grid">
+        ${unitInput('job_profile.current_salary_amount', 'job_profile.current_salary_unit', 'Current salary', 'Amount', ENUMS.salaryUnit)}
+        ${unitInput('job_profile.expected_salary_amount', 'job_profile.expected_salary_unit', 'Expected salary', 'Amount', ENUMS.salaryUnit)}
+      </div>
+    </div>
+
+    <div class="sub-section">
+      <h4 class="sub-section-title">Notice period</h4>
+      <div class="checks-row" style="margin-bottom:8px">
+        ${Check('job_profile.join_immediately', 'I can join immediately')}
+        ${Check('job_profile.serving_notice_period', "I'm serving my notice period")}
+      </div>
+      <div class="grid">
+        ${unitInput('job_profile.notice_period_value', 'job_profile.notice_period_unit', 'Notice period', 'e.g. 30', ENUMS.noticeUnit, { int: true })}
+      </div>
+    </div>
+
+    <div class="sub-section">
+      <h4 class="sub-section-title">Location</h4>
+      <div class="grid cols-3">
+        ${F('job_profile.country', 'Country', { placeholder: 'India' })}
+        ${F('job_profile.state', 'State', { placeholder: 'Select state' })}
+        ${F('job_profile.city', 'City', { placeholder: 'Select city' })}
+      </div>
+      <div style="margin-top:6px">${Check('job_profile.open_to_relocation', 'Open to relocation')}</div>
+    </div>
+
+    <div class="sub-section">
+      <div class="grid">
+        ${F('job_profile.linkedin_url', 'LinkedIn profile URL', { type: 'url', inputmode: 'url', placeholder: 'https://www.linkedin.com/in/your-name', span: true })}
+      </div>
+    </div>
+  </section>
+
+  <section class="card section">
+    ${sectionHead(`Key outcomes (<span data-outcomes-count>${outcomeChars}</span>/${LIMITS.outcomes})`, "Results you're proud of, including where each contribution applied — e.g. At Nimbus Commerce: Cut settlement time by 40%.", `<button type="button" class="btn btn-ghost btn-sm" data-action="outcome-add">${PLUS} Add outcome</button>`, true)}
+    <div class="items">
+      ${outcomes.length ? outcomes.map((text, i) => {
+        const p = `job_profile.key_outcomes.${i}`;
+        const ai = aiItems.has(p) || aiPaths.has(p);
+        return `<div class="outcome-row">
+          <input type="text" class="input${ai ? ' ai-filled' : ''}" id="${fid(p)}" data-outcome-index="${i}" value="${esc(text)}" placeholder="e.g. At Acme Pvt Ltd (Atlas): Reduced turnaround time by 35%." maxlength="${LIMITS.outcomes}" aria-label="Key outcome ${i + 1}">
+          <button type="button" class="btn-icon" data-action="outcome-remove" data-i="${i}" aria-label="Remove outcome ${i + 1}" title="Remove">${TRASH}</button>
+        </div>`;
+      }).join('') : `<button type="button" class="empty-cta" data-action="outcome-add">${PLUS} Add your first outcome</button>`}
+    </div>
+  </section>
+
+  <section class="card section">
+    ${sectionHead(`Languages (${langs.length}/${LIMITS.languages})`, 'Add the languages you can work in.', addBtn('job_profile.languages', 'Add language', langs.length >= LIMITS.languages))}
     <div class="items">
       ${langs.length ? langs.map((l, i) => {
-        const p = `education_and_experience.languages.${i}`;
+        const p = `job_profile.languages.${i}`;
         return `<div class="lang-row">
           ${F(p + '.language', 'Language', { required: true, placeholder: 'e.g. English', list: 'languages' })}
           ${F(p + '.proficiency', 'Proficiency', { type: 'select', options: ENUMS.langProf, placeholder: 'Select proficiency' })}
           <button type="button" class="btn-icon" style="margin-top:27px" data-action="remove" data-path="${p}" aria-label="Remove language ${i + 1}" title="Remove">${TRASH}</button>
         </div>`;
-      }).join('') : '<div class="empty">No languages added yet.</div>'}
+      }).join('') : `<button type="button" class="empty-cta" data-action="add" data-list="job_profile.languages">${PLUS} Add your first language</button>`}
     </div>
-  </section>`;
-}
-function renderCertifications() {
-  const certs = state.education_and_experience.certifications;
-  return `<section class="card section">
-    ${sectionHead('Professional Certifications', `${certs.length} of ${LIMITS.certifications} added`, addBtn('education_and_experience.certifications', 'Add Certification', certs.length >= LIMITS.certifications))}
+  </section>
+
+  <section class="card section">
+    ${sectionHead(`Certifications (${certs.length}/${LIMITS.certifications})`, 'Add certifications that back up your skills.', addBtn('job_profile.certifications', 'Add certification', certs.length >= LIMITS.certifications))}
     <div class="items">
       ${certs.length ? certs.map((c, i) => {
-        const p = `education_and_experience.certifications.${i}`;
+        const p = `job_profile.certifications.${i}`;
         return itemCard(p, c.name || `Certification ${i + 1}`, `
           ${F(p + '.name', 'Certification Name', { required: true, placeholder: 'e.g. PMP, AWS Solutions Architect' })}
           ${F(p + '.issuer', 'Issuing Organisation', { placeholder: 'e.g. PMI, Amazon Web Services' })}
@@ -1306,8 +1659,16 @@ function renderCertifications() {
           ${F(p + '.expiry_date', 'Expiry Date', { type: 'date', disabled: c.does_not_expire, hint: c.does_not_expire ? 'Does not expire' : undefined })}
           <div class="field span-2">${Check(p + '.does_not_expire', 'This certification does not expire')}</div>
           ${F(p + '.credential_url', 'Credential URL', { type: 'url', placeholder: 'https://', inputmode: 'url', span: true })}`, certStatus(c));
-      }).join('') : '<div class="empty">No certifications added yet.</div>'}
+      }).join('') : `<button type="button" class="empty-cta" data-action="add" data-list="job_profile.certifications">${PLUS} Add your first certification</button>`}
     </div>
+  </section>
+
+  <section class="card section">
+    ${sectionHead('Visibility', 'Choose who can see your job profile and resume. Your salary is only ever shown to you.')}
+    ${Switch('job_profile.open_to_work', 'Open to work', "Shows recruiters you're looking.")}
+    ${Switch('job_profile.show_job_profile_on_public_profile', 'Show job profile on my public profile', 'When off, only you can see it.')}
+    ${Switch('job_profile.let_signed_in_members_open_resume', 'Let signed-in members open my resume', "Visitors who aren't signed in never can.")}
+    ${Switch('job_profile.share_resume_with_verified_businesses', 'Share my resume with verified businesses', 'Employers of jobs you apply to can always open it.')}
   </section>`;
 }
 
@@ -1326,23 +1687,10 @@ function renderCareer() {
     <div class="grid">
       ${F('career_preferences.job_category', 'Job Category', { type: 'select', options: ENUMS.jobCategory, placeholder: 'Select job category', required: true })}
       ${F('career_preferences.employment_type', 'Employment Type', { type: 'select', options: ENUMS.careerEmployment, placeholder: 'Select employment type' })}
-      ${Pills('career_preferences.target_roles', 'Target Roles & Job Titles', { list: 'roles', placeholder: 'e.g. Chief Operating Officer (COO), Head of Transformation', hint: 'Pick standard titles or type an emerging one. Press Enter to add.' })}
     </div>
   </section>
   <section class="card section">
-    ${sectionHead('Work Preferences & Location', 'Recruiters filter on these.')}
-    <div class="grid cols-3">
-      ${MultiCheck('career_preferences.work_modes', 'Work Mode', ENUMS.workMode)}
-      ${F('career_preferences.preferred_country', 'Country', { placeholder: 'Enter country' })}
-      ${F('career_preferences.preferred_state', 'State', { placeholder: 'Enter state' })}
-      ${F('career_preferences.preferred_city', 'City', { placeholder: 'Enter city' })}
-      ${Pills('career_preferences.preferred_locations', 'Other Preferred Locations', { list: 'locations', placeholder: 'e.g. Bengaluru, Gurugram' })}
-    </div>
-    ${Switch('career_preferences.open_to_relocation', 'Open to relocation', 'Show recruiters you would move for the right role.')}
-  </section>
-  ${renderSharing()}
-  <section class="card section">
-    ${sectionHead('Experience & Salary')}
+    ${sectionHead('Experience & Salary Range')}
     <div class="grid">
       ${F('career_preferences.experience_years_min', 'Min Experience (years)', { type: 'number', step: 0.5, placeholder: 'e.g. 2' })}
       ${F('career_preferences.experience_years_max', 'Max Experience (years)', { type: 'number', step: 0.5, placeholder: 'e.g. 5' })}
@@ -1352,23 +1700,14 @@ function renderCareer() {
   </section>`;
 }
 
-function renderSharing() {
-  const C = state.career_preferences;
-  const file = C.resume_file_name;
-  return `<section class="card section">
-    ${sectionHead('Resume & Recruiter Sharing', 'Control who can see your resume.')}
-    <div class="resume-file">
-      <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--brand);flex:none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
-      <div class="name">${file ? esc(file) : 'No resume attached'}<small>${file ? 'Attached to your profile' : 'PDF, DOC or DOCX · up to ' + CONFIG.maxResumeMb + ' MB'}</small></div>
-      <label class="btn btn-outline btn-sm" for="resumeAttach" style="cursor:pointer">${file ? 'Replace' : 'Attach resume'}</label>
-      ${file ? '<button type="button" class="btn btn-ghost btn-sm" data-action="resume-remove">Remove</button>' : ''}
-    </div>
-    ${Switch('career_preferences.share_with_verified_recruiters', 'Share with verified recruiters', 'Recruiters verified by BONC can view and download your resume.')}
-    ${Switch('career_preferences.show_resume_on_public_profile', 'Show resume on my public profile', 'Anyone who views your profile can download it.')}
-  </section>`;
-}
-
-const RENDERERS = { basic: renderBasic, networking: renderNetworking, education: renderEducation, career: renderCareer };
+const RENDERERS = {
+  basic: renderBasic,
+  password: renderPassword,
+  networking: renderNetworking,
+  education: renderEducation,
+  job: renderJob,
+  career: renderCareer,
+};
 let rendering = false; // Chrome fires focusout on the focused element when innerHTML removes it
 function renderForms() {
   rendering = true;
@@ -1382,7 +1721,7 @@ function renderForms() {
 
 /* ---------- Header, badges, status ---------- */
 function updateSummary() {
-  const B = state.basic_details, N = state.networking;
+  const B = state.basic_details, N = state.networking, J = state.job_profile;
   const name = [B.first_name, B.middle_name, B.last_name].filter(Boolean).join(' ');
   const nameEl = document.getElementById('sumName');
   nameEl.textContent = name || 'Your name';
@@ -1403,9 +1742,8 @@ function updateSummary() {
     B.first_name, B.last_name, B.gender, B.alternate_phone_number, B.primary_address.city, B.primary_address.pincode,
     N.profession, N.location, N.date_of_birth, N.tag_line, N.about, N.social_links.length,
     state.education_and_experience.education.length, state.education_and_experience.experience.length,
-    state.education_and_experience.skills.primary.length, state.education_and_experience.languages.length,
-    state.career_preferences.job_category, state.career_preferences.work_modes.length, state.career_preferences.employment_type,
-    state.career_preferences.target_roles.length, state.career_preferences.resume_file_name,
+    J.skills.primary.length, J.languages.length, J.work_modes.length, J.target_roles.length, J.resume_file_name,
+    state.career_preferences.job_category, state.career_preferences.employment_type,
   ];
   const pct = Math.round(100 * checks.filter(v => !isEmpty(v) && v !== 0).length / checks.length);
   document.getElementById('sumPct').textContent = pct + '%';
@@ -1436,7 +1774,9 @@ function updateChrome() { updateSummary(); updateBadges(); updateStatus(); }
 function markDirty() { dirty = true; updateStatus(); }
 
 /* ---------- Tabs ---------- */
+const TAB_ALIASES = { experience: 'education', 'job-profile': 'job', job_profile: 'job' };
 function switchTab(tab, { focus = false } = {}) {
+  tab = TAB_ALIASES[tab] || tab;
   if (!TABS[tab]) tab = 'basic';
   activeTab = tab;
   for (const t of Object.keys(TABS)) {
@@ -1462,6 +1802,22 @@ function onFieldInput(e) {
   const el = e.target;
   if (el.dataset.multi && e.type === 'change') { toggleMulti(el); return; }
   if (el.dataset.pill && el.tagName === 'SELECT' && e.type === 'change') { if (el.value) addPill(el.dataset.pill, el.value); return; }
+  if (el.dataset.outcomeIndex !== undefined) {
+    const idx = +el.dataset.outcomeIndex;
+    const list = state.job_profile.key_outcomes;
+    const otherLen = list.reduce((n, v, i) => (i === idx ? n : n + v.length + 1), 0);
+    const maxForThis = Math.max(0, LIMITS.outcomes - otherLen);
+    if (el.value.length > maxForThis) el.value = el.value.slice(0, maxForThis);
+    list[idx] = el.value;
+    aiPaths.delete(`job_profile.key_outcomes.${idx}`);
+    aiItems.delete(`job_profile.key_outcomes.${idx}`);
+    el.classList.remove('ai-filled');
+    const cEl = document.querySelector('[data-outcomes-count]');
+    if (cEl) cEl.textContent = list.join('\n').length;
+    markDirty();
+    updateChrome();
+    return;
+  }
   const path = el.dataset.path;
   if (!path) return;
   let v;
@@ -1501,6 +1857,9 @@ function onFieldInput(e) {
     }
     if (v && /currently_(working|studying)_here$/.test(path)) setPath(state, path.replace(/currently_\w+$/, 'to_date'), null);
     if (v && path.endsWith('.does_not_expire')) setPath(state, path.replace(/does_not_expire$/, 'expiry_date'), null);
+    if (path === 'job_profile.is_fresher' && v && state.job_profile.total_experience_years == null) state.job_profile.total_experience_years = 0;
+    if (path === 'job_profile.join_immediately' && v) state.job_profile.serving_notice_period = false;
+    if (path === 'job_profile.serving_notice_period' && v) state.job_profile.join_immediately = false;
     rerenderKeepFocus(el.id);
   } else {
     updateChrome();
@@ -1552,11 +1911,42 @@ form.addEventListener('click', e => {
     removeAt(path, +btn.dataset.i);
     if (!getPath(state, path).length) aiPaths.delete(path);
     rerenderKeepFocus(fid(path));
+  } else if (btn.dataset.action === 'chip-toggle') {
+    const path = btn.dataset.path, val = btn.dataset.value;
+    const list = getPath(state, path);
+    const max = TAG_LIMIT[path] || 10;
+    const idx = list.indexOf(val);
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      aiItems = reindex(aiItems, path, idx);
+      if (!list.length) aiPaths.delete(path);
+    } else {
+      if (list.length >= max) { toast(`You can choose up to ${max}.`, true); return; }
+      list.push(val);
+    }
+    markDirty();
+    renderForms();
+  } else if (btn.dataset.action === 'toggle-industries') {
+    showAllIndustries = !showAllIndustries;
+    renderForms();
   } else if (btn.dataset.action === 'skill-add') {
     addSkill(btn.dataset.tier);
+  } else if (btn.dataset.action === 'skill-focus') {
+    document.getElementById('skill-add-' + btn.dataset.tier)?.focus();
   } else if (btn.dataset.action === 'skill-move') {
     moveSkill(btn.dataset.path);
+  } else if (btn.dataset.action === 'outcome-add') {
+    const outcomes = state.job_profile.key_outcomes;
+    if (outcomes.join('\n').length >= LIMITS.outcomes) { toast(`Key outcomes cannot exceed ${LIMITS.outcomes} characters.`, true); return; }
+    outcomes.push('');
+    markDirty();
+    renderForms();
+    document.getElementById(fid(`job_profile.key_outcomes.${outcomes.length - 1}`))?.focus();
+  } else if (btn.dataset.action === 'outcome-remove') {
+    removeAt('job_profile.key_outcomes', +btn.dataset.i);
+    renderForms();
   } else if (btn.dataset.action === 'resume-remove') {
+    state.job_profile.resume_file_name = null;
     state.career_preferences.resume_file_name = null;
     markDirty();
     renderForms();
@@ -1653,7 +2043,7 @@ function addSkill(tier) {
   const input = document.getElementById('skill-add-' + tier);
   const names = (input?.value || '').split(',').map(s => s.trim().replace(/\s+/g, ' ')).filter(Boolean);
   if (!names.length) { input?.focus(); return; }
-  const S = state.education_and_experience.skills;
+  const S = state.job_profile.skills;
   const have = new Set([...S.primary, ...S.secondary].map(s => normKey(s.name)));
   let dup = 0, full = false;
   for (const name of names) {
@@ -1672,14 +2062,14 @@ function moveSkill(path) {
   if (!m) return;
   const [, from, idx] = m;
   const to = from === 'primary' ? 'secondary' : 'primary';
-  const S = state.education_and_experience.skills;
+  const S = state.job_profile.skills;
   if (S[to].length >= LIMITS[to]) { toast(`You can add up to ${LIMITS[to]} ${to} skills.`, true); return; }
   const [item] = S[from].splice(+idx, 1);
-  aiPaths = reindex(aiPaths, `education_and_experience.skills.${from}`, +idx);
-  aiItems = reindex(aiItems, `education_and_experience.skills.${from}`, +idx);
+  aiPaths = reindex(aiPaths, `job_profile.skills.${from}`, +idx);
+  aiItems = reindex(aiItems, `job_profile.skills.${from}`, +idx);
   to === 'primary' ? S.primary.push(item) : S.secondary.unshift(item);
   if (to === 'secondary') { // shifted every secondary index by one
-    const shift = set => new Set([...set].map(p => p.replace(/^(education_and_experience\.skills\.secondary\.)(\d+)/, (_, a, n) => a + (+n + 1))));
+    const shift = set => new Set([...set].map(p => p.replace(/^(job_profile\.skills\.secondary\.)(\d+)/, (_, a, n) => a + (+n + 1))));
     aiPaths = shift(aiPaths); aiItems = shift(aiItems);
   }
   errors = {};
@@ -1694,7 +2084,8 @@ document.getElementById('resumeAttach').addEventListener('change', e => {
   if (!file) return;
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   if (!['pdf', 'doc', 'docx'].includes(ext)) { toast('Attach a PDF, DOC or DOCX resume.', true); return; }
-  if (file.size > CONFIG.maxResumeMb * 1024 * 1024) { toast(`The file is larger than ${CONFIG.maxResumeMb} MB.`, true); return; }
+  if (file.size > 5 * 1024 * 1024) { toast('The file is larger than 5 MB.', true); return; }
+  state.job_profile.resume_file_name = file.name;
   state.career_preferences.resume_file_name = file.name;
   markDirty();
   renderForms();
@@ -1742,6 +2133,12 @@ function validate() {
   pin('basic_details.primary_address.pincode');
   state.basic_details.additional_addresses.forEach((_, i) => pin(`basic_details.additional_addresses.${i}.pincode`));
 
+  const P = state.password;
+  if (P.new_password || P.confirm_password) {
+    if ((P.new_password || '').length < 8) errs['password.new_password'] = 'Password must be at least 8 characters.';
+    if (P.new_password !== P.confirm_password) errs['password.confirm_password'] = 'Passwords do not match.';
+  }
+
   const dob = dmyToIso(state.networking.date_of_birth);
   if (dob && dob > today()) errs['networking.date_of_birth'] = 'Date of birth cannot be in the future.';
   state.networking.social_links.forEach((s, i) => {
@@ -1764,13 +2161,16 @@ function validate() {
     before(p + '.from_date', p + '.to_date', 'End date must be after the start date.');
   });
 
-  const E = state.education_and_experience;
+  const J = state.job_profile;
   for (const tier of ['primary', 'secondary']) {
-    E.skills[tier].forEach((_, i) => need(`education_and_experience.skills.${tier}.${i}.name`, 'Enter the skill name or remove it.'));
+    J.skills[tier].forEach((_, i) => need(`job_profile.skills.${tier}.${i}.name`, 'Enter the skill name or remove it.'));
   }
-  E.languages.forEach((_, i) => need(`education_and_experience.languages.${i}.language`, 'Enter a language or remove it.'));
-  E.certifications.forEach((c, i) => {
-    const p = `education_and_experience.certifications.${i}`;
+  if (J.linkedin_url && !/^(https?:\/\/)?[^\s/$.?#]+\.[^\s]+$/i.test(J.linkedin_url)) {
+    errs['job_profile.linkedin_url'] = 'Enter a valid URL.';
+  }
+  J.languages.forEach((_, i) => need(`job_profile.languages.${i}.language`, 'Enter a language or remove it.'));
+  J.certifications.forEach((c, i) => {
+    const p = `job_profile.certifications.${i}`;
     need(p + '.name', 'Certification name is required.');
     before(p + '.issue_date', p + '.expiry_date', 'Expiry date must be after the issue date.');
     if (c.credential_url && !/^(https?:\/\/)?[^\s/$.?#]+\.[^\s]+$/i.test(c.credential_url)) errs[p + '.credential_url'] = 'Enter a valid URL.';
@@ -1788,6 +2188,7 @@ function validate() {
 // Schema-shaped payload: trimmed strings, explicit nulls, booleans for flags.
 function getData() {
   const out = clone(state);
+  delete out.password;
   const walk = o => {
     for (const k of Object.keys(o)) {
       const v = o[k];
@@ -1802,10 +2203,32 @@ function getData() {
   for (const e of out.education_and_experience.education) { e.institute_name ??= ''; e.degree ??= ''; e.currently_studying_here = !!e.currently_studying_here; }
   for (const e of out.education_and_experience.experience) { e.company_name ??= ''; e.designation ??= ''; e.currently_working_here = !!e.currently_working_here; }
   for (const a of out.basic_details.additional_addresses) a.set_as_default_address = !!a.set_as_default_address;
-  for (const c of out.education_and_experience.certifications) c.does_not_expire = !!c.does_not_expire;
+
+  const J = out.job_profile;
+  for (const c of J.certifications) c.does_not_expire = !!c.does_not_expire;
+  J.key_outcomes = J.key_outcomes.filter(Boolean);
+  for (const k of ['is_fresher', 'join_immediately', 'serving_notice_period', 'open_to_relocation', 'open_to_work', 'show_job_profile_on_public_profile', 'let_signed_in_members_open_resume', 'share_resume_with_verified_businesses']) J[k] = !!J[k];
+
+  // Mirror Job Profile into education_and_experience & career_preferences for backward compatibility.
+  out.education_and_experience.skills = clone(J.skills);
+  out.education_and_experience.tools = [...J.tools];
+  out.education_and_experience.industry_clusters = [...J.industry_clusters];
+  out.education_and_experience.sub_domains = [...J.sub_domains];
+  out.education_and_experience.languages = clone(J.languages);
+  out.education_and_experience.certifications = clone(J.certifications);
+
   const C = out.career_preferences;
-  C.work_mode = C.work_modes[0] ?? null; // the original single-value field, for existing consumers
-  for (const k of ['open_to_relocation', 'share_with_verified_recruiters', 'show_resume_on_public_profile']) C[k] = !!C[k];
+  C.target_roles = [...J.target_roles];
+  C.preferred_locations = [...J.preferred_locations];
+  C.preferred_country = J.country ?? C.preferred_country;
+  C.preferred_state = J.state ?? C.preferred_state;
+  C.preferred_city = J.city ?? C.preferred_city;
+  C.work_modes = J.work_modes.map(m => (m === 'Onsite' ? 'On-Site' : m));
+  C.work_mode = C.work_modes[0] ?? null;
+  C.open_to_relocation = J.open_to_relocation;
+  C.resume_file_name = J.resume_file_name;
+  C.share_with_verified_recruiters = J.share_resume_with_verified_businesses;
+  C.show_resume_on_public_profile = J.show_job_profile_on_public_profile;
   return out;
 }
 
@@ -1924,7 +2347,7 @@ function setExtracting() {
   clearInterval(busyTimer);
   busyTimer = setInterval(tick, 1000);
 }
-const STAGE_TEXT = { reading: 'Reading your resume…', extracting: 'Filling in your details…' };
+const STAGE_TEXT = { reading: 'BONC Astra AI is reading your resume…', extracting: 'BONC Astra AI is filling in your details…' };
 
 /* ---------- Streaming autofill: fields fill in while the model is still writing ----------
    Each partial result is applied to the profile as it was before the upload, so the final
@@ -2090,7 +2513,10 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
   const snapshot = { state: clone(state), ai: new Set(aiPaths), items: new Set(aiItems), errors: { ...errors }, dirty };
   const res = applyExtraction(raw, { replace: els.replace.checked });
   // The uploaded resume becomes the profile's resume unless one is already attached.
-  if (res.filled > 0 && fileName && !state.career_preferences.resume_file_name) state.career_preferences.resume_file_name = fileName;
+  if (res.filled > 0 && fileName) {
+    if (!state.job_profile.resume_file_name) state.job_profile.resume_file_name = fileName;
+    if (!state.career_preferences.resume_file_name) state.career_preferences.resume_file_name = fileName;
+  }
   if (res.filled === 0) {
     renderResult({
       kind: 'info',
@@ -2170,6 +2596,27 @@ const SAMPLE = {
     ],
     skills: { primary: [{ name: 'Python', proficiency: null, years: null }, { name: 'System Design' }, { name: 'Payments' }, { name: 'PostgreSQL' }, { name: 'API Design' }], secondary: [{ name: 'TypeScript' }, { name: 'Kafka' }] },
     tools: ['Docker', 'Kubernetes', 'AWS', 'Git'],
+    languages: [{ language: 'English', proficiency: 'Fluent' }, { language: 'Hindi', proficiency: 'Native / Bilingual' }],
+    certifications: [{ name: 'AWS Certified Solutions Architect – Associate', issuer: 'Amazon Web Services', issue_date: 'Mar 2023', expiry_date: 'Mar 2026', credential_url: null }],
+  },
+  job_profile: {
+    skills: { primary: [{ name: 'Python', proficiency: 9, years: 6 }, { name: 'System Design', proficiency: 8, years: 5 }, { name: 'Payments', proficiency: 8, years: 4 }, { name: 'PostgreSQL', proficiency: 8, years: 5 }, { name: 'API Design', proficiency: 9, years: 6 }], secondary: [{ name: 'TypeScript', proficiency: 7, years: 3 }, { name: 'Kafka', proficiency: 7, years: 3 }] },
+    target_roles: ['Senior Software Engineer', 'Engineering Manager'],
+    tools: ['Docker', 'Kubernetes', 'AWS', 'Git'],
+    preferred_locations: ['Gurugram', 'Bengaluru'],
+    sub_domains: ['B2B Marketplaces', 'Payments'],
+    industry_clusters: ['Technology & Software', 'Banking, Financial Services & Insurance'],
+    work_modes: ['Hybrid', 'Remote'],
+    is_fresher: false,
+    total_experience_years: 6,
+    current_company: 'Nimbus Commerce',
+    current_designation: 'Senior Software Engineer',
+    country: 'India',
+    state: 'Haryana',
+    city: 'Gurgaon',
+    open_to_relocation: true,
+    linkedin_url: 'https://www.linkedin.com/in/aarav-mehta-example',
+    key_outcomes: ['At Nimbus Commerce (Senior Software Engineer): Cut settlement time by 40% for 1,200 merchants.', 'At Nimbus Commerce (Senior Software Engineer): Led a team of 5 engineers through the payments re-platform.'],
     languages: [{ language: 'English', proficiency: 'Fluent' }, { language: 'Hindi', proficiency: 'Native / Bilingual' }],
     certifications: [{ name: 'AWS Certified Solutions Architect – Associate', issuer: 'Amazon Web Services', issue_date: 'Mar 2023', expiry_date: 'Mar 2026', credential_url: null }],
   },

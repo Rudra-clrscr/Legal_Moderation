@@ -673,6 +673,9 @@ def test_profile_html_served_and_linked(env):
     res_profile = client.get("/profile.html")
     assert res_profile.status_code == 200
     assert "/api/profile/extract-resume" in res_profile.text
+    assert 'data-tab="job"' in res_profile.text
+    assert 'data-tab="password"' in res_profile.text
+    assert "Astra AI filling instructions" in res_profile.text
 
     res_index = client.get("/")
     assert res_index.status_code == 200
@@ -926,3 +929,55 @@ def test_contact_lines_recovered_from_ocr_when_text_layer_has_none():
     assert _has_contact("call 9000011111") and _has_contact("a.b@gmail.com")
     ocr = "Arjun Verma\n\narchitecture.\n\n\\$ arjunverma01011990@example.com\n\n9000011111\n\n• Noida, Noida, India\n\n## WORK EXPERIENCE\n"
     assert _contact_lines(ocr) == ["arjunverma01011990@example.com", "9000011111", "Noida, Noida, India"]
+
+
+def test_job_profile_fields_and_sync():
+    from app.profile_schemas import BONCProfileExtraction
+
+    p = BONCProfileExtraction.model_validate({
+        "basic_details": {"primary_address": {"country": "India", "state": "Karnataka", "city": "Bengaluru"}},
+        "networking": {"social_links": [{"platform": "LinkedIn", "url": "https://linkedin.com/in/maya-rao"}]},
+        "education_and_experience": {
+            "experience": [{
+                "company_name": "Acme Pvt Ltd",
+                "designation": "Senior Analyst",
+                "currently_working_here": True,
+                "key_outcomes": ["• Reduced turnaround time by 35% across 3 dark stores."],
+            }],
+            "skills": ["SQL", "Python", "Tableau", "Excel", "Forecasting", "Looker"],
+            "tools": [f"Tool{i}" for i in range(25)],
+            "industry_clusters": ["Media, Entertainment & Gaming", "Telecom & Media", "Technology & Software", "Energy & Utilities"],
+        },
+        "job_profile": {
+            "target_roles": ["R1", "R2", "R3", "R4", "R5", "R6"],
+            "work_modes": ["Remote", "Onsite"],
+            "current_salary_amount": 18,
+            "current_salary_unit": "lpa",
+            "notice_period_value": 30,
+            "notice_period_unit": "days",
+            "open_to_work": True,
+        },
+    })
+    jp = p.job_profile
+    assert [s.name for s in jp.skills.primary] == ["SQL", "Python", "Tableau", "Excel", "Forecasting"]
+    assert [s.name for s in jp.skills.secondary] == ["Looker"]
+    assert len(jp.tools) == 20
+    assert jp.industry_clusters == ["Media, Entertainment & Gaming", "Telecom", "Technology & Software"]
+    assert jp.target_roles == ["R1", "R2", "R3", "R4", "R5"]
+    assert jp.work_modes == ["Remote", "On-Site"]
+    assert (jp.current_company, jp.current_designation) == ("Acme Pvt Ltd", "Senior Analyst")
+    assert (jp.current_salary_amount, jp.current_salary_unit) == (18.0, "LPA")
+    assert (jp.notice_period_value, jp.notice_period_unit) == (30, "Days")
+    assert (jp.country, jp.state, jp.city) == ("India", "Karnataka", "Bengaluru")
+    assert jp.linkedin_url == "https://linkedin.com/in/maya-rao"
+    assert jp.key_outcomes == ["At Acme Pvt Ltd (Senior Analyst): Reduced turnaround time by 35% across 3 dark stores."]
+    assert jp.open_to_work is True
+    assert p.career_preferences.work_modes == ["Remote", "On-Site"]
+
+    # Certification issue_date written as a course date range keeps the completion date.
+    cert = BONCProfileExtraction.model_validate({
+        "education_and_experience": {
+            "certifications": [{"name": ".Net Full Stack Development", "issue_date": "January 2024 - March 2024"}]
+        }
+    }).job_profile.certifications[0]
+    assert cert.issue_date == "March 2024"

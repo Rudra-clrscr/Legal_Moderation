@@ -162,3 +162,61 @@ def test_analysis_requires_ready_document(env):
     assert client.get("/api/documents/../../etc").status_code == 404
     res = client.post("/api/documents", files={"file": ("a.txt", b"hello", "text/plain")})
     assert res.status_code == 415
+
+
+def test_engine_endpoints(env):
+    client, _ = env
+    res = client.get("/api/engine")
+    assert res.status_code == 200
+    assert res.json()["engine"] == "auto"
+
+    res = client.post("/api/engine", json={"engine": "cpu"})
+    assert res.status_code == 200
+    assert res.json() == {"engine": "cpu", "status": "ok"}
+    assert client.get("/api/engine").json()["engine"] == "cpu"
+
+    assert client.post("/api/engine", json={"engine": "invalid"}).status_code == 422
+
+
+def test_swagger_and_openapi_cover_all_endpoints(env):
+    client, _ = env
+    assert client.get("/docs").status_code == 200
+    assert client.get("/redoc").status_code == 200
+    spec_res = client.get("/openapi.json")
+    assert spec_res.status_code == 200
+    spec = spec_res.json()
+
+    expected_operations = {
+        "/api/health": {"get"},
+        "/api/engine": {"get", "post"},
+        "/api/documents": {"get", "post"},
+        "/api/documents/{doc_id}": {"get", "delete"},
+        "/api/documents/{doc_id}/chunks": {"get"},
+        "/api/documents/{doc_id}/chat": {"post"},
+        "/api/documents/{doc_id}/risk-analysis": {"post"},
+        "/api/documents/{doc_id}/summary": {"get", "post"},
+        "/api/profile/warmup": {"post"},
+        "/api/profile/extract-resume": {"post"},
+        "/api/profile/extract-resume/stream": {"post"},
+    }
+    paths = spec["paths"]
+    assert set(paths.keys()) == set(expected_operations.keys())
+    for path, methods in expected_operations.items():
+        assert methods.issubset(paths[path].keys())
+        for method in methods:
+            op = paths[path][method]
+            assert op.get("tags"), f"{method.upper()} {path} missing OpenAPI tags"
+            assert op.get("summary"), f"{method.upper()} {path} missing OpenAPI summary"
+
+    for sse_path in ("/api/documents/{doc_id}/chat", "/api/documents/{doc_id}/risk-analysis", "/api/profile/extract-resume/stream"):
+        content = paths[sse_path]["post"]["responses"]["200"]["content"]
+        assert "text/event-stream" in content
+        assert "application/json" not in content
+
+    schemas = spec["components"]["schemas"]
+    for name in ("HealthResponse", "EngineStatusResponse", "EngineSelectRequest", "DocumentChunk", "ErrorResponse", "BONCProfileExtraction"):
+        assert name in schemas
+
+    # Product branding check: OpenAPI docs must not expose raw model/OCR names.
+    spec_text = json.dumps(spec).lower()
+    assert "marker" not in spec_text and "qwen" not in spec_text

@@ -21,6 +21,41 @@ from app.errors import LegalBotError
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
 
+_API_DESCRIPTION = """BONC Astra AI - Structural Vision Model (SVM): document reading (scanned ones too), grounded Q&A, risk review, map-reduce summaries, and BONC profile resume autofill.
+
+### Capabilities
+- **Documents & OCR**: Upload PDF, Word (`.doc`/`.docx`), or image files with optional PDF password decryption, quality-scored extraction via **BONC Astra AI - Structural Vision Model (SVM)**, and clause-aware Markdown chunking.
+- **Grounded Analysis (SSE)**: Question answering and contract risk / insights review stream Server-Sent Events (`text/event-stream`) with validated `[S#]` source citations.
+- **Summaries**: Asynchronous map-reduce document summaries with progress polling.
+- **BONC Profile**: Resume parsing and structured profile extraction (`BONCProfileExtraction`), available as both one-shot JSON and live SSE streaming.
+
+### Error Envelope
+Domain errors return JSON in the form `{"error": {"code": "...", "message": "...", "details": {...}}}`.
+"""
+
+_OPENAPI_TAGS = [
+    {
+        "name": "Health & Engine",
+        "description": "Service health, available parsers/converters, and runtime inference engine selection.",
+    },
+    {
+        "name": "Documents",
+        "description": "Upload, list, inspect, delete, and view indexed chunks for legal or general documents.",
+    },
+    {
+        "name": "Analysis (SSE)",
+        "description": "Server-Sent Events (`text/event-stream`) endpoints for citation-grounded Q&A and risk/insights analysis.",
+    },
+    {
+        "name": "Summaries",
+        "description": "Start and poll background map-reduce summarization jobs.",
+    },
+    {
+        "name": "BONC Profile",
+        "description": "Warm up the extractor and parse resumes into the `BONCProfileExtraction` schema.",
+    },
+]
+
 
 async def _warm_up(container: Container) -> None:
     """Load the LLM and embedding model in the background so the first request is fast."""
@@ -60,8 +95,19 @@ def create_app(
     # <prefix>/openapi.json and sends "Try it out" calls to <prefix>/api/...
     app = FastAPI(
         title="SVM Astra AI",
-        description="BONC Astra AI - Structural Vision Model (SVM): reads documents (scanned ones too), answers questions about them, flags risks, writes summaries and fills profiles from resumes.",
         version="0.1.0",
+        description=_API_DESCRIPTION,
+        openapi_tags=_OPENAPI_TAGS,
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
+        swagger_ui_parameters={
+            "docExpansion": "list",
+            "defaultModelsExpandDepth": 2,
+            "displayRequestDuration": True,
+            "filter": True,
+            "tryItOutEnabled": True,
+        },
         lifespan=lifespan,
     )
 

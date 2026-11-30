@@ -126,6 +126,7 @@ python run_server.py --port 8080
 ```
 
 Open **http://localhost:8080** or **http://localhost:8080/demo.html** in your browser.
+Interactive API documentation is available at **http://localhost:8080/docs** (Swagger UI), **http://localhost:8080/redoc** (ReDoc), and **http://localhost:8080/openapi.json**.
 
 - `run_server.py` starts uvicorn on port **`8080`** by default in **Python UTF-8 mode** (you can specify any custom port using `--port <PORT>`). Marker's OCR engine (`indra_ocr`) reads its UTF-8 model metadata with the locale codec, which fails on Windows (cp1252) without that mode. If you start uvicorn yourself, use `python -X utf8 -m uvicorn app.main:app --port 8080`. Without it, Marker is skipped with a clear warning and the parser falls back to the text layer, so scanned documents fail.
 - `GET /api/health` shows the model state and which parsers are installed. The server starts even without an ONNX model; analysis endpoints then return `503 MODEL_UNAVAILABLE`.

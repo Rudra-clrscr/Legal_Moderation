@@ -9,6 +9,7 @@ needs direct evidence in ``resume_text``.
 
 from __future__ import annotations
 
+from datetime import date
 import re
 from difflib import SequenceMatcher
 from urllib.parse import urlparse
@@ -17,6 +18,7 @@ from app.profile_schemas import (
     AUTOFILL_MAX_SECONDARY_SKILLS,
     EXP_EMPLOYMENT_OPTIONS,
     KEY_OUTCOMES_MAX_CHARS,
+    MAX_TARGET_ROLES,
     BONCProfileExtraction,
     EducationItem,
     LanguageItem,
@@ -24,6 +26,7 @@ from app.profile_schemas import (
     SocialLink,
     _match_enum,
     platform_from_url,
+    sync_job_profile,
 )
 
 _MAX_SOCIAL_LINKS = 10
@@ -167,6 +170,8 @@ def _ground_links(profile: BONCProfileExtraction, text: str) -> None:
             # resume only has an email address: never fill a link the resume does not contain.
             continue
         key = _link_key(url)
+        if "/" not in key and any(host == d or host.endswith("." + d) for d in _PROFILE_DOMAINS):
+            continue  # bare template icon link like "https://linkedin.com/" is not a profile
         if key in seen:
             continue
         seen.add(key)
@@ -1318,6 +1323,145 @@ def _drop_primary_phone(profile: BONCProfileExtraction, primary_phone: str | Non
         basic.alternate_phone_number = None
 
 
+_EXP_YEARS_RE = re.compile(
+    r"(?:total\s+(?:work\s+)?experience\s*[:\-]?\s*(\d{1,2}(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)"
+    r"|(\d{1,2}(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:relevant\s+|work\s+|industry\s+|total\s+)?experience\b)",
+    re.IGNORECASE,
+)
+_EXP_MONTHS_RE = re.compile(r"(\d{1,2})\s*(?:years?|yrs?)\s*(?:and\s+)?(\d{1,2})\s*(?:months?|mos?)", re.IGNORECASE)
+_FRESHER_RE = re.compile(r"\b(?:fresher|entry[\s-]level|recent\s+graduate)\b", re.IGNORECASE)
+_JOIN_IMMEDIATELY_RE = re.compile(
+    r"\b(?:immediate\s+joiner|available\s+immediately|can\s+join\s+immediately|notice\s+period\s*[:\-]\s*immediate)\b",
+    re.IGNORECASE,
+)
+_SERVING_NOTICE_RE = re.compile(
+    r"\b(?:currently\s+serving\s+(?:my\s+)?notice(?:\s+period)?|serving\s+(?:my\s+)?notice(?:\s+period)?|on\s+notice\s+period)\b",
+    re.IGNORECASE,
+)
+_NOTICE_VALUE_RE = re.compile(r"\bnotice(?:\s+period)?\s*[:\-]?\s*(\d{1,3})\s*(days?|weeks?|months?)\b", re.IGNORECASE)
+_RELOCATE_RE = re.compile(r"\b(?:open\s+to\s+relocat(?:e|ion)|willing\s+to\s+relocate)\b", re.IGNORECASE)
+_TARGET_ROLES_LINE_RE = re.compile(r"^[#*•\s]*(?:target|desired|preferred)\s+roles?\s*[:\-]\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+_PREF_LOCATIONS_LINE_RE = re.compile(r"^[#*•\s]*preferred\s+locations?\s*[:\-]\s*(.+)$", re.IGNORECASE | re.MULTILINE)
+
+
+_MONTH_NUMS = {
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+
+def _parse_ym(value: str | None, *, default_month: int = 1) -> int | None:
+    """Convert a partial or full date string into an integer month index ``year * 12 + (month - 1)``."""
+    if not value:
+        return None
+    s = value.strip()
+    if m := re.fullmatch(r"(\d{4})-(\d{1,2})(?:-\d{1,2})?", s):
+        y, mo = int(m.group(1)), int(m.group(2))
+    elif m := re.fullmatch(r"\d{1,2}[-/.](\d{1,2})[-/.](\d{4})", s):
+        y, mo = int(m.group(2)), int(m.group(1))
+    elif m := re.fullmatch(r"(\d{1,2})[-/.](\d{4})", s):
+        y, mo = int(m.group(2)), int(m.group(1))
+    elif m := re.fullmatch(r"(?:19|20)\d{2}", s):
+        y, mo = int(s), default_month
+    else:
+        ym = re.search(r"\b((?:19|20)\d{2})\b", s)
+        if not ym:
+            return None
+        y = int(ym.group(1))
+        mm = next((n for k, n in _MONTH_NUMS.items() if re.search(rf"\b{k}\w*", s, re.IGNORECASE)), None)
+        mo = mm if mm is not None else default_month
+    if not (1950 <= y <= 2100 and 1 <= mo <= 12):
+        return None
+    return y * 12 + (mo - 1)
+
+
+def _estimate_experience_years(experiences: list) -> float | None:
+    """Sum non-overlapping months across non-internship roles."""
+    today = date.today()
+    now_m = today.year * 12 + (today.month - 1)
+    intervals: list[tuple[int, int]] = []
+    for exp in experiences:
+        if (exp.employment_type or "").lower() == "internship":
+            continue
+        if exp.designation and re.search(r"\bintern\b", exp.designation, re.IGNORECASE):
+            continue
+        start = _parse_ym(exp.from_date, default_month=1)
+        if start is None or start > now_m:
+            continue
+        if exp.currently_working_here:
+            end = now_m
+        else:
+            end = _parse_ym(exp.to_date, default_month=12)
+            if end is None:
+                continue
+            end = min(end, now_m)
+        if end >= start:
+            intervals.append((start, end + 1))  # inclusive month span
+    if not intervals:
+        return None
+    intervals.sort()
+    merged: list[list[int]] = []
+    for s, e in intervals:
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    months = sum(e - s for s, e in merged)
+    return round(min(60.0, months / 12.0), 1) if months > 0 else None
+
+
+def _ground_job_profile(profile: BONCProfileExtraction, text: str) -> None:
+    """Ground Job Profile fields (fresher, total experience, notice period, relocation, roles) from explicit resume text."""
+    jp = profile.job_profile
+    ee = profile.education_and_experience
+
+    if jp.total_experience_years is None:
+        m_ym = _EXP_MONTHS_RE.search(text)
+        m_yr = _EXP_YEARS_RE.search(text)
+        if m_ym:
+            yrs, mos = int(m_ym.group(1)), min(11, int(m_ym.group(2)))
+            jp.total_experience_years = round(yrs + mos / 12.0, 1)
+        elif m_yr:
+            val = float(m_yr.group(1) or m_yr.group(2))
+            if 0 <= val <= 60:
+                jp.total_experience_years = round(val, 1)
+        else:
+            jp.total_experience_years = _estimate_experience_years(ee.experience)
+
+    non_intern_roles = [e for e in ee.experience if (e.employment_type or "").lower() != "internship"]
+    if not jp.is_fresher and not non_intern_roles and (
+        _FRESHER_RE.search(text) or (ee.education and jp.total_experience_years in (None, 0.0))
+    ):
+        if _FRESHER_RE.search(text) or not ee.experience:
+            jp.is_fresher = True
+            if jp.total_experience_years is None:
+                jp.total_experience_years = 0.0
+
+    if not jp.join_immediately and _JOIN_IMMEDIATELY_RE.search(text):
+        jp.join_immediately = True
+    if not jp.serving_notice_period and _SERVING_NOTICE_RE.search(text):
+        jp.serving_notice_period = True
+    if jp.notice_period_value is None and (m_notice := _NOTICE_VALUE_RE.search(text)):
+        val = int(m_notice.group(1))
+        unit_raw = m_notice.group(2).lower()
+        unit = "Days" if unit_raw.startswith("day") else "Weeks" if unit_raw.startswith("week") else "Months"
+        if val >= 0:
+            jp.notice_period_value = val
+            jp.notice_period_unit = unit
+
+    if not jp.open_to_relocation and _RELOCATE_RE.search(text):
+        jp.open_to_relocation = True
+        profile.career_preferences.open_to_relocation = True
+
+    if not jp.target_roles and (m_roles := _TARGET_ROLES_LINE_RE.search(text)):
+        roles = [r.strip(" .") for r in re.split(r"[,/|;]+", m_roles.group(1)) if r.strip(" .")]
+        jp.target_roles = roles[:MAX_TARGET_ROLES]
+
+    if not jp.preferred_locations and (m_locs := _PREF_LOCATIONS_LINE_RE.search(text)):
+        locs = [loc.strip(" .") for loc in re.split(r"[,/|;]+", m_locs.group(1)) if loc.strip(" .")]
+        jp.preferred_locations = locs[:10]
+
+
 def ground_profile(
     profile: BONCProfileExtraction, resume_text: str, primary_phone: str | None = None
 ) -> BONCProfileExtraction:
@@ -1345,7 +1489,20 @@ def ground_profile(
     _ground_profession(profile, resume_text)
     _ground_work_modes(profile, resume_text)
     _ground_address(profile, resume_text)
+    _ground_job_profile(profile, resume_text)
     # Autofill stops at 6 secondary skills (after the section top-up and the tools move); the
     # user adds any others by hand.
     ee.skills.secondary = ee.skills.secondary[:AUTOFILL_MAX_SECONDARY_SKILLS]
+    profile.job_profile.skills = ee.skills.model_copy(deep=True)
+    profile.job_profile.tools = list(ee.tools)[:20]
+    profile.job_profile.industry_clusters = list(ee.industry_clusters)[:3]
+    profile.job_profile.sub_domains = list(ee.sub_domains)[:10]
+    profile.job_profile.languages = [item.model_copy(deep=True) for item in ee.languages]
+    profile.job_profile.certifications = [item.model_copy(deep=True) for item in ee.certifications]
+    # Re-derive LinkedIn URL from grounded social_links so dropped/invented links don't survive.
+    profile.job_profile.linkedin_url = next(
+        (s.url for s in profile.networking.social_links if s.platform == "LinkedIn"), None
+    )
+    profile.job_profile.key_outcomes = []  # re-collect grounded role outcomes cleanly
+    sync_job_profile(profile)
     return profile
