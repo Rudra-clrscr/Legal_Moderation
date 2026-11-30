@@ -1,0 +1,386 @@
+{
+ "additionalProperties": false,
+ "properties": {
+  "basic_details": {
+   "additionalProperties": false,
+   "properties": {
+    "alternate_phone_number": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "first_name": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "gender": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "last_name": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "middle_name": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "primary_address": {
+     "additionalProperties": false,
+     "properties": {
+      "city": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "country": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "house_flat_building": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "landmark": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "pincode": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "state": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "street_area_locality": {
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "required": [
+      "house_flat_building",
+      "street_area_locality",
+      "landmark",
+      "country",
+      "state",
+      "city",
+      "pincode"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "first_name",
+    "middle_name",
+    "last_name",
+    "alternate_phone_number",
+    "gender",
+    "primary_address"
+   ],
+   "type": "object"
+  },
+  "education_and_experience": {
+   "additionalProperties": false,
+   "properties": {
+    "certifications": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "issue_date": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "issuer": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "name",
+       "issuer",
+       "issue_date"
+      ],
+      "type": "object"
+     },
+     "maxItems": 20,
+     "type": "array"
+    },
+    "education": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "degree": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "description": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "field_of_study": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "from_date": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "institute_name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "location": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "to_date": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "institute_name",
+       "degree",
+       "field_of_study",
+       "location",
+       "from_date",
+       "to_date",
+       "description"
+      ],
+      "type": "object"
+     },
+     "maxItems": 10,
+     "type": "array"
+    },
+    "experience": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "company_name": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "designation": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "employment_type": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "from_date": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "location": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "to_date": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "company_name",
+       "designation",
+       "employment_type",
+       "location",
+       "from_date",
+       "to_date"
+      ],
+      "type": "object"
+     },
+     "maxItems": 15,
+     "type": "array"
+    },
+    "industry_clusters": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 3,
+     "type": "array"
+    },
+    "languages": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "language": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "proficiency": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "language",
+       "proficiency"
+      ],
+      "type": "object"
+     },
+     "maxItems": 10,
+     "type": "array"
+    },
+    "skills": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 15,
+     "type": "array"
+    },
+    "sub_domains": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 5,
+     "type": "array"
+    },
+    "tools": {
+     "items": {
+      "type": "string"
+     },
+     "maxItems": 20,
+     "type": "array"
+    }
+   },
+   "required": [
+    "education",
+    "experience",
+    "skills",
+    "tools",
+    "industry_clusters",
+    "sub_domains",
+    "languages",
+    "certifications"
+   ],
+   "type": "object"
+  },
+  "networking": {
+   "additionalProperties": false,
+   "properties": {
+    "date_of_birth": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "location": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "profession": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "social_links": {
+     "items": {
+      "additionalProperties": false,
+      "properties": {
+       "platform": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "url": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "platform",
+       "url"
+      ],
+      "type": "object"
+     },
+     "maxItems": 10,
+     "type": "array"
+    }
+   },
+   "required": [
+    "profession",
+    "location",
+    "date_of_birth",
+    "social_links"
+   ],
+   "type": "object"
+  }
+ },
+ "required": [
+  "basic_details",
+  "networking",
+  "education_and_experience"
+ ],
+ "type": "object"
+}

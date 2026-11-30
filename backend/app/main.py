@@ -52,7 +52,12 @@ _OPENAPI_TAGS = [
     },
     {
         "name": "BONC Profile",
-        "description": "Warm up the extractor and parse resumes into the `BONCProfileExtraction` schema.",
+        "description": "Warm up the extractor, parse resumes into the BONC profile, and get the form layout the result follows.",
+    },
+    {
+        "name": "Admin: Autofill fields",
+        "description": "Control resume autofill without a code change: rename fields, move them between tabs, turn them off, "
+        "give the model extra instructions, and add new fields the model fills.",
     },
 ]
 

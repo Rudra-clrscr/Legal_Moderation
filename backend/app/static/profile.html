@@ -412,6 +412,63 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   }
+
+  /* ---------- Admin: autofill field layout ---------- */
+  .tab-admin { margin-left: auto; }
+  #panel-admin { margin-top: 16px; }
+  .adm-head .section-head { align-items: flex-start; flex-wrap: wrap; }
+  .adm-toolbar { display: flex; gap: 8px; flex-wrap: wrap; }
+  .adm-meta { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--sub); }
+  .adm-meta strong { color: var(--ink-2, var(--ink)); font-weight: 600; }
+  .adm-meta .adm-dirty { color: var(--warn); font-weight: 600; }
+  .adm-meta .adm-clean { color: var(--success); font-weight: 600; }
+  .adm-note { font-size: 12.5px; color: var(--sub); margin: 10px 0 0; }
+  .adm-problems { margin: 12px 0 0; padding: 10px 12px 10px 30px; background: var(--danger-soft); border: 1px solid #fecaca; border-radius: var(--r-sm); color: var(--danger); font-size: 12.5px; }
+  .adm-problems li + li { margin-top: 3px; }
+  .adm-tab-head { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .adm-tab-head .adm-tab-label { max-width: 240px; font-weight: 600; }
+  .adm-tab-head .adm-tab-id { max-width: 200px; }
+  .adm-tab-head .adm-count { font-size: 12px; color: var(--sub); margin-right: auto; }
+  .adm-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
+  .adm-cols, .adm-row {
+    display: grid; align-items: center; gap: 8px;
+    grid-template-columns: 30px minmax(150px, 1.4fr) minmax(140px, 1fr) minmax(130px, 170px) minmax(120px, 150px) auto;
+  }
+  .adm-cols { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--sub); padding: 4px 6px; }
+  .adm-row { padding: 6px; border-top: 1px solid var(--line); }
+  .adm-row.off { background: var(--surface-2); }
+  .adm-row.off .input { color: var(--faint); }
+  .adm-row .input { padding-top: 6px; padding-bottom: 6px; }
+  .adm-on { display: grid; place-items: center; }
+  .adm-on input { width: 16px; height: 16px; accent-color: var(--brand); cursor: pointer; }
+  .adm-type { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
+  .adm-badge { font-size: 10.5px; font-weight: 600; line-height: 16px; padding: 0 6px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); white-space: nowrap; }
+  .adm-badge.custom { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
+  .adm-badge.derived { background: #fffbeb; border-color: #fde68a; color: var(--warn); }
+  .adm-badge.hinted { background: #f0fdf4; border-color: #bbf7d0; color: var(--success); }
+  .adm-actions { display: flex; gap: 2px; justify-content: flex-end; }
+  .adm-actions .btn-icon:hover { color: var(--brand); background: var(--brand-soft); }
+  .adm-actions .btn-icon.adm-del:hover { color: var(--danger); background: var(--danger-soft); }
+  .adm-actions .btn-icon:disabled { opacity: .35; cursor: default; background: transparent; }
+  .adm-more { padding: 10px 12px 12px 44px; background: var(--surface-2); border-top: 1px dashed var(--line); display: grid; gap: 12px; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .adm-more .details { font-size: 12.5px; color: var(--muted); }
+  .adm-more .details div + div { margin-top: 4px; }
+  .adm-empty { padding: 12px 6px; font-size: 12.5px; color: var(--sub); border-top: 1px solid var(--line); }
+  .adm-pre { white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px; max-height: 420px; overflow: auto; margin: 6px 0 0; }
+  .adm-result-tab { margin-top: 12px; }
+  .adm-result-tab h4 { margin: 0 0 6px; font-size: 13px; }
+  .adm-kv { display: grid; grid-template-columns: minmax(120px, 220px) minmax(0, 1fr); gap: 4px 12px; font-size: 12.5px; }
+  .adm-kv dt { color: var(--sub); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+  .adm-kv dd { margin: 0; overflow-wrap: anywhere; }
+  .adm-kv dd.adm-none { color: var(--faint); }
+  @media (max-width: 820px) {
+    .adm-cols { display: none; }
+    .adm-row { grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr); }
+    .adm-row .adm-tabsel, .adm-row .adm-type { grid-column: 2 / -1; }
+    .adm-row .adm-actions { grid-column: 1 / -1; justify-content: flex-start; }
+    .adm-more { grid-template-columns: minmax(0, 1fr); padding-left: 12px; }
+    .adm-kv { grid-template-columns: minmax(0, 1fr); }
+  }
 </style>
 </head>
 <body>
@@ -530,6 +587,7 @@
     <button class="tab" role="tab" data-tab="education" id="tab-education" aria-controls="panel-education">Education &amp; Experience <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="job" id="tab-job" aria-controls="panel-job">Job Profile <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="career" id="tab-career" aria-controls="panel-career">Career Preferences <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
+    <button class="tab tab-admin" role="tab" data-tab="admin" id="tab-admin" aria-controls="panel-admin" title="Control which fields autofill fills (admin)">⚙ Admin</button>
   </nav>
 
   <form id="profileForm" novalidate autocomplete="off">
@@ -540,6 +598,7 @@
     <div role="tabpanel" id="panel-job" aria-labelledby="tab-job" hidden></div>
     <div role="tabpanel" id="panel-career" aria-labelledby="tab-career" hidden></div>
   </form>
+  <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden></div>
 </main>
 
 <div class="actions">
@@ -561,8 +620,8 @@
    Config — endpoints are owned by the backend team.
    ====================================================================== */
 const CONFIG = {
-  extractUrl: '/api/profile/extract-resume',
-  extractStreamUrl: '/api/profile/extract-resume/stream', // fills fields as they arrive; null → one-shot
+  extractUrl: '/api/profile/extract-resume?layout=canonical', // this form uses the fixed shape; the Admin tab tests the admin layout
+  extractStreamUrl: '/api/profile/extract-resume/stream?layout=canonical', // fills fields as they arrive; null → one-shot
   warmupUrl: '/api/profile/warmup', // loads the model while the user fills the form; null → off
   saveUrl: null,                     // e.g. '/api/profile' (PUT). null → local draft.
   maxResumeMb: 10,
@@ -1777,11 +1836,20 @@ function markDirty() { dirty = true; updateStatus(); }
 const TAB_ALIASES = { experience: 'education', 'job-profile': 'job', job_profile: 'job' };
 function switchTab(tab, { focus = false } = {}) {
   tab = TAB_ALIASES[tab] || tab;
-  if (!TABS[tab]) tab = 'basic';
-  activeTab = tab;
+  if (!TABS[tab] && tab !== 'admin') tab = 'basic';
+  const isAdmin = tab === 'admin';
+  const adminBtn = document.getElementById('tab-admin');
+  adminBtn.classList.toggle('active', isAdmin);
+  adminBtn.setAttribute('aria-selected', isAdmin);
+  adminBtn.tabIndex = isAdmin ? 0 : -1;
+  document.getElementById('panel-admin').hidden = !isAdmin;
+  document.querySelector('.actions').hidden = isAdmin; // "Save Changes" saves the profile, not the layout
+  if (isAdmin) {
+    if (typeof openAdmin === 'function') openAdmin(); else window.__openAdminPending = true;
+  } else activeTab = tab;
   for (const t of Object.keys(TABS)) {
     const btn = document.getElementById('tab-' + t);
-    const on = t === tab;
+    const on = t === tab && !isAdmin;
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-selected', on);
     btn.tabIndex = on ? 0 : -1;
@@ -2652,6 +2720,432 @@ window.BONCProfile = {
   setData(obj) { state = normalizeProfile(obj || {}).data; fixups(); saved = clone(state); aiPaths.clear(); aiItems.clear(); errors = {}; dirty = false; renderForms(); },
   applyExtraction(obj, opts) { const r = applyExtraction(obj, opts); dirty = dirty || r.filled > 0; renderForms(); return r; },
 };
+</script>
+<script>
+'use strict';
+/* ======================================================================
+   Admin tab: the autofill field layout (local testing page for the admin API).
+   GET/PUT /api/admin/profile-fields, POST …/reset, POST …/prompt-preview.
+   The profile tabs above keep the fixed shape (layout=canonical); the test box
+   below shows what the API returns with this layout (layout=configured).
+   ====================================================================== */
+const ADMIN = {
+  configUrl: '/api/admin/profile-fields',
+  resetUrl: '/api/admin/profile-fields/reset',
+  previewUrl: '/api/admin/profile-fields/prompt-preview',
+  testUrl: '/api/profile/extract-resume/stream',
+};
+const ADM_TYPES = { text: 'Text', number: 'Number', date: 'Date', boolean: 'Yes / No', select: 'Dropdown', multiselect: 'Multi-select', list: 'List', group_list: 'Repeating group', object: 'Group' };
+const ADM_CUSTOM_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multiselect', 'list'];
+const ADM_CHECKABLE = ['text', 'number', 'date', 'list'];
+const adm = { cfg: null, saved: null, error: null, busy: false, open: new Set(), problems: [], preview: null, adding: null, test: null };
+
+function admDirty() { return !!adm.cfg && JSON.stringify(admBody(adm.cfg)) !== JSON.stringify(admBody(adm.saved)); }
+function admBody(cfg) { return cfg && { version: cfg.version, tabs: cfg.tabs, fields: cfg.fields }; }
+function admSlug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').replace(/^(\d)/, 'f_$1').slice(0, 40); }
+function admField(id) { return adm.cfg.fields.find(f => f.id === id); }
+
+async function admFetch(url, opts = {}) {
+  const res = await fetch(url, { ...opts, headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) } });
+  let body = null;
+  try { body = await res.json(); } catch { /* empty */ }
+  if (!res.ok) {
+    const err = new Error(body?.error?.message || (typeof body?.detail === 'string' ? body.detail : `HTTP ${res.status}`));
+    err.status = res.status; err.body = body;
+    throw err;
+  }
+  return body;
+}
+
+function openAdmin() { if (!adm.cfg && !adm.busy) admLoad(); else renderAdmin(); }
+async function admLoad() {
+  adm.busy = true; adm.error = null; renderAdmin();
+  try {
+    adm.cfg = await admFetch(ADMIN.configUrl);
+    adm.saved = clone(adm.cfg); adm.problems = []; adm.preview = null;
+  } catch (e) {
+    adm.error = e.status === 404 ? 'This server has no admin API yet. Restart the backend after updating it.' : `Could not load the field layout: ${e.message}`;
+  } finally { adm.busy = false; renderAdmin(); }
+}
+
+async function admSave() {
+  adm.busy = true; renderAdmin();
+  try {
+    adm.cfg = await admFetch(ADMIN.configUrl, { method: 'PUT', body: JSON.stringify(admBody(adm.cfg)) });
+    adm.saved = clone(adm.cfg); adm.problems = []; adm.adding = null;
+    toast(`Saved (version ${adm.cfg.version}). The next resume uses this layout.`);
+  } catch (e) {
+    adm.problems = e.body?.error?.details?.problems || [e.message];
+    toast(e.status === 409 ? 'Someone else saved first. Reload, then apply your changes again.' : 'Not saved. See the problems listed at the top.', true);
+  } finally { adm.busy = false; renderAdmin(); }
+}
+
+async function admReset() {
+  if (!confirm('Reset every field to the built-in layout? Custom fields, hints, renames and moves are removed.')) return;
+  adm.busy = true; renderAdmin();
+  try {
+    adm.cfg = await admFetch(ADMIN.resetUrl, { method: 'POST' });
+    adm.saved = clone(adm.cfg); adm.problems = []; adm.open.clear(); adm.preview = null;
+    toast('Reset to the built-in layout.');
+  } catch (e) { toast(`Reset failed: ${e.message}`, true); }
+  finally { adm.busy = false; renderAdmin(); }
+}
+
+async function admPreview() {
+  adm.busy = true; renderAdmin();
+  try {
+    adm.preview = await admFetch(ADMIN.previewUrl, { method: 'POST', body: JSON.stringify(admBody(adm.cfg)) });
+    adm.problems = [];
+  } catch (e) { adm.problems = e.body?.error?.details?.problems || [e.message]; }
+  finally { adm.busy = false; renderAdmin(); }
+}
+
+/* ---------- Editing ---------- */
+function admMove(list, index, delta) {
+  const j = index + delta;
+  if (j < 0 || j >= list.length) return;
+  [list[index], list[j]] = [list[j], list[index]];
+}
+function admMoveField(id, delta) {
+  // Move within its tab: swap with the previous/next field of the same tab.
+  const f = admField(id);
+  const same = adm.cfg.fields.filter(x => x.tab === f.tab);
+  const k = same.indexOf(f) + delta;
+  if (k < 0 || k >= same.length) return;
+  const a = adm.cfg.fields.indexOf(f), b = adm.cfg.fields.indexOf(same[k]);
+  [adm.cfg.fields[a], adm.cfg.fields[b]] = [adm.cfg.fields[b], adm.cfg.fields[a]];
+}
+function admAddTab() {
+  let n = adm.cfg.tabs.length + 1, id;
+  do { id = `tab_${n++}`; } while (adm.cfg.tabs.some(t => t.id === id));
+  adm.cfg.tabs.push({ id, label: 'New tab' });
+}
+function admRenameTabId(oldId, newId) {
+  newId = admSlug(newId);
+  if (!newId || newId === oldId) return false;
+  if (adm.cfg.tabs.some(t => t.id === newId)) { toast(`A tab with the ID "${newId}" already exists.`, true); return false; }
+  adm.cfg.tabs.find(t => t.id === oldId).id = newId;
+  for (const f of adm.cfg.fields) if (f.tab === oldId) f.tab = newId;
+  return true;
+}
+function admStartAdd(tab) {
+  adm.adding = { label: '', slug: '', slugTouched: false, tab: tab || adm.cfg.tabs[0]?.id, type: 'text', options: '', hint: '', check_in_resume: true };
+}
+function admCommitAdd() {
+  const a = adm.adding;
+  const label = a.label.trim();
+  const slug = admSlug(a.slug || a.label);
+  const id = `custom.${slug}`;
+  const problems = [];
+  if (!label) problems.push('Give the new field a label.');
+  if (!slug) problems.push('Give the new field an ID.');
+  if (adm.cfg.fields.some(f => f.id === id)) problems.push(`A field with the ID "${id}" already exists.`);
+  const options = a.options.split(',').map(s => s.trim()).filter(Boolean);
+  if (['select', 'multiselect'].includes(a.type) && !options.length) problems.push('A dropdown needs its options, separated by commas.');
+  const key = slug;
+  if (adm.cfg.fields.some(f => f.tab === a.tab && f.key === key && f.enabled)) problems.push(`The tab already has a field with the key "${key}". Pick another ID.`);
+  if (problems.length) { adm.problems = problems; renderAdmin(); return; }
+  adm.cfg.fields.push({
+    id, key, label, tab: a.tab, enabled: true, hint: a.hint.trim() || null, builtin: false, type: a.type,
+    options: ['select', 'multiselect'].includes(a.type) ? options : [], subfields: [], model_filled: true,
+    check_in_resume: ADM_CHECKABLE.includes(a.type) ? a.check_in_resume : false,
+  });
+  adm.adding = null; adm.problems = [];
+  toast(`Added "${label}". Save to use it.`);
+  renderAdmin();
+}
+
+/* ---------- Rendering ---------- */
+function admTabOptions(selected) {
+  return adm.cfg.tabs.map(t => `<option value="${esc(t.id)}"${t.id === selected ? ' selected' : ''}>${esc(t.label)}</option>`).join('');
+}
+function admRow(f, first, last) {
+  const open = adm.open.has(f.id);
+  const typeText = ADM_TYPES[f.type] || f.type;
+  const badges = [
+    f.builtin ? '' : '<span class="adm-badge custom">Custom</span>',
+    f.model_filled ? '' : '<span class="adm-badge derived" title="Filled by code from other fields; the model gets no instruction for it">Derived</span>',
+    f.hint ? '<span class="adm-badge hinted" title="Has an instruction for the model">Hint</span>' : '',
+  ].join('');
+  const more = !open ? '' : `<div class="adm-more" data-fid="${esc(f.id)}">
+    <div class="field">
+      <label for="adm-hint-${esc(f.id)}">Instruction for the model</label>
+      <textarea class="input" id="adm-hint-${esc(f.id)}" data-prop="hint" rows="2" maxlength="500"${f.model_filled ? '' : ' disabled'}
+        placeholder="${f.model_filled ? 'e.g. Use the most recent value only.' : 'Not used: this field is derived by code from other fields.'}">${esc(f.hint || '')}</textarea>
+      <div class="hint">${f.builtin ? 'Added to the model\'s instructions for this field. Leave empty for the default behaviour.' : 'What the model should look for in the resume.'}</div>
+      ${!f.builtin && ['select', 'multiselect'].includes(f.type) ? `<div class="field" style="margin-top:10px">
+        <label for="adm-opt-${esc(f.id)}">Options (comma separated)</label>
+        <input class="input" id="adm-opt-${esc(f.id)}" data-prop="options" value="${esc(f.options.join(', '))}"></div>` : ''}
+      ${!f.builtin && ADM_CHECKABLE.includes(f.type) ? `<label class="check" style="margin-top:10px"><input type="checkbox" data-prop="check_in_resume"${f.check_in_resume ? ' checked' : ''}>
+        <span>Only keep values found in the resume text</span></label>` : ''}
+    </div>
+    <div class="details">
+      <div>ID: <span class="adm-mono">${esc(f.id)}</span></div>
+      <div>Type: ${esc(typeText)}${f.options.length ? ` · ${f.options.length} options` : ''}</div>
+      ${f.options.length ? `<div>Options: ${esc(f.options.join(', '))}</div>` : ''}
+      ${f.subfields.length ? `<div>Each entry has: <span class="adm-mono">${esc(f.subfields.map(s => s.name).join(', '))}</span></div>` : ''}
+      <div>${f.model_filled ? 'Written by BONC Astra AI from the resume.' : 'Derived by code from other fields.'}</div>
+    </div>
+  </div>`;
+  return `<div class="adm-row${f.enabled ? '' : ' off'}" data-fid="${esc(f.id)}">
+    <label class="adm-on" title="${f.enabled ? 'On: filled and returned' : 'Off: left out of the result'}"><input type="checkbox" data-prop="enabled"${f.enabled ? ' checked' : ''} aria-label="Fill ${esc(f.label)}"></label>
+    <input class="input" data-prop="label" value="${esc(f.label)}" aria-label="Label" maxlength="100">
+    <input class="input adm-mono" data-prop="key" value="${esc(f.key)}" aria-label="Key in the result" spellcheck="false" maxlength="120">
+    <select class="input adm-tabsel" data-prop="tab" aria-label="Tab">${admTabOptions(f.tab)}</select>
+    <span class="adm-type">${esc(typeText)} ${badges}</span>
+    <span class="adm-actions">
+      <button type="button" class="btn-icon" data-adm="up" title="Move up"${first ? ' disabled' : ''} aria-label="Move up">↑</button>
+      <button type="button" class="btn-icon" data-adm="down" title="Move down"${last ? ' disabled' : ''} aria-label="Move down">↓</button>
+      <button type="button" class="btn-icon" data-adm="more" title="Instruction and details" aria-expanded="${open}" aria-label="Instruction and details">✎</button>
+      ${f.builtin ? '' : '<button type="button" class="btn-icon adm-del" data-adm="del" title="Delete this custom field" aria-label="Delete">✕</button>'}
+    </span>
+  </div>${more}`;
+}
+function admTabCard(t, i) {
+  const fields = adm.cfg.fields.filter(f => f.tab === t.id);
+  const off = fields.filter(f => !f.enabled).length;
+  return `<section class="card section" data-tabid="${esc(t.id)}">
+    <div class="adm-tab-head">
+      <input class="input adm-tab-label" data-tabprop="label" value="${esc(t.label)}" aria-label="Tab name" maxlength="60">
+      <input class="input adm-mono adm-tab-id" data-tabprop="id" value="${esc(t.id)}" aria-label="Tab ID (key in the result)" spellcheck="false" maxlength="40" title="Tab ID: the tab's key in the result">
+      <span class="adm-count">${fields.length} field${fields.length === 1 ? '' : 's'}${off ? ` · ${off} off` : ''}</span>
+      <button type="button" class="btn btn-ghost btn-sm" data-adm="add-field">+ Add field</button>
+      <button type="button" class="btn-icon" data-adm="tab-up" title="Move tab up"${i === 0 ? ' disabled' : ''} aria-label="Move tab up">↑</button>
+      <button type="button" class="btn-icon" data-adm="tab-down" title="Move tab down"${i === adm.cfg.tabs.length - 1 ? ' disabled' : ''} aria-label="Move tab down">↓</button>
+      <button type="button" class="btn-icon adm-del" data-adm="tab-del" title="${fields.length ? 'Move its fields out first' : 'Delete tab'}"${fields.length ? ' disabled' : ''} aria-label="Delete tab">✕</button>
+    </div>
+    ${fields.length ? `<div class="adm-cols" aria-hidden="true"><span>On</span><span>Label</span><span>Key in result</span><span>Tab</span><span>Type</span><span></span></div>
+      ${fields.map((f, k) => admRow(f, k === 0, k === fields.length - 1)).join('')}`
+      : '<div class="adm-empty">No fields. Move fields here with their Tab dropdown, or add a field.</div>'}
+  </section>`;
+}
+function admAddCard() {
+  const a = adm.adding;
+  if (!a) return '';
+  const needsOptions = ['select', 'multiselect'].includes(a.type);
+  return `<section class="card section" id="adm-add">
+    ${sectionHead('Add a field', 'BONC Astra AI fills it from the resume. It is added to the result in the chosen tab.')}
+    <div class="grid">
+      <div class="field"><label for="adm-a-label">Label</label><input class="input" id="adm-a-label" data-add="label" value="${esc(a.label)}" maxlength="100" placeholder="e.g. Notice period"></div>
+      <div class="field"><label for="adm-a-slug">ID / key</label><input class="input adm-mono" id="adm-a-slug" data-add="slug" value="${esc(a.slug || admSlug(a.label))}" maxlength="40" spellcheck="false" placeholder="notice_period">
+        <div class="hint">The field's ID becomes <span class="adm-mono">custom.${esc(admSlug(a.slug || a.label) || '…')}</span>. It can't be changed later; the key can.</div></div>
+      <div class="field"><label for="adm-a-tab">Tab</label><select class="input" id="adm-a-tab" data-add="tab">${admTabOptions(a.tab)}</select></div>
+      <div class="field"><label for="adm-a-type">Type</label><select class="input" id="adm-a-type" data-add="type">${ADM_CUSTOM_TYPES.map(t => `<option value="${t}"${t === a.type ? ' selected' : ''}>${ADM_TYPES[t]}</option>`).join('')}</select></div>
+      ${needsOptions ? `<div class="field span-2"><label for="adm-a-opt">Options (comma separated)</label><input class="input" id="adm-a-opt" data-add="options" value="${esc(a.options)}" placeholder="e.g. Junior, Mid, Senior"></div>` : ''}
+      <div class="field span-2"><label for="adm-a-hint">Instruction for the model</label><textarea class="input" id="adm-a-hint" data-add="hint" rows="2" maxlength="500" placeholder="e.g. The notice period as written, like '30 days' or 'Immediate'.">${esc(a.hint)}</textarea></div>
+      ${ADM_CHECKABLE.includes(a.type) ? `<label class="check span-2"><input type="checkbox" data-add="check_in_resume"${a.check_in_resume ? ' checked' : ''}><span>Only keep values found in the resume text (recommended)</span></label>` : ''}
+    </div>
+    <div class="adm-toolbar" style="margin-top:14px">
+      <button type="button" class="btn btn-primary btn-sm" data-adm="add-commit">Add field</button>
+      <button type="button" class="btn btn-outline btn-sm" data-adm="add-cancel">Cancel</button>
+    </div>
+  </section>`;
+}
+function admValue(v) {
+  if (v == null || v === '' || (Array.isArray(v) && !v.length)) return '<dd class="adm-none">—</dd>';
+  if (typeof v === 'object') return `<dd><span class="adm-mono">${esc(JSON.stringify(v))}</span></dd>`;
+  return `<dd>${esc(String(v))}</dd>`;
+}
+function admFlatten(obj, prefix = '', out = []) {
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) admFlatten(v, prefix + k + '.', out);
+    else out.push([prefix + k, v]);
+  }
+  return out;
+}
+function admTestCard() {
+  const t = adm.test;
+  const tabsById = Object.fromEntries(adm.cfg.tabs.map(x => [x.id, x.label]));
+  let body = '';
+  if (t?.error) body = `<ul class="adm-problems"><li>${esc(t.error)}</li></ul>`;
+  else if (t?.data) {
+    body = Object.entries(t.data).filter(([k]) => k !== 'profile_image').map(([tab, values]) => `<div class="adm-result-tab">
+      <h4>${esc(tabsById[tab] || tab)} <span class="adm-mono" style="color:var(--sub);font-weight:400">${esc(tab)}</span></h4>
+      <dl class="adm-kv">${admFlatten(values).map(([k, v]) => `<dt>${esc(k)}</dt>${admValue(v)}`).join('')}</dl></div>`).join('')
+      + `<details style="margin-top:12px"><summary class="hint" style="cursor:pointer">Raw JSON</summary><pre class="adm-pre">${esc(JSON.stringify({ ...t.data, profile_image: t.data.profile_image ? '(image)' : null }, null, 2))}</pre></details>`;
+  }
+  return `<section class="card section">
+    ${sectionHead('Test with a resume', 'Runs autofill with the saved layout and shows the result exactly as the API returns it (layout=configured).')}
+    <div class="adm-toolbar">
+      <input type="file" id="adm-test-file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" aria-label="Resume to test">
+      <button type="button" class="btn btn-primary btn-sm" data-adm="test"${t?.running ? ' disabled' : ''}>${t?.running ? 'Running…' : 'Run autofill'}</button>
+      ${admDirty() ? '<span class="hint" style="color:var(--warn)">You have unsaved changes; the test uses the saved layout.</span>' : ''}
+    </div>
+    ${t?.running ? `<p class="adm-note">${esc(t.stage || 'Uploading…')}</p>` : ''}
+    ${body}
+  </section>`;
+}
+function renderAdmin() {
+  const el = document.getElementById('panel-admin');
+  if (!el || el.hidden) return;
+  if (!adm.cfg) {
+    el.innerHTML = `<section class="card section"><p class="adm-note">${esc(adm.error || 'Loading the field layout…')}</p>
+      ${adm.error ? '<button type="button" class="btn btn-outline btn-sm" data-adm="reload" style="margin-top:10px">Try again</button>' : ''}</section>`;
+    return;
+  }
+  const c = adm.cfg;
+  const dirty = admDirty();
+  const total = c.fields.length, off = c.fields.filter(f => !f.enabled).length, custom = c.fields.filter(f => !f.builtin).length;
+  const when = c.updated_at ? new Date(c.updated_at).toLocaleString() : null;
+  const focusId = document.activeElement?.id;
+  el.innerHTML = `
+  <section class="card section adm-head">
+    <div class="section-head">
+      <div><h3>Autofill fields</h3><p>Rename fields, move them between tabs, turn them off, tell the model what to look for, and add new fields. Changes apply to the next resume.</p></div>
+      <div class="adm-toolbar">
+        <button type="button" class="btn btn-outline btn-sm" data-adm="add-tab">+ Add tab</button>
+        <button type="button" class="btn btn-outline btn-sm" data-adm="preview"${adm.busy ? ' disabled' : ''}>Preview prompt</button>
+        <button type="button" class="btn btn-outline btn-sm" data-adm="reset"${adm.busy ? ' disabled' : ''}>Reset to built-in</button>
+        <button type="button" class="btn btn-outline btn-sm" data-adm="discard"${dirty && !adm.busy ? '' : ' disabled'}>Discard changes</button>
+        <button type="button" class="btn btn-primary btn-sm" data-adm="save"${dirty && !adm.busy ? '' : ' disabled'}>${adm.busy ? 'Working…' : 'Save changes'}</button>
+      </div>
+    </div>
+    <div class="adm-meta">
+      <span>Version <strong>${c.version}</strong>${when ? ` · saved ${esc(when)}` : ' · built-in layout'}${c.updated_by ? ` by ${esc(c.updated_by)}` : ''}</span>
+      <span><strong>${total - off}</strong> on · <strong>${off}</strong> off · <strong>${custom}</strong> custom</span>
+      <span class="${dirty ? 'adm-dirty' : 'adm-clean'}">${dirty ? 'Unsaved changes' : 'All changes saved'}</span>
+    </div>
+    <p class="adm-note">Renaming or moving a field only changes where it appears in the result; the model reads the resume the same way. Turning a field off leaves it out of the result. <span class="adm-badge derived">Derived</span> fields are worked out by code from other fields, so they take no model instruction.</p>
+    ${adm.problems.length ? `<ul class="adm-problems">${adm.problems.map(p => `<li>${esc(p)}</li>`).join('')}</ul>` : ''}
+  </section>
+  ${adm.preview ? `<section class="card section">
+    ${sectionHead('Model prompt preview', 'What BONC Astra AI gets with the layout above (not saved yet). The resume text goes at the end.',
+      '<button type="button" class="btn btn-ghost btn-sm" data-adm="preview-close">Close</button>')}
+    <details><summary class="hint" style="cursor:pointer">System prompt</summary><pre class="adm-pre">${esc(adm.preview.system)}</pre></details>
+    <pre class="adm-pre">${esc(adm.preview.user)}</pre>
+  </section>` : ''}
+  ${c.tabs.map(admTabCard).join('')}
+  ${admAddCard()}
+  ${admTestCard()}`;
+  if (focusId) document.getElementById(focusId)?.focus();
+}
+function admRefreshChrome() {
+  // Update the save buttons and status without re-rendering inputs being typed in.
+  const dirty = admDirty();
+  const el = document.getElementById('panel-admin');
+  el.querySelector('[data-adm="save"]')?.toggleAttribute('disabled', !dirty || adm.busy);
+  el.querySelector('[data-adm="discard"]')?.toggleAttribute('disabled', !dirty || adm.busy);
+  const status = el.querySelector('.adm-meta .adm-dirty, .adm-meta .adm-clean');
+  if (status) { status.className = dirty ? 'adm-dirty' : 'adm-clean'; status.textContent = dirty ? 'Unsaved changes' : 'All changes saved'; }
+}
+
+/* ---------- Test run (streams the configured layout) ---------- */
+async function admRunTest() {
+  const file = document.getElementById('adm-test-file')?.files?.[0];
+  if (!file) { toast('Pick a resume file first.', true); return; }
+  adm.test = { running: true, stage: 'Uploading…', data: null };
+  renderAdmin();
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const res = await fetch(ADMIN.testUrl, { method: 'POST', body: form });
+    if (!res.ok) {
+      let b = null; try { b = await res.json(); } catch { /* empty */ }
+      throw new Error(b?.error?.message || `HTTP ${res.status}`);
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const event = /^event: (.*)$/m.exec(block)?.[1];
+        const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (!event || !data) continue;
+        const payload = JSON.parse(data);
+        if (event === 'stage') adm.test.stage = STAGE_TEXT[payload.stage] || payload.stage;
+        else if (event === 'partial' || event === 'result') adm.test.data = payload;
+        else if (event === 'error') throw new Error(payload.message);
+        if (event === 'result') adm.test.running = false;
+        renderAdmin();
+      }
+    }
+  } catch (e) {
+    adm.test = { running: false, error: `Autofill failed: ${e.message}` };
+  }
+  adm.test.running = false;
+  renderAdmin();
+}
+
+/* ---------- Events ---------- */
+(function initAdmin() {
+  const panel = document.getElementById('panel-admin');
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('[data-adm]');
+    if (!b || b.disabled) return;
+    const act = b.dataset.adm;
+    const fid = b.closest('[data-fid]')?.dataset.fid;
+    const tabId = b.closest('[data-tabid]')?.dataset.tabid;
+    const tabIndex = adm.cfg?.tabs.findIndex(t => t.id === tabId);
+    switch (act) {
+      case 'reload': case 'discard': admLoad(); return;
+      case 'save': admSave(); return;
+      case 'reset': admReset(); return;
+      case 'preview': admPreview(); return;
+      case 'preview-close': adm.preview = null; break;
+      case 'test': admRunTest(); return;
+      case 'add-tab': admAddTab(); break;
+      case 'tab-up': admMove(adm.cfg.tabs, tabIndex, -1); break;
+      case 'tab-down': admMove(adm.cfg.tabs, tabIndex, 1); break;
+      case 'tab-del': adm.cfg.tabs.splice(tabIndex, 1); break;
+      case 'add-field': admStartAdd(tabId); renderAdmin(); document.getElementById('adm-add')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); document.getElementById('adm-a-label')?.focus(); return;
+      case 'add-commit': admCommitAdd(); return;
+      case 'add-cancel': adm.adding = null; adm.problems = []; break;
+      case 'up': admMoveField(fid, -1); break;
+      case 'down': admMoveField(fid, 1); break;
+      case 'more': adm.open.has(fid) ? adm.open.delete(fid) : adm.open.add(fid); break;
+      case 'del':
+        if (!confirm(`Delete the custom field "${admField(fid).label}"? It is removed from the result after you save.`)) return;
+        adm.cfg.fields = adm.cfg.fields.filter(f => f.id !== fid); adm.open.delete(fid); break;
+      default: return;
+    }
+    renderAdmin();
+  });
+  // Typing updates the layout in place; structural changes (tab, type) re-render.
+  panel.addEventListener('input', e => {
+    const t = e.target;
+    if (t.dataset.add !== undefined && adm.adding) {
+      const k = t.dataset.add;
+      adm.adding[k] = t.type === 'checkbox' ? t.checked : t.value;
+      if (k === 'slug') adm.adding.slugTouched = true;
+      if (k === 'label' && !adm.adding.slugTouched) {
+        const slugEl = document.getElementById('adm-a-slug');
+        if (slugEl) slugEl.value = admSlug(t.value);
+      }
+      return;
+    }
+    const fid = t.closest('[data-fid]')?.dataset.fid;
+    if (fid && t.dataset.prop && t.tagName !== 'SELECT') {
+      const f = admField(fid);
+      const p = t.dataset.prop;
+      if (p === 'enabled') { f.enabled = t.checked; t.closest('.adm-row').classList.toggle('off', !t.checked); }
+      else if (p === 'check_in_resume') f.check_in_resume = t.checked;
+      else if (p === 'options') f.options = t.value.split(',').map(s => s.trim()).filter(Boolean);
+      else if (p === 'hint') f.hint = t.value.trim() ? t.value : null;
+      else f[p] = t.value;
+    }
+    const tabId = t.closest('[data-tabid]')?.dataset.tabid;
+    if (tabId && t.dataset.tabprop === 'label') adm.cfg.tabs.find(x => x.id === tabId).label = t.value;
+    admRefreshChrome();
+  });
+  panel.addEventListener('change', e => {
+    const t = e.target;
+    if (t.dataset.add === 'type' || t.dataset.add === 'tab') { adm.adding[t.dataset.add] = t.value; renderAdmin(); return; }
+    const fid = t.closest('[data-fid]')?.dataset.fid;
+    if (fid && t.dataset.prop === 'tab') { admField(fid).tab = t.value; renderAdmin(); return; }
+    const tabId = t.closest('[data-tabid]')?.dataset.tabid;
+    if (tabId && t.dataset.tabprop === 'id') {
+      if (!admRenameTabId(tabId, t.value)) t.value = tabId;
+      renderAdmin();
+      return;
+    }
+  });
+  window.addEventListener('beforeunload', e => { if (admDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  if (window.__openAdminPending) openAdmin();
+})();
 </script>
 </body>
 </html>

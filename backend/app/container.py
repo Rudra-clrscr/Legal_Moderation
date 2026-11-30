@@ -12,6 +12,7 @@ from app.services.document_registry import DocumentRegistry
 from app.services.ingestion_service import IngestionService
 from app.services.llm_generator import LLMGenerator
 from app.services.profile_extractor import ProfileExtractionService
+from app.services.profile_fields import ProfileFieldStore
 from app.services.summarizer import DocumentSummarizer, SummaryJobManager
 from app.services.vector_store import Embedder, VectorStore
 
@@ -27,6 +28,7 @@ class Container:
     analysis: AnalysisService
     summaries: SummaryJobManager
     profile_extractor: ProfileExtractionService | None = None
+    profile_fields: ProfileFieldStore | None = None  # admin layout of the autofill fields
 
 
 def build_container(settings: Settings) -> Container:
@@ -55,4 +57,5 @@ def build_container(settings: Settings) -> Container:
         analysis=AnalysisService(vector_store, llm, settings),
         summaries=SummaryJobManager(DocumentSummarizer(vector_store, llm, settings), registry),
         profile_extractor=profile_extractor,
+        profile_fields=ProfileFieldStore(settings.profile_fields_file),
     )

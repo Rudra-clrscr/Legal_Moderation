@@ -198,6 +198,10 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
         "/api/profile/warmup": {"post"},
         "/api/profile/extract-resume": {"post"},
         "/api/profile/extract-resume/stream": {"post"},
+        "/api/profile/fields": {"get"},
+        "/api/admin/profile-fields": {"get", "put"},
+        "/api/admin/profile-fields/reset": {"post"},
+        "/api/admin/profile-fields/prompt-preview": {"post"},
     }
     paths = spec["paths"]
     assert set(paths.keys()) == set(expected_operations.keys())

@@ -7,9 +7,9 @@ import json
 import logging
 import uuid
 from pathlib import Path
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Literal
 
-from fastapi import APIRouter, Depends, File, Form, Path as ApiPath, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Path as ApiPath, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 
 from app.container import Container
@@ -30,7 +30,22 @@ from app.schemas import (
     WarmupResponse,
 )
 from app.services.analysis_service import StreamEvent
-from app.services.profile_extractor import ProfileExtractionService
+from app.services.profile_extractor import (
+    PROFILE_SYSTEM_PROMPT,
+    ProfileExtractionService,
+    build_profile_prompt,
+    profile_output_schema,
+)
+from app.services.profile_fields import (
+    FormLayout,
+    ProfileFieldConfig,
+    ProfileFieldConfigUpdate,
+    ProfileFieldStore,
+    PromptPreview,
+    apply_layout,
+    form_layout,
+    normalise,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -402,7 +417,7 @@ async def warm_up_profile_model(c: Container = Depends(get_container)) -> dict[s
 
     async def run() -> None:
         try:
-            await _profile_extractor(c).warm_up()
+            await _profile_extractor(c).warm_up(_field_store(c).get())
         except Exception as exc:  # best effort: the upload loads the model anyway
             logger.info("Profile model warm-up skipped: %s", exc)
 
@@ -439,6 +454,32 @@ def _profile_extractor(c: Container) -> ProfileExtractionService:
     return c.profile_extractor or ProfileExtractionService(c.parser, c.llm, c.settings)
 
 
+def _field_store(c: Container) -> ProfileFieldStore:
+    if c.profile_fields is None:
+        c.profile_fields = ProfileFieldStore(c.settings.profile_fields_file)
+    return c.profile_fields
+
+
+Layout = Literal["configured", "canonical"]
+_LAYOUT_QUERY = Query(
+    "configured",
+    description="`configured` (default): grouped by the admin's tabs and keys, with custom fields "
+    "(see `GET /api/profile/fields`). `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields. "
+    "With the default layout both are the same.",
+)
+
+
+def _shape(profile: BONCProfileExtraction, custom: dict[str, Any] | None, fields: ProfileFieldConfig,
+           layout: Layout, *, partial: bool = False) -> dict[str, Any]:
+    data = profile.model_dump(mode="json", exclude={"profile_image"} if partial else None)
+    return data if layout == "canonical" else apply_layout(data, custom or {}, fields)
+
+
+def _actor(request: Request) -> str | None:
+    admin = getattr(request.state, "admin", None)
+    return str(admin.get("adminId")) if isinstance(admin, dict) and admin.get("adminId") else None
+
+
 @router.post(
     "/profile/extract-resume",
     tags=["BONC Profile"],
@@ -448,8 +489,13 @@ def _profile_extractor(c: Container) -> ProfileExtractionService:
         "extracts any embedded portrait photo, and returns a validated `BONCProfileExtraction` JSON payload.\n\n"
         "`primary_phone_number` (optional) is the user's registered number; an alternate number on the resume that matches it is omitted."
     ),
-    response_model=BONCProfileExtraction,
+    response_model=None,
     responses={
+        200: {
+            "model": BONCProfileExtraction,
+            "description": "The profile. With the default field layout (or `layout=canonical`) it has exactly this "
+            "shape; after an admin renames, moves, turns off or adds fields it follows `GET /api/profile/fields`.",
+        },
         413: _err("Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`)."),
         415: _err("Unsupported resume file type (`UNSUPPORTED_FILE_TYPE`)."),
         422: _err("Resume could not be read or decrypted (`DOCUMENT_UNREADABLE`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`)."),
@@ -463,13 +509,18 @@ async def extract_resume(
         default=None,
         description="Optional registered primary phone number used to suppress duplicate alternate phone numbers.",
     ),
+    layout: Layout = _LAYOUT_QUERY,
     c: Container = Depends(get_container),
-) -> BONCProfileExtraction:
+) -> dict[str, Any]:
     tmp_path = await _save_resume_upload(file, c)
+    fields = _field_store(c).get()
     try:
-        return await _profile_extractor(c).extract_from_file(tmp_path, primary_phone=primary_phone_number)
+        profile, custom = await _profile_extractor(c).extract_with_custom(
+            tmp_path, primary_phone=primary_phone_number, fields=fields
+        )
     finally:
         tmp_path.unlink(missing_ok=True)
+    return _shape(profile, custom, fields, layout)
 
 
 @router.post(
@@ -480,8 +531,8 @@ async def extract_resume(
         "Streams resume extraction progress and partial `BONCProfileExtraction` snapshots via Server-Sent Events (`text/event-stream`).\n\n"
         "**SSE events:**\n"
         "- `stage`: `{\"stage\": \"reading\" | \"extracting\"}`\n"
-        "- `partial`: `BONCProfileExtraction` without `profile_image` while the model is generating\n"
-        "- `result`: full `BONCProfileExtraction` payload (identical to `POST /api/profile/extract-resume`)\n"
+        "- `partial`: the profile so far, without `profile_image`, while the model is generating\n"
+        "- `result`: the full profile (identical to `POST /api/profile/extract-resume`)\n"
         "- `error`: `{\"code\", \"message\", \"status\"}`\n\n"
         "`primary_phone_number` works the same as in `/api/profile/extract-resume`."
     ),
@@ -504,19 +555,21 @@ async def extract_resume_stream(
         default=None,
         description="Optional registered primary phone number used to suppress duplicate alternate phone numbers.",
     ),
+    layout: Layout = _LAYOUT_QUERY,
     c: Container = Depends(get_container),
 ) -> EventStreamResponse:
     tmp_path = await _save_resume_upload(file, c)
     extractor = _profile_extractor(c)
+    fields = _field_store(c).get()
 
     async def events() -> AsyncIterator[str]:
-        stream = extractor.extract_events(tmp_path, primary_phone=primary_phone_number)
+        stream = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
         try:
             async for event in stream:
                 if event.kind == "stage":
                     yield format_sse("stage", {"stage": event.stage})
                 else:
-                    data = event.profile.model_dump(mode="json", exclude={"profile_image"} if event.kind == "partial" else None)
+                    data = _shape(event.profile, event.custom, fields, layout, partial=event.kind == "partial")
                     yield format_sse(event.kind, data)
         except LegalBotError as exc:
             yield format_sse("error", {**exc.to_dict(), "status": exc.status_code})
@@ -528,3 +581,89 @@ async def extract_resume_stream(
             tmp_path.unlink(missing_ok=True)
 
     return EventStreamResponse(events(), headers=_SSE_HEADERS)
+
+
+# --- Autofill field layout (admin) ------------------------------------------------------------
+@router.get(
+    "/profile/fields",
+    tags=["BONC Profile"],
+    summary="Autofill form layout",
+    description=(
+        "The tabs and fields the autofill result contains, in order, as set by an admin: each field's key, label, "
+        "type (`text`, `number`, `date`, `boolean`, `select`, `multiselect`, `list`, `group_list`) and allowed values. "
+        "A frontend draws the profile form from this, so renamed, moved, turned-off and new fields need no code change."
+    ),
+    response_model=FormLayout,
+)
+async def get_profile_form(c: Container = Depends(get_container)) -> dict[str, Any]:
+    return form_layout(_field_store(c).get())
+
+
+_ADMIN_TAG = "Admin: Autofill fields"
+
+
+@router.get(
+    "/admin/profile-fields",
+    tags=[_ADMIN_TAG],
+    summary="Get the field layout",
+    description="Every autofill field (also the turned-off ones), with its tab, key, label, model hint and read-only details.",
+    response_model=ProfileFieldConfig,
+)
+async def get_field_config(c: Container = Depends(get_container)) -> ProfileFieldConfig:
+    return _field_store(c).get()
+
+
+@router.put(
+    "/admin/profile-fields",
+    tags=[_ADMIN_TAG],
+    summary="Save the field layout",
+    description=(
+        "Saves the whole layout: tabs (order, names) and fields (order, tab, key, label, on/off, model hint). "
+        "Add a field with an ID starting with `custom.` and a type; remove a custom field by leaving it out. "
+        "Built-in fields can't be deleted (turn them off). Send the `version` you loaded: if someone saved since, "
+        "the answer is 409 and nothing changes. Takes effect on the next resume."
+    ),
+    response_model=ProfileFieldConfig,
+    responses={
+        409: _err("Someone saved a newer version first (`FIELD_CONFIG_CONFLICT`). Reload and apply your changes again."),
+        422: _err("The layout has problems (`INVALID_FIELD_CONFIG`); `details.problems` lists them all."),
+    },
+)
+async def save_field_config(
+    body: ProfileFieldConfigUpdate, request: Request, c: Container = Depends(get_container)
+) -> ProfileFieldConfig:
+    saved = _field_store(c).save(body, actor=_actor(request))
+    logger.info("Profile field layout saved: version %d by %s", saved.version, saved.updated_by or "unknown")
+    return saved
+
+
+@router.post(
+    "/admin/profile-fields/reset",
+    tags=[_ADMIN_TAG],
+    summary="Reset the field layout",
+    description="Back to the built-in layout: all fields on, original tabs, keys and labels, no hints, no custom fields.",
+    response_model=ProfileFieldConfig,
+)
+async def reset_field_config(request: Request, c: Container = Depends(get_container)) -> ProfileFieldConfig:
+    return _field_store(c).reset(actor=_actor(request))
+
+
+@router.post(
+    "/admin/profile-fields/prompt-preview",
+    tags=[_ADMIN_TAG],
+    summary="Preview the model prompt",
+    description=(
+        "The prompt and output schema the model would get with this layout, without saving it. "
+        "Send the layout being edited (its `version` is ignored)."
+    ),
+    response_model=PromptPreview,
+    responses={422: _err("The layout has problems (`INVALID_FIELD_CONFIG`).")},
+)
+async def preview_field_prompt(body: ProfileFieldConfigUpdate) -> PromptPreview:
+    tabs, fields = normalise(body.tabs, body.fields)
+    config = ProfileFieldConfig(tabs=tabs, fields=fields)
+    return PromptPreview(
+        system=PROFILE_SYSTEM_PROMPT,
+        user=build_profile_prompt("<the resume text goes here>", config),
+        output_schema=profile_output_schema(config),
+    )
