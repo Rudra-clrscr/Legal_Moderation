@@ -89,7 +89,8 @@ To read the stream from a browser, see [Streaming](README.md#streaming-server-se
 
 ## The profile object (`BONCProfileExtraction`)
 
-Every field is optional. A field is filled only if the resume supports it, and unknown values are `null` or empty lists. Values from the resume text are checked against the resume, and invented contact details or links are dropped.
+Every field is optional. A field is filled only if the resume states it; anything else is `null` or an empty list for the user to complete. Some fields are never filled by autofill; see [What autofill fills](#what-autofill-fills).
+
 
 ```json
 {
@@ -104,11 +105,11 @@ Every field is optional. A field is filled only if the resume supports it, and u
     "additional_addresses": []
   },
   "networking": {
-    "profession": "Backend Engineer",
+    "profession": "Senior Backend Engineer",
     "location": "Bengaluru, India",
     "date_of_birth": null,
-    "tag_line": "Backend engineer building payment systems",
-    "about": "Backend engineer with 6 years of experience ...",
+    "tag_line": null,
+    "about": null,
     "social_links": [
       {"platform": "LinkedIn", "url": "https://www.linkedin.com/in/priya-sharma"},
       {"platform": "GitHub", "url": "https://github.com/priyasharma"}
@@ -118,7 +119,7 @@ Every field is optional. A field is filled only if the resume supports it, and u
     "education": [
       {"institute_name": "NIT Trichy", "degree": "B.Tech", "field_of_study": "Computer Science",
        "location": "Tiruchirappalli", "from_date": "2014", "to_date": "2018",
-       "currently_studying_here": false, "description": null}
+       "currently_studying_here": false, "description": "CGPA 8.4"}
     ],
     "experience": [
       {"company_name": "Acme Payments", "designation": "Senior Backend Engineer",
@@ -127,34 +128,45 @@ Every field is optional. A field is filled only if the resume supports it, and u
        "key_outcomes": "• Cut settlement time from 6 h to 40 min"}
     ],
     "skills": {
-      "primary": [{"name": "Python", "proficiency": 8, "years": 6}],
-      "secondary": [{"name": "Kubernetes", "proficiency": 5, "years": 2}]
+      "primary": [{"name": "Python", "proficiency": null, "years": null}, {"name": "Go", "proficiency": null, "years": null}],
+      "secondary": [{"name": "Kubernetes", "proficiency": null, "years": null}]
     },
     "tools": ["PostgreSQL", "Kafka", "Docker"],
     "industry_clusters": ["Banking, Financial Services & Insurance"],
     "sub_domains": ["Payments"],
-    "languages": [{"language": "English", "proficiency": "Fluent"}],
+    "languages": [{"language": "English", "proficiency": "Fluent"}, {"language": "Hindi", "proficiency": null}],
     "certifications": [
       {"name": "AWS Certified Developer – Associate", "issuer": "Amazon Web Services",
-       "issue_date": "2022", "expiry_date": "2025", "does_not_expire": false, "credential_url": null}
+       "issue_date": "2022", "expiry_date": null, "does_not_expire": false, "credential_url": null}
     ]
   },
   "career_preferences": {
-    "mode": "Looking for Job",
-    "job_category": "Information Technology",
-    "employment_type": "Full-Time",
-    "work_mode": "Hybrid",
-    "preferred_country": "India", "preferred_state": "Karnataka", "preferred_city": "Bengaluru",
-    "experience_years_min": 6, "experience_years_max": null,
+    "mode": null, "job_category": null, "employment_type": null, "work_mode": "Hybrid",
+    "preferred_country": null, "preferred_state": null, "preferred_city": null,
+    "experience_years_min": null, "experience_years_max": null,
     "salary_inr_per_year_min": null, "salary_inr_per_year_max": null,
-    "target_roles": ["Staff Backend Engineer"],
-    "work_modes": ["Hybrid"],
-    "preferred_locations": ["Bengaluru"],
-    "open_to_relocation": false
+    "target_roles": [], "work_modes": ["Hybrid"], "preferred_locations": [], "open_to_relocation": false
   },
   "profile_image": "data:image/jpeg;base64,/9j/4AAQSkZJRg..."
 }
 ```
+
+### What autofill fills
+
+| Filled from the resume | Never filled (the user completes them) |
+|---|---|
+| Name, alternate phone, address | `tag_line`, `about`, `additional_addresses` |
+| `gender`, `date_of_birth` (only if written on the resume) | Skill `proficiency` and `years` |
+| Profession, location, social links | Certificate `expiry_date`, `credential_url` |
+| Education, experience (with `description` and `key_outcomes` from each role's own lines) | Career preferences other than `work_modes` / `work_mode` |
+| Skill names (top 5 primary, up to 6 secondary), tools, sub-domains | |
+| Industry clusters (1–3, chosen from the fixed list based on the employers) | |
+| Spoken languages, with `proficiency` only if the resume states a level | |
+| Certifications: name, issuer, issue date; `does_not_expire` if the resume says so | |
+| `work_modes` / `work_mode`, only from a preferences section of the resume | |
+| `profile_image`: a face found on the resume | |
+
+Industry clusters are the one judgement call: the model picks the sectors that fit the candidate's employers. Everything else is copied from the resume and checked against its text.
 
 ### Field notes
 
@@ -163,9 +175,8 @@ Every field is optional. A field is filled only if the resume supports it, and u
 | `from_date`, `to_date`, `issue_date`, … | Text as written on the resume (e.g. `2018`, `Jul 2021`), not normalised to a date format |
 | `to_date: null` + `currently_working_here: true` | The role (or study) is ongoing ("Present") |
 | `key_outcomes` | Measurable achievements as `• ` bullets, up to 500 characters |
-| `skills.*.proficiency` | 1–10: 1–3 Basic, 4–6 Intermediate, 7–8 Advanced, 9–10 Master |
-| `skills.*.years` | Years of use, if the resume implies it |
-| `profile_image` | The photo found on the resume, as a JPEG data URL ready for `<img src>`; `null` if there is none |
+| `skills.*.proficiency`, `skills.*.years` | Always `null` from autofill; the user sets them in the form. Proficiency is 1–10: 1–3 Basic, 4–6 Intermediate, 7–8 Advanced, 9–10 Master |
+| `profile_image` | The face found on the resume (face detection on the embedded images or page), as a JPEG data URL ready for `<img src>`; `null` if there is none |
 
 ### Fixed value lists
 
