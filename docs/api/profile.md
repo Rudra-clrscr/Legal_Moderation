@@ -89,7 +89,9 @@ To read the stream from a browser, see [Streaming](README.md#streaming-server-se
 
 ## The profile object (`BONCProfileExtraction`)
 
-**Admin layout.** An admin can rename, move, turn off and add fields (see [Admin: autofill fields](admin.md)). The extract endpoints then return the result in that layout: draw the form from `GET /api/profile/fields`. Until an admin changes something, the result is exactly the object below. Add `?layout=canonical` to an extract call to always get this fixed shape.
+**Two shapes.** The object below is the fixed shape. Add `?layout=canonical` to an extract call to get it.
+
+Without that, the extract endpoints return the result grouped like the BONC profile page (see [Default layout](#default-layout-the-profile-page-tabs)). An admin can change that layout: add and rename tabs, and rename, move, turn off and add fields (see [Admin: autofill fields](admin.md)). Draw the form from `GET /api/profile/fields`.
 
 Every field is optional. A field is filled only if the resume states it; anything else is `null` or an empty list for the user to complete. Some fields are never filled by autofill; see [What autofill fills](#what-autofill-fills).
 
@@ -115,7 +117,11 @@ Every field is optional. A field is filled only if the resume states it; anythin
     "social_links": [
       {"platform": "LinkedIn", "url": "https://www.linkedin.com/in/priya-sharma"},
       {"platform": "GitHub", "url": "https://github.com/priyasharma"}
-    ]
+    ],
+    "visibility": {
+      "about": true, "location": true, "profession": true, "social_links": true, "education": true,
+      "experience": true, "contact_number": false, "email": false, "date_of_birth": false
+    }
   },
   "education_and_experience": {
     "education": [
@@ -153,11 +159,25 @@ Every field is optional. A field is filled only if the resume states it; anythin
 }
 ```
 
+### Default layout: the profile page tabs
+
+Without `?layout=canonical`, and until an admin changes the layout, the result has these tabs, in this order:
+
+| Tab ID (key in the result) | Shown as | What it holds |
+|---|---|---|
+| `basic_details` | Basic Details | Same as above |
+| `networking` | Networking | Same as above, including `visibility` |
+| `work_details` | Work & Details | `education_and_experience` and `job_profile` together, in the page's order: `resume_file_name`, `experience`, `education`, `skills` (`primary`, `secondary`), then Roles & focus (`target_roles`, `tools`, `preferred_locations`, `sub_domains`, `industry_clusters`, `work_modes`), Availability (`country`, `state`, `city`, `open_to_relocation`, `join_immediately`, `serving_notice_period`, `notice_period_value`, `notice_period_unit`, `is_fresher`, salary fields), `key_outcomes`, `languages`, `certifications`, the four Visibility switches, and `total_experience_years`, `current_company`, `current_designation`, `linkedin_url` (worked out from Experience and Networking) |
+| `career_preferences` | Career Preferences | Same as above |
+
+`profile_image` stays at the top level. Job Profile keeps copies of the skills, tools, sub-domains, industry clusters, languages and certifications; those copies are off by default, so each value appears once in `work_details`.
+
 ### What autofill fills
 
 | Filled from the resume | Never filled (the user completes them) |
 |---|---|
 | Name, alternate phone, address | `tag_line`, `about`, `additional_addresses` |
+| | `networking.visibility` (Profile Visibility switches; always the defaults shown above) |
 | `gender`, `date_of_birth` (only if written on the resume) | Skill `proficiency` and `years` |
 | Profession, location, social links | Certificate `expiry_date`, `credential_url` |
 | Education, experience (with `description` and `key_outcomes` from each role's own lines) | Career preferences other than `work_modes` / `work_mode` |

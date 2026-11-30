@@ -194,20 +194,23 @@
 
   /* ---------- Tabs ---------- */
   .tabs {
-    display: flex; gap: 4px; border-bottom: 1px solid var(--line);
+    display: flex; gap: 8px; border-bottom: 1px solid var(--line); padding: 2px 2px 14px;
     overflow-x: auto; scrollbar-width: none; margin-bottom: 16px;
   }
   .tabs::-webkit-scrollbar { display: none; }
   .tab {
-    background: none; border: none; border-bottom: 2px solid transparent;
-    padding: 10px 14px; font-weight: 600; color: var(--sub); cursor: pointer;
-    white-space: nowrap; display: flex; align-items: center; gap: 7px; margin-bottom: -1px;
+    background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm);
+    padding: 8px 16px; font-weight: 500; color: var(--ink-2); cursor: pointer;
+    white-space: nowrap; display: flex; align-items: center; gap: 7px;
+    transition: background .15s, border-color .15s, color .15s;
   }
-  .tab:hover { color: var(--ink); }
-  .tab.active { color: var(--brand); border-bottom-color: var(--brand); }
-  .tab:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--brand-ring); border-radius: 6px 6px 0 0; }
+  .tab:hover { color: var(--brand); border-color: var(--brand-border); }
+  .tab.active { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .tab:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-ring); }
   .tab-badge { font-size: 11px; font-weight: 700; color: var(--brand); background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: 99px; padding: 0 6px; line-height: 17px; }
+  .tab.active .tab-badge { background: #fff; border-color: #fff; }
   .tab-err { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
+  .tab.active .tab-err { box-shadow: 0 0 0 2px #fff; }
 
   /* ---------- Sections & fields ---------- */
   .section { padding: 18px; margin-bottom: 16px; }
@@ -413,6 +416,81 @@
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
   }
 
+  /* ---------- Work & Details: one card, side menu, sections split by lines ---------- */
+  .work-card { padding: 0 22px; margin-bottom: 16px; }
+  .work-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 28px; }
+  .work-nav { position: sticky; top: 72px; align-self: start; display: flex; flex-direction: column; gap: 2px; padding: 18px 0; }
+  .work-nav-item { text-align: left; background: none; border: 0; border-radius: var(--r-sm); padding: 6px 10px; color: var(--ink-2); font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+  .work-nav-item:hover { background: var(--surface-2); color: var(--brand); }
+  .work-nav-item.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+  .work-nav-item:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-ring); }
+  .work-body { min-width: 0; }
+  .work-sec { padding: 20px 0 24px; scroll-margin-top: 4px; } /* html scroll-padding already clears the top bar */
+  .work-sec + .work-sec { border-top: 1px solid var(--line); }
+  .work-sec .section-head h3 { font-size: 16px; }
+  .work-note { margin: -6px 0 6px; font-size: 12.5px; color: var(--sub); }
+  .work-sec .sub-section { border-top: 0; padding-top: 0; margin-top: 18px; }
+  .work-sec .sub-section.first { margin-top: 6px; }
+  .sub-section .sub-section-title { padding-bottom: 8px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .file-badge { flex: none; width: 36px; height: 40px; border-radius: 6px; background: var(--danger-soft); border: 1px solid var(--danger-border); color: var(--danger); font-size: 9.5px; font-weight: 800; display: grid; place-items: center; letter-spacing: .03em; }
+  .file-actions { display: flex; gap: 2px; align-items: center; }
+  .file-actions .btn-icon { color: var(--muted); text-decoration: none; }
+  .file-actions .btn-icon:hover { color: var(--brand); background: var(--brand-soft); }
+  .file-actions .btn-icon.danger { color: #ea580c; }
+  .file-actions .btn-icon.danger:hover { color: var(--danger); background: var(--danger-soft); }
+  .link-add { background: none; border: 0; color: var(--brand); font-weight: 500; font-size: 13.5px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: var(--r-sm); white-space: nowrap; }
+  .link-add:hover:not(:disabled) { background: var(--brand-soft); }
+  .link-add:disabled { opacity: .45; cursor: not-allowed; }
+  .skill-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .skill-card { border: 1px solid var(--line); border-radius: var(--r-md); padding: 12px 14px 10px; background: var(--surface); min-width: 0; }
+  .skill-card.ai { border-color: var(--brand-border); box-shadow: inset 3px 0 0 var(--brand); }
+  .skill-top { display: grid; grid-template-columns: auto minmax(0, 1fr) 78px auto; gap: 8px; align-items: center; }
+  .skill-top .input { min-height: 36px; padding-top: 6px; padding-bottom: 6px; }
+  .skill-num { width: 22px; height: 22px; border-radius: 6px; background: var(--brand-soft); color: var(--brand); font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
+  .yrs { position: relative; }
+  .yrs .input { padding-right: 32px; }
+  .yrs span { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 12px; color: var(--faint); pointer-events: none; }
+  .skill-prof { margin: 10px 0 0 30px; }
+  .skill-prof-label { display: block; font-size: 12px; color: var(--sub); margin-bottom: 2px; }
+  .skill-card .tier { width: auto; color: var(--sub); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
+  .skill-card .tier b { color: var(--ink); font-weight: 700; }
+  .tier-pill { font-size: 11px; font-weight: 600; color: var(--brand); background: var(--brand-soft); border: 1px solid var(--brand-border); border-radius: 6px; padding: 1px 7px; }
+  .tier-scale { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); font-size: 10.5px; color: var(--faint); margin-top: 2px; padding-right: 130px; }
+  .tier-scale span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tier-scale span.on { color: var(--brand); font-weight: 700; }
+  .vis-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 36px; }
+  .vis-head { margin: 4px 0 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--sub); }
+  /* Networking */
+  .net-card { margin-bottom: 16px; }
+  .net-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 22px; border-bottom: 1px solid var(--line); }
+  .net-head h3 { margin: 0; font-size: 16px; display: flex; align-items: center; gap: 9px; }
+  .net-head h3 svg { color: var(--brand); }
+  .net-body { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 24px; padding: 22px; }
+  .cover { position: relative; height: 180px; border-radius: var(--r-md); margin-bottom: 16px; overflow: hidden; display: grid; place-items: center;
+    background: radial-gradient(120% 90% at 20% 10%, #fffaf0 0%, #f6ead3 45%, #efe0c2 70%, #f9f1e2 100%) center / cover no-repeat; }
+  .cover-text { font-size: clamp(28px, 5.5vw, 56px); letter-spacing: .16em; color: #c98a1f; font-weight: 500; user-select: none; }
+  .cover-btn { position: absolute; right: 12px; bottom: 12px; display: inline-flex; align-items: center; gap: 7px; background: rgba(15, 23, 43, .72); color: #fff; border: 0; border-radius: var(--r-sm); padding: 7px 12px; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .cover-btn:hover { background: rgba(15, 23, 43, .85); }
+  .cover-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-ring); }
+  .net-vis { background: var(--surface-2); border-radius: var(--r-md); padding: 16px; align-self: start; }
+  .net-vis h4 { margin: 0; display: flex; gap: 8px; align-items: center; font-size: 14px; }
+  .net-vis h4 svg { color: var(--brand); }
+  .net-vis > p { margin: 4px 0 12px; font-size: 12.5px; color: var(--sub); }
+  .switch.vis-row { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 9px 12px; margin-bottom: 8px; font-size: 13.5px; }
+  .switch.vis-row + .switch.vis-row { border-top: 1px solid var(--line); }
+  @media (max-width: 900px) { .skill-grid { grid-template-columns: minmax(0, 1fr); } .net-body { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 760px) {
+    .work-card { padding: 0 14px; }
+    .work-layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .work-nav { top: 55px; z-index: 5; flex-direction: row; overflow-x: auto; scrollbar-width: none; background: var(--surface); padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .work-nav::-webkit-scrollbar { display: none; }
+    .work-sec { scroll-margin-top: 48px; }
+    .vis-grid { grid-template-columns: minmax(0, 1fr); }
+    .skill-prof { margin-left: 0; }
+    .tier-scale { padding-right: 0; }
+    .net-head, .net-body { padding-left: 14px; padding-right: 14px; }
+  }
+
   /* ---------- Admin: autofill field layout ---------- */
   .tab-admin { margin-left: auto; }
   #panel-admin { margin-top: 16px; }
@@ -461,6 +539,12 @@
   .adm-kv dt { color: var(--sub); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
   .adm-kv dd { margin: 0; overflow-wrap: anywhere; }
   .adm-kv dd.adm-none { color: var(--faint); }
+  .adm-tabs-row { display: grid; grid-template-columns: 26px minmax(140px, 1.3fr) minmax(120px, 1fr) 90px auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+  .adm-tabs-row .input { padding-top: 6px; padding-bottom: 6px; }
+  .adm-num { width: 22px; height: 22px; border-radius: 6px; background: var(--brand-soft); color: var(--brand); font-size: 11.5px; font-weight: 700; display: grid; place-items: center; }
+  .adm-tabs-row .adm-count { font-size: 12px; color: var(--sub); }
+  .adm-tab-add { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .adm-tab-add .input { flex: 1 1 220px; max-width: 360px; }
   @media (max-width: 820px) {
     .adm-cols { display: none; }
     .adm-row { grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr); }
@@ -468,6 +552,8 @@
     .adm-row .adm-actions { grid-column: 1 / -1; justify-content: flex-start; }
     .adm-more { grid-template-columns: minmax(0, 1fr); padding-left: 12px; }
     .adm-kv { grid-template-columns: minmax(0, 1fr); }
+    .adm-tabs-row { grid-template-columns: 26px minmax(0, 1fr) minmax(0, 1fr); }
+    .adm-tabs-row .adm-count, .adm-tabs-row .adm-actions { grid-column: 2 / -1; justify-content: flex-start; }
   }
 </style>
 </head>
@@ -556,15 +642,15 @@
             <h4>What BONC Astra AI fills automatically</h4>
             <ul>
               <li><strong>Basic Details &amp; Networking:</strong> Name, alternate phone (skips your registered primary number), address, headline/profession, bio, and profile links (LinkedIn, GitHub, portfolio).</li>
-              <li><strong>Education &amp; Experience:</strong> All degrees/schooling and employer roles with start/end dates, ongoing <em>Present</em> status, employment type, and descriptions.</li>
-              <li><strong>Job Profile:</strong> Primary skills (top 5) &amp; Secondary skills (up to 6 autofilled), Tools &amp; platforms (up to 20), Industry clusters (up to 3), Sub-domains, Target roles (up to 5), Preferred locations, Work modes, Fresher/total experience, Current company &amp; designation, Notice period, Location, LinkedIn URL, Key outcomes (attributed to the company, project, or role where each contribution was made, up to 500 chars), Languages, and Certifications.</li>
+              <li><strong>Work &amp; Details:</strong> Experience (employer roles with start/end dates, ongoing <em>Present</em> status, employment type, descriptions) and Education; Primary skills (top 5) &amp; Secondary skills (up to 6 autofilled); Roles &amp; focus (Target roles up to 5, Tools &amp; platforms up to 20, Preferred locations, Sub-domains, Industry clusters up to 3, Work modes); Availability (location, notice period, relocation, fresher); Key outcomes (attributed to the company, project, or role where each contribution was made, up to 500 chars); Languages; and Certifications.</li>
+              <li><strong>Worked out for you:</strong> current company, designation and total experience come from Experience; the LinkedIn URL from your Networking links.</li>
             </ul>
           </div>
           <div class="astra-block">
             <h4>What Astra AI leaves for you (never guessed)</h4>
             <ul>
               <li><strong>Salary &amp; Availability:</strong> Current salary, Expected salary, and unstated notice period or relocation preferences.</li>
-              <li><strong>Visibility &amp; Security:</strong> Visibility switches (<em>Open to work</em>, public profile, resume sharing) and Password settings.</li>
+              <li><strong>Visibility &amp; Security:</strong> Networking <em>Profile Visibility</em>, the Work &amp; Details Visibility switches (<em>Open to work</em>, public profile, resume sharing), your cover image and Password settings.</li>
               <li><strong>Personal details if omitted:</strong> Gender and Date of birth are only filled when explicitly written.</li>
             </ul>
             <h4 style="margin-top:10px">Resume tips for best accuracy</h4>
@@ -584,8 +670,7 @@
     <button class="tab" role="tab" data-tab="basic" id="tab-basic" aria-controls="panel-basic">Basic Details <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="password" id="tab-password" aria-controls="panel-password">Password <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="networking" id="tab-networking" aria-controls="panel-networking">Networking <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
-    <button class="tab" role="tab" data-tab="education" id="tab-education" aria-controls="panel-education">Education &amp; Experience <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
-    <button class="tab" role="tab" data-tab="job" id="tab-job" aria-controls="panel-job">Job Profile <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
+    <button class="tab" role="tab" data-tab="work" id="tab-work" aria-controls="panel-work">Work &amp; Details <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="career" id="tab-career" aria-controls="panel-career">Career Preferences <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab tab-admin" role="tab" data-tab="admin" id="tab-admin" aria-controls="panel-admin" title="Control which fields autofill fills (admin)">⚙ Admin</button>
   </nav>
@@ -594,8 +679,7 @@
     <div role="tabpanel" id="panel-basic" aria-labelledby="tab-basic"></div>
     <div role="tabpanel" id="panel-password" aria-labelledby="tab-password" hidden></div>
     <div role="tabpanel" id="panel-networking" aria-labelledby="tab-networking" hidden></div>
-    <div role="tabpanel" id="panel-education" aria-labelledby="tab-education" hidden></div>
-    <div role="tabpanel" id="panel-job" aria-labelledby="tab-job" hidden></div>
+    <div role="tabpanel" id="panel-work" aria-labelledby="tab-work" hidden></div>
     <div role="tabpanel" id="panel-career" aria-labelledby="tab-career" hidden></div>
   </form>
   <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden></div>
@@ -610,6 +694,7 @@
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="coverInput" class="sr-only" tabindex="-1" aria-label="Choose a cover image" accept="image/png,image/jpeg,image/webp">
 <input type="file" id="resumeAttach" class="sr-only" tabindex="-1" aria-label="Attach resume" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
 <div id="datalists" hidden></div>
 
@@ -747,15 +832,23 @@ const TAG_LISTS = [
   ['job_profile.work_modes', 3, 'workMode'],
 ];
 const TAG_LIMIT = Object.fromEntries(TAG_LISTS.map(([p, n]) => [p, n]));
+// Page tab → the schema sections it shows. Work & Details holds Education & Experience and Job Profile.
 const TABS = {
-  basic: 'basic_details',
-  password: 'password',
-  networking: 'networking',
-  education: 'education_and_experience',
-  job: 'job_profile',
-  career: 'career_preferences',
+  basic: ['basic_details'],
+  password: ['password'],
+  networking: ['networking'],
+  work: ['education_and_experience', 'job_profile'],
+  career: ['career_preferences'],
 };
-const SECTION_TAB = Object.fromEntries(Object.entries(TABS).map(([t, s]) => [s, t]));
+const SECTION_TAB = Object.fromEntries(Object.entries(TABS).flatMap(([t, ss]) => ss.map(s => [s, t])));
+const inTab = (tab, path) => TABS[tab].some(s => path.startsWith(s + '.'));
+// Networking → Profile Visibility: what other members see. Set by the user, never by autofill.
+const NET_VISIBILITY = [
+  ['about', 'About / Description', true], ['location', 'Location', true], ['profession', 'Profession', true],
+  ['social_links', 'Social Links', true], ['education', 'Education', true], ['experience', 'Experience', true],
+  ['contact_number', 'Contact Number', false], ['email', 'Email', false], ['date_of_birth', 'Date of Birth', false],
+];
+const netVisibilityDefaults = () => Object.fromEntries(NET_VISIBILITY.map(([k, , on]) => [k, on]));
 
 const SCALAR_PATHS = [
   'basic_details.first_name', 'basic_details.middle_name', 'basic_details.last_name',
@@ -789,7 +882,7 @@ function defaultProfile() {
   return {
     basic_details: { first_name: null, middle_name: null, last_name: null, alternate_phone_number: null, gender: null, primary_address: emptyAddress(), additional_addresses: [] },
     password: { current_password: null, new_password: null, confirm_password: null },
-    networking: { profession: null, location: null, date_of_birth: null, tag_line: null, about: null, social_links: [] },
+    networking: { profession: null, location: null, date_of_birth: null, tag_line: null, about: null, social_links: [], visibility: netVisibilityDefaults() },
     education_and_experience: {
       education: [], experience: [],
       skills: { primary: [], secondary: [] }, tools: [], industry_clusters: [], sub_domains: [], languages: [], certifications: [],
@@ -956,6 +1049,7 @@ function normalizeProfile(raw) {
   N.profession = str(n.profession); N.location = str(n.location);
   N.date_of_birth = date(n.date_of_birth, 'Date of birth');
   N.tag_line = str(n.tag_line); N.about = str(n.about);
+  for (const [k, v] of Object.entries(obj(n.visibility))) if (k in N.visibility && typeof v === 'boolean') N.visibility[k] = v;
   const seenUrls = new Set();
   N.social_links = arr(n.social_links).map(s => {
     const url = str(s.url);
@@ -1354,32 +1448,42 @@ function Pills(path, label, o = {}) {
   </div>`;
 }
 function tierLabel(n) { return n == null ? 'Not rated' : `${n}/10 · ${skillTier(n)}`; }
+function tierHtml(n) { return n == null ? 'Not rated' : `<span><b>${n}</b>/10</span><span class="tier-pill">${skillTier(n)}</span>`; }
+const TIER_NAMES = ['Basic', 'Intermediate', 'Advanced', 'Master'];
 function skillRows(tier) {
   const base = `job_profile.skills.${tier}`;
   const list = getPath(state, base);
   const other = tier === 'primary' ? 'secondary' : 'primary';
   const otherFull = getPath(state, `job_profile.skills.${other}`).length >= LIMITS[other];
-  const rows = list.map((s, i) => {
+  const cards = list.map((s, i) => {
     const p = `${base}.${i}`;
     const unrated = s.proficiency == null;
     const name = s.name || `Skill ${i + 1}`;
-    return `<div class="skill-row${aiItems.has(p) ? ' ai' : ''}">
-      <input class="input${aiPaths.has(p + '.name') ? ' ai-filled' : ''}" type="text" data-path="${p}.name" id="${fid(p + '.name')}" value="${esc(s.name ?? '')}" list="dl-skills" aria-label="Skill name" maxlength="80">
-      <div class="rating${unrated ? ' unrated' : ''}">
-        <input type="range" min="1" max="10" step="1" value="${s.proficiency ?? 5}" data-path="${p}.proficiency" id="${fid(p + '.proficiency')}" aria-label="${esc(name)} proficiency, 1 to 10" aria-valuetext="${esc(tierLabel(s.proficiency))}">
-        <span class="tier" data-tier-for="${p}.proficiency">${esc(tierLabel(s.proficiency))}</span>
+    const current = skillTier(s.proficiency);
+    return `<div class="skill-card${aiItems.has(p) ? ' ai' : ''}">
+      <div class="skill-top">
+        <span class="skill-num" aria-hidden="true">${i + 1}</span>
+        <input class="input${aiPaths.has(p + '.name') ? ' ai-filled' : ''}" type="text" data-path="${p}.name" id="${fid(p + '.name')}" value="${esc(s.name ?? '')}" list="dl-skills" aria-label="Skill name" maxlength="80">
+        <span class="yrs"><input class="input" type="number" min="0" max="60" step="0.5" inputmode="decimal" data-path="${p}.years" id="${fid(p + '.years')}" value="${s.years ?? ''}" placeholder="0" aria-label="${esc(name)} years of experience"><span aria-hidden="true">yrs</span></span>
+        <span class="skill-actions">
+          <button type="button" class="btn-icon" data-action="skill-move" data-path="${p}" ${otherFull ? 'disabled' : ''} title="Move to ${other} skills" aria-label="Move ${esc(name)} to ${other} skills">${tier === 'primary' ? '↓' : '↑'}</button>
+          <button type="button" class="btn-icon" data-action="remove" data-path="${p}" title="Remove" aria-label="Remove ${esc(name)}">${TRASH}</button>
+        </span>
       </div>
-      <div class="years"><input class="input" type="number" min="0" max="60" step="0.5" inputmode="decimal" data-path="${p}.years" id="${fid(p + '.years')}" value="${s.years ?? ''}" placeholder="Years" aria-label="${esc(name)} years of experience"></div>
-      <div class="skill-actions">
-        <button type="button" class="btn-icon" data-action="skill-move" data-path="${p}" ${otherFull ? 'disabled' : ''} title="Move to ${other} skills" aria-label="Move ${esc(name)} to ${other} skills">${tier === 'primary' ? '↓' : '↑'}</button>
-        <button type="button" class="btn-icon" data-action="remove" data-path="${p}" title="Remove" aria-label="Remove ${esc(name)}">${TRASH}</button>
+      <div class="skill-prof">
+        <span class="skill-prof-label">Proficiency</span>
+        <div class="rating${unrated ? ' unrated' : ''}">
+          <input type="range" min="1" max="10" step="1" value="${s.proficiency ?? 5}" data-path="${p}.proficiency" id="${fid(p + '.proficiency')}" aria-label="${esc(name)} proficiency, 1 to 10" aria-valuetext="${esc(tierLabel(s.proficiency))}">
+          <span class="tier" data-tier-for="${p}.proficiency">${tierHtml(s.proficiency)}</span>
+        </div>
+        <div class="tier-scale" aria-hidden="true">${TIER_NAMES.map(t => `<span${t === current ? ' class="on"' : ''}>${t}</span>`).join('')}</div>
       </div>
     </div>`;
   }).join('');
   const full = list.length >= LIMITS[tier];
   const emptyCta = tier === 'primary' ? '+ Add your first primary skill' : '+ Add a secondary skill';
   return `
-    ${rows ? `<div class="skill-list">${rows}</div>` : `<button type="button" class="empty-cta" data-action="skill-focus" data-tier="${tier}">${esc(emptyCta)}</button>`}
+    ${cards ? `<div class="skill-grid">${cards}</div>` : `<button type="button" class="empty-cta" data-action="skill-focus" data-tier="${tier}">${esc(emptyCta)}</button>`}
     <div class="skill-add">
       <input class="input" type="text" id="skill-add-${tier}" data-skill-add="${tier}" list="dl-skills" autocomplete="off" maxlength="80" placeholder="${full ? `Limit of ${LIMITS[tier]} reached` : 'e.g. Six Sigma, Python, Agentic AI Workflows'}" aria-label="Add a ${tier} skill"${full ? ' disabled' : ''}>
       <button type="button" class="btn btn-outline btn-sm" data-action="skill-add" data-tier="${tier}"${full ? ' disabled' : ''}>${PLUS} Add skill</button>
@@ -1450,33 +1554,57 @@ function renderBasic() {
   </section>`;
 }
 
+const ICON = {
+  user: '<svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>',
+  eye: '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  download: '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>',
+  replace: '<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 12A9 9 0 0 1 18.5 5.8L21 8"/><path d="M21 3v5h-5"/><path d="M3 21v-5h5"/></svg>',
+  camera: '<svg width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8a2 2 0 0 1 2-2h2l2-2h6l2 2h2a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+};
+let coverUrl = null;   // demo only: the chosen cover stays in this browser tab
 function renderNetworking() {
   const links = state.networking.social_links;
+  const V = state.networking.visibility;
   return `
-  <section class="card section">
-    ${sectionHead('Professional Identity', 'This is what people see first when they find you on BONC.')}
-    <div class="grid">
-      ${F('networking.profession', 'Profession', { placeholder: 'e.g. Software Engineer' })}
-      ${F('networking.location', 'Location', { placeholder: 'e.g. Bengaluru, India' })}
-      ${F('networking.date_of_birth', 'Date of Birth', { type: 'date', max: today() })}
-      <div></div>
-      ${F('networking.tag_line', 'Tag Line', { placeholder: 'e.g. Building scalable fintech products', span: true, maxLength: 160 })}
-      ${F('networking.about', 'About', { type: 'textarea', rows: 5, placeholder: 'Tell people about your work, expertise and what you are looking for…', span: true, maxLength: 2000,
-        hint: `<span data-count-for="networking.about">${(state.networking.about || '').length}</span> / 2000` })}
+  <section class="card net-card">
+    <div class="net-head"><h3>${ICON.user} Networking Information</h3></div>
+    <div class="net-body">
+      <div>
+        <div class="cover"${coverUrl ? ` style="background-image:url('${esc(coverUrl)}')"` : ''}>
+          ${coverUrl ? '' : '<span class="cover-text" aria-hidden="true">NETWORKING</span>'}
+          <button type="button" class="cover-btn" data-action="cover-pick">${ICON.camera} Change cover</button>
+        </div>
+        <div class="grid">
+          ${F('networking.profession', 'Profession', { placeholder: 'e.g. AI/ML Engineer' })}
+          ${F('networking.location', 'Location', { placeholder: 'e.g. Bangalore, India' })}
+          ${F('networking.date_of_birth', 'Date of Birth', { type: 'date', max: today() })}
+          ${F('networking.tag_line', 'Tag Line', { placeholder: 'Short headline', maxLength: 160 })}
+          ${F('networking.about', 'About', { type: 'textarea', rows: 5, placeholder: 'Tell people about your work, expertise and what you are looking for…', span: true, maxLength: 2000,
+            hint: `<span data-count-for="networking.about">${(state.networking.about || '').length}</span> / 2000` })}
+        </div>
+      </div>
+      <aside class="net-vis" aria-labelledby="netVisTitle">
+        <h4 id="netVisTitle">${ICON.eye} Profile Visibility</h4>
+        <p>Choose what other members can see. You always see all of your own fields.</p>
+        ${NET_VISIBILITY.map(([k, label]) => {
+          const p = `networking.visibility.${k}`, id = fid(p);
+          return `<label class="switch vis-row" for="${id}"><span>${esc(label)}</span>
+            <input type="checkbox" role="switch" id="${id}" data-path="${p}"${V[k] ? ' checked' : ''}><span class="switch-ui" aria-hidden="true"></span></label>`;
+        }).join('')}
+      </aside>
     </div>
   </section>
   <section class="card section">
-    ${sectionHead('Social Links', null, addBtn('networking.social_links', 'Add Link'))}
+    ${sectionHead('Social Links', null, `<button type="button" class="link-add" data-action="add" data-list="networking.social_links">${PLUS} Add link</button>`)}
     <div class="items">
       ${links.length ? links.map((s, i) => {
         const p = `networking.social_links.${i}`;
-        const ai = aiItems.has(p);
         return `<div class="social-row">
           ${F(p + '.platform', 'Platform', { type: 'select', options: ENUMS.platform, placeholder: 'Select platform', required: true })}
           ${F(p + '.url', 'URL', { type: 'url', placeholder: 'https://', required: true, inputmode: 'url' })}
           <button type="button" class="btn-icon" style="margin-top:27px" data-action="remove" data-path="${p}" aria-label="Remove link ${i + 1}" title="Remove">${TRASH}</button>
         </div>`;
-      }).join('') : '<div class="empty">No social links yet.</div>'}
+      }).join('') : '<p class="hint" style="margin:0">No social links added yet.</p>'}
     </div>
   </section>`;
 }
@@ -1500,29 +1628,59 @@ function renderPassword() {
   </section>`;
 }
 
-function renderEducation() {
+const WORK_SECTIONS = [
+  ['resume', 'Resume'], ['experience', 'Experience'], ['education', 'Education'],
+  ['primary-skills', 'Primary skills'], ['secondary-skills', 'Secondary skills'], ['roles', 'Roles & focus'],
+  ['availability', 'Availability'], ['outcomes', 'Key outcomes'], ['languages', 'Languages'],
+  ['certifications', 'Certifications'], ['visibility', 'Visibility'],
+];
+let workSection = 'resume';
+function linkAdd(list, label, disabled) {
+  return `<button type="button" class="link-add" data-action="add" data-list="${list}"${disabled ? ' disabled' : ''}>${PLUS} ${esc(label)}</button>`;
+}
+// The resume file picked in this tab (attach or autofill), so it can be opened and downloaded.
+let resumeFile = null;
+function setResumeFile(file) {
+  if (resumeFile?.url) URL.revokeObjectURL(resumeFile.url);
+  resumeFile = file ? {
+    name: file.name, size: file.size, url: URL.createObjectURL(file),
+    date: new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
+  } : null;
+}
+function fileSize(n) { return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`; }
+function resumeBlock(file) {
+  if (!file) return `<label class="empty-cta" for="resumeAttach" style="flex-direction:column;gap:3px;padding:18px">
+      <span>📎 Upload resume</span>
+      <small style="font-weight:400;color:var(--sub);font-size:12px">PDF or Word, up to 5 MB (or use BONC Astra AI above to autofill)</small>
+    </label>`;
+  const local = resumeFile && resumeFile.name === file ? resumeFile : null;
+  const ext = (file.split('.').pop() || '').toUpperCase().slice(0, 4);
+  return `<div class="resume-file">
+      <span class="file-badge" aria-hidden="true">${esc(ext || 'FILE')}</span>
+      <div class="name">${esc(file)}<small>${local ? `${fileSize(local.size)} · Uploaded ${esc(local.date)}` : 'Attached to your profile'}</small></div>
+      <div class="file-actions">
+        ${local ? `<a class="btn-icon" href="${local.url}" target="_blank" rel="noopener" title="View" aria-label="View resume">${ICON.eye}</a>
+        <a class="btn-icon" href="${local.url}" download="${esc(file)}" title="Download" aria-label="Download resume">${ICON.download}</a>` : ''}
+        <button type="button" class="btn-icon" data-action="resume-replace" title="Replace" aria-label="Replace resume">${ICON.replace}</button>
+        <button type="button" class="btn-icon danger" data-action="resume-remove" title="Remove" aria-label="Remove resume">${TRASH}</button>
+      </div>
+    </div>`;
+}
+function workSec(id, head, body) {
+  return `<section class="work-sec" id="work-${id}" data-work-sec="${id}" aria-label="${esc(WORK_SECTIONS.find(([k]) => k === id)[1])}">${head}${body}</section>`;
+}
+function renderWork() {
+  const J = state.job_profile;
   const ed = state.education_and_experience.education;
   const ex = state.education_and_experience.experience;
-  return `
-  <section class="card section">
-    ${sectionHead('Education', null, addBtn('education_and_experience.education', 'Add education'))}
-    <div class="items">
-      ${ed.length ? ed.map((e, i) => {
-        const p = `education_and_experience.education.${i}`;
-        const title = [e.degree, e.institute_name].filter(Boolean).join(' · ') || `Education ${i + 1}`;
-        return itemCard(p, title, `
-          ${F(p + '.institute_name', 'Institute Name', { required: true, placeholder: 'e.g. IIT Delhi' })}
-          ${F(p + '.degree', 'Degree', { required: true, placeholder: 'e.g. B.Tech' })}
-          ${F(p + '.field_of_study', 'Field of Study', { placeholder: 'e.g. Computer Science' })}
-          ${F(p + '.location', 'Location', { placeholder: 'e.g. New Delhi' })}
-          ${periodFields(p, 'currently_studying_here', 'I am currently studying here')}
-          ${F(p + '.description', 'Description', { type: 'textarea', rows: 3, placeholder: 'Achievements, coursework, activities…', span: true })}`);
-      }).join('') : '<div class="empty">No education added yet.</div>'}
-    </div>
-  </section>
-  <section class="card section">
-    ${sectionHead('Experience', null, addBtn('education_and_experience.experience', 'Add experience'))}
-    <div class="items">
+  const outcomes = J.key_outcomes;
+  const outcomeChars = outcomes.join('\n').length;
+  const langs = J.languages;
+  const certs = J.certifications;
+  const sections = [
+    workSec('resume', sectionHead('Resume', 'Used when you apply to jobs on BONC. Who can open it is set under Visibility.'), resumeBlock(J.resume_file_name)),
+
+    workSec('experience', sectionHead('Experience', 'Saved automatically', linkAdd('education_and_experience.experience', 'Add experience')), `<div class="items">
       ${ex.length ? ex.map((e, i) => {
         const p = `education_and_experience.experience.${i}`;
         const title = [e.designation, e.company_name].filter(Boolean).join(' · ') || `Experience ${i + 1}`;
@@ -1536,10 +1694,139 @@ function renderEducation() {
           ${F(p + '.key_outcomes', 'Key Outcomes & Achievements', { type: 'textarea', rows: 4, span: true, maxLength: LIMITS.outcomes, bullets: true,
             placeholder: '• Reduced operational turnaround time by 35% across 3 regional dark stores.',
             hint: `Lead with a number: %, ₹, time saved, team size. Aim for 300–500 characters. <span class="count" data-count-for="${p}.key_outcomes">${(e.key_outcomes || '').length}</span> / ${LIMITS.outcomes}` })}`);
-      }).join('') : '<div class="empty">No experience added yet.</div>'}
-    </div>
-  </section>`;
+      }).join('') : '<p class="hint" style="margin:0">No experience added yet.</p>'}
+    </div>`),
+
+    workSec('education', sectionHead('Education', 'Saved automatically', linkAdd('education_and_experience.education', 'Add education')), `<div class="items">
+      ${ed.length ? ed.map((e, i) => {
+        const p = `education_and_experience.education.${i}`;
+        const title = [e.degree, e.institute_name].filter(Boolean).join(' · ') || `Education ${i + 1}`;
+        return itemCard(p, title, `
+          ${F(p + '.institute_name', 'Institute Name', { required: true, placeholder: 'e.g. IIT Delhi' })}
+          ${F(p + '.degree', 'Degree', { required: true, placeholder: 'e.g. B.Tech' })}
+          ${F(p + '.field_of_study', 'Field of Study', { placeholder: 'e.g. Computer Science' })}
+          ${F(p + '.location', 'Location', { placeholder: 'e.g. New Delhi' })}
+          ${periodFields(p, 'currently_studying_here', 'I am currently studying here')}
+          ${F(p + '.description', 'Description', { type: 'textarea', rows: 3, placeholder: 'Grade or score, coursework, activities…', span: true })}`);
+      }).join('') : '<p class="hint" style="margin:0">No education added yet.</p>'}
+    </div>`),
+
+    workSec('primary-skills', sectionHead(`Primary skills <span class="count-pill">(${J.skills.primary.length}/${LIMITS.primary})</span>`, 'The skills you are strongest in. Rate each from 1 to 10.',
+      `<button type="button" class="link-add" data-action="skill-focus" data-tier="primary"${J.skills.primary.length >= LIMITS.primary ? ' disabled' : ''}>${PLUS} Add skill</button>`, true), skillRows('primary')),
+
+    workSec('secondary-skills', sectionHead(`Secondary skills <span class="count-pill">(${J.skills.secondary.length}/${LIMITS.secondary})</span>`, 'Supporting skills you also bring.',
+      `<button type="button" class="link-add" data-action="skill-focus" data-tier="secondary"${J.skills.secondary.length >= LIMITS.secondary ? ' disabled' : ''}>${PLUS} Add skill</button>`, true), skillRows('secondary')),
+
+    workSec('roles', sectionHead('Roles & focus'), `<div class="grid">
+      ${Pills('job_profile.target_roles', 'Target roles', { span: false, list: 'roles', placeholder: 'e.g. Product Manager' })}
+      ${Pills('job_profile.tools', 'Tools & platforms', { span: false, list: 'tools', placeholder: 'e.g. Jira, SAP' })}
+      ${Pills('job_profile.preferred_locations', 'Preferred locations', { span: false, list: 'locations', placeholder: 'e.g. Bengaluru' })}
+      ${Pills('job_profile.sub_domains', 'Sub-domains', { span: false, placeholder: 'e.g. B2B SaaS, Quick Commerce' })}
+      ${chipToggleGroup('job_profile.industry_clusters', 'Industry clusters', ENUMS.industry, LIMITS.industry, { collapseAt: 8 })}
+      ${chipToggleGroup('job_profile.work_modes', 'Work modes', ENUMS.workMode, 3)}
+    </div>`),
+
+    workSec('availability', sectionHead('Availability', 'Your current role and total experience come from Experience above; LinkedIn from your Networking tab.'), `
+      <div class="sub-section first">
+        <h4 class="sub-section-title">Location</h4>
+        <div class="grid cols-3">
+          ${F('job_profile.country', 'Country', { placeholder: 'India' })}
+          ${F('job_profile.state', 'State', { placeholder: 'Select state' })}
+          ${F('job_profile.city', 'City', { placeholder: 'Select city' })}
+        </div>
+        <div style="margin-top:6px">${Check('job_profile.open_to_relocation', 'Open to relocation')}</div>
+      </div>
+      <div class="sub-section">
+        <h4 class="sub-section-title">Notice period</h4>
+        <div class="checks-row">
+          ${Check('job_profile.join_immediately', 'I can join immediately')}
+          ${J.join_immediately ? '' : Check('job_profile.serving_notice_period', "I'm serving my notice period")}
+        </div>
+        ${J.join_immediately ? '' : `<div class="grid" style="margin-top:6px">${unitInput('job_profile.notice_period_value', 'job_profile.notice_period_unit', 'Notice period', 'e.g. 30', ENUMS.noticeUnit, { int: true })}</div>`}
+      </div>
+      <div class="sub-section">
+        <h4 class="sub-section-title">Salary</h4>
+        <div>${Check('job_profile.is_fresher', "I'm a fresher")}</div>
+        <div class="grid" style="margin-top:6px">
+          ${J.is_fresher ? '' : unitInput('job_profile.current_salary_amount', 'job_profile.current_salary_unit', 'Current salary', 'Amount', ENUMS.salaryUnit)}
+          ${unitInput('job_profile.expected_salary_amount', 'job_profile.expected_salary_unit', 'Expected salary', 'Amount', ENUMS.salaryUnit)}
+        </div>
+      </div>`),
+
+    workSec('outcomes', sectionHead(`Key outcomes <span class="count-pill">(<span data-outcomes-count>${outcomeChars}</span>/${LIMITS.outcomes})</span>`, "Results you're proud of, one per line — e.g. At Nimbus Commerce: Cut settlement time by 40%.", `<button type="button" class="link-add" data-action="outcome-add">${PLUS} Add outcome</button>`, true), `<div class="items">
+      ${outcomes.length ? outcomes.map((text, i) => {
+        const p = `job_profile.key_outcomes.${i}`;
+        const ai = aiItems.has(p) || aiPaths.has(p);
+        return `<div class="outcome-row">
+          <input type="text" class="input${ai ? ' ai-filled' : ''}" id="${fid(p)}" data-outcome-index="${i}" value="${esc(text)}" placeholder="e.g. At Acme Pvt Ltd (Atlas): Reduced turnaround time by 35%." maxlength="${LIMITS.outcomes}" aria-label="Key outcome ${i + 1}">
+          <button type="button" class="btn-icon" data-action="outcome-remove" data-i="${i}" aria-label="Remove outcome ${i + 1}" title="Remove">${TRASH}</button>
+        </div>`;
+      }).join('') : `<button type="button" class="empty-cta" data-action="outcome-add">${PLUS} Add your first outcome</button>`}
+    </div>`),
+
+    workSec('languages', sectionHead(`Languages <span class="count-pill">(${langs.length}/${LIMITS.languages})</span>`, 'Add the languages you can work in.', linkAdd('job_profile.languages', 'Add language', langs.length >= LIMITS.languages), true), `<div class="items">
+      ${langs.length ? langs.map((l, i) => {
+        const p = `job_profile.languages.${i}`;
+        return `<div class="lang-row">
+          ${F(p + '.language', 'Language', { required: true, placeholder: 'e.g. English', list: 'languages' })}
+          ${F(p + '.proficiency', 'Proficiency', { type: 'select', options: ENUMS.langProf, placeholder: 'Select proficiency' })}
+          <button type="button" class="btn-icon" style="margin-top:27px" data-action="remove" data-path="${p}" aria-label="Remove language ${i + 1}" title="Remove">${TRASH}</button>
+        </div>`;
+      }).join('') : `<button type="button" class="empty-cta" data-action="add" data-list="job_profile.languages">${PLUS} Add your first language</button>`}
+    </div>`),
+
+    workSec('certifications', sectionHead(`Certifications <span class="count-pill">(${certs.length}/${LIMITS.certifications})</span>`, 'Add certifications that back up your skills.', linkAdd('job_profile.certifications', 'Add certification', certs.length >= LIMITS.certifications), true), `<div class="items">
+      ${certs.length ? certs.map((c, i) => {
+        const p = `job_profile.certifications.${i}`;
+        return itemCard(p, c.name || `Certification ${i + 1}`, `
+          ${F(p + '.name', 'Certification Name', { required: true, placeholder: 'e.g. PMP, AWS Solutions Architect' })}
+          ${F(p + '.issuer', 'Issuing Organisation', { placeholder: 'e.g. PMI, Amazon Web Services' })}
+          ${F(p + '.issue_date', 'Issue Date', { type: 'date', max: today() })}
+          ${F(p + '.expiry_date', 'Expiry Date', { type: 'date', disabled: c.does_not_expire, hint: c.does_not_expire ? 'Does not expire' : undefined })}
+          <div class="field span-2">${Check(p + '.does_not_expire', 'This certification does not expire')}</div>
+          ${F(p + '.credential_url', 'Credential URL', { type: 'url', placeholder: 'https://', inputmode: 'url', span: true })}`, certStatus(c));
+      }).join('') : `<button type="button" class="empty-cta" data-action="add" data-list="job_profile.certifications">${PLUS} Add your first certification</button>`}
+    </div>`),
+
+    workSec('visibility', sectionHead('Visibility', 'Choose who can see your job profile and resume. Your salary is only ever shown to you.'), `<div class="vis-grid">
+      <div>
+        <h5 class="vis-head">Profile</h5>
+        ${Switch('job_profile.open_to_work', 'Open to work', "Shows recruiters you're looking.")}
+        ${Switch('job_profile.show_job_profile_on_public_profile', 'Show job profile on my public profile', 'When off, only you can see it.')}
+      </div>
+      <div>
+        <h5 class="vis-head">Resume</h5>
+        ${Switch('job_profile.let_signed_in_members_open_resume', 'Let signed-in members open my resume', "Visitors who aren't signed in never can.")}
+        ${Switch('job_profile.share_resume_with_verified_businesses', 'Share my resume with verified businesses', 'Employers of jobs you apply to can always open it.')}
+      </div>
+    </div>`),
+  ];
+  return `<div class="card work-card"><div class="work-layout">
+    <nav class="work-nav" aria-label="Work & Details sections">${WORK_SECTIONS.map(([id, label]) =>
+      `<button type="button" class="work-nav-item${id === workSection ? ' active' : ''}" data-action="work-jump" data-sec="${id}"${id === workSection ? ' aria-current="true"' : ''}>${esc(label)}</button>`).join('')}</nav>
+    <div class="work-body">${sections.join('')}</div>
+  </div></div>`;
 }
+// Highlight the side-menu item of the section being read.
+function setWorkSection(id) {
+  workSection = id;
+  document.querySelectorAll('.work-nav-item').forEach(b => {
+    const on = b.dataset.sec === id;
+    b.classList.toggle('active', on);
+    on ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current');
+  });
+}
+let workJumpUntil = 0;
+window.addEventListener('scroll', () => {
+  if (activeTab !== 'work' || Date.now() < workJumpUntil) return;
+  const secs = [...document.querySelectorAll('#panel-work [data-work-sec]')];
+  if (!secs.length) return;
+  const line = window.innerWidth <= 760 ? 130 : 100;
+  let cur = secs[0].dataset.workSec;
+  for (const el of secs) if (el.getBoundingClientRect().top <= line) cur = el.dataset.workSec;
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) cur = secs[secs.length - 1].dataset.workSec;
+  if (cur !== workSection) setWorkSection(cur);
+}, { passive: true });
 
 function chipToggleGroup(path, label, options, max, { collapseAt = null } = {}) {
   const values = getPath(state, path);
@@ -1581,155 +1868,6 @@ function unitInput(amountPath, unitPath, label, placeholder, units, { int = fals
   </div>`;
 }
 
-function renderJob() {
-  const J = state.job_profile;
-  const file = J.resume_file_name;
-  const outcomes = J.key_outcomes;
-  const outcomeChars = outcomes.join('\n').length;
-  const langs = J.languages;
-  const certs = J.certifications;
-  return `
-  <section class="card section">
-    ${sectionHead('Resume', 'Used when you apply to jobs on BONC. Who can open it is set under Visibility.')}
-    ${file ? `
-      <div class="resume-file">
-        <svg width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" style="color:var(--brand);flex:none"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
-        <div class="name">${esc(file)}<small>Attached to your job profile</small></div>
-        <label class="btn btn-outline btn-sm" for="resumeAttach" style="cursor:pointer">Replace</label>
-        <button type="button" class="btn btn-ghost btn-sm" data-action="resume-remove">Remove</button>
-      </div>
-    ` : `
-      <label class="empty-cta" for="resumeAttach" style="flex-direction:column;gap:3px;padding:18px">
-        <span>📎 Upload resume</span>
-        <small style="font-weight:400;color:var(--sub);font-size:12px">PDF or Word, up to 5 MB (or use BONC Astra AI above to autofill)</small>
-      </label>
-    `}
-  </section>
-
-  <section class="card section">
-    ${sectionHead(`Primary skills (${J.skills.primary.length}/${LIMITS.primary})`, 'The skills you are strongest in. Rate each from 1 to 10.')}
-    <div class="tier-legend" aria-label="Rating scale"><span><b>1–3</b> Basic</span><span><b>4–6</b> Intermediate</span><span><b>7–8</b> Advanced</span><span><b>9–10</b> Master</span></div>
-    ${skillRows('primary')}
-  </section>
-
-  <section class="card section">
-    ${sectionHead(`Secondary skills (${J.skills.secondary.length}/${LIMITS.secondary})`, 'Supporting skills you also bring')}
-    ${skillRows('secondary')}
-  </section>
-
-  <section class="card section">
-    ${sectionHead('Roles & focus')}
-    <div class="grid">
-      ${Pills('job_profile.target_roles', 'Target roles', { span: false, list: 'roles', placeholder: 'e.g. Product Manager' })}
-      ${Pills('job_profile.tools', 'Tools & platforms', { span: false, list: 'tools', placeholder: 'e.g. Jira, SAP' })}
-      ${Pills('job_profile.preferred_locations', 'Preferred locations', { span: false, list: 'locations', placeholder: 'e.g. Bengaluru' })}
-      ${Pills('job_profile.sub_domains', 'Sub-domains', { span: false, placeholder: 'e.g. B2B SaaS, Quick Commerce' })}
-      ${chipToggleGroup('job_profile.industry_clusters', 'Industry clusters', ENUMS.industry, LIMITS.industry, { collapseAt: 11 })}
-      ${chipToggleGroup('job_profile.work_modes', 'Work modes', ENUMS.workMode, 3)}
-    </div>
-  </section>
-
-  <section class="card section">
-    ${sectionHead('Experience & availability')}
-    <div>${Check('job_profile.is_fresher', "I'm a fresher")}</div>
-
-    <div class="sub-section">
-      <h4 class="sub-section-title">Current role</h4>
-      <div class="grid">
-        ${F('job_profile.total_experience_years', 'Total experience (years)', { type: 'number', step: 0.5, placeholder: 'e.g. 5', disabled: J.is_fresher })}
-        ${F('job_profile.current_company', 'Current company', { placeholder: 'e.g. Acme Pvt Ltd', disabled: J.is_fresher })}
-        ${F('job_profile.current_designation', 'Current designation', { placeholder: 'e.g. Senior Analyst', disabled: J.is_fresher })}
-      </div>
-    </div>
-
-    <div class="sub-section">
-      <h4 class="sub-section-title">Salary</h4>
-      <div class="grid">
-        ${unitInput('job_profile.current_salary_amount', 'job_profile.current_salary_unit', 'Current salary', 'Amount', ENUMS.salaryUnit)}
-        ${unitInput('job_profile.expected_salary_amount', 'job_profile.expected_salary_unit', 'Expected salary', 'Amount', ENUMS.salaryUnit)}
-      </div>
-    </div>
-
-    <div class="sub-section">
-      <h4 class="sub-section-title">Notice period</h4>
-      <div class="checks-row" style="margin-bottom:8px">
-        ${Check('job_profile.join_immediately', 'I can join immediately')}
-        ${Check('job_profile.serving_notice_period', "I'm serving my notice period")}
-      </div>
-      <div class="grid">
-        ${unitInput('job_profile.notice_period_value', 'job_profile.notice_period_unit', 'Notice period', 'e.g. 30', ENUMS.noticeUnit, { int: true })}
-      </div>
-    </div>
-
-    <div class="sub-section">
-      <h4 class="sub-section-title">Location</h4>
-      <div class="grid cols-3">
-        ${F('job_profile.country', 'Country', { placeholder: 'India' })}
-        ${F('job_profile.state', 'State', { placeholder: 'Select state' })}
-        ${F('job_profile.city', 'City', { placeholder: 'Select city' })}
-      </div>
-      <div style="margin-top:6px">${Check('job_profile.open_to_relocation', 'Open to relocation')}</div>
-    </div>
-
-    <div class="sub-section">
-      <div class="grid">
-        ${F('job_profile.linkedin_url', 'LinkedIn profile URL', { type: 'url', inputmode: 'url', placeholder: 'https://www.linkedin.com/in/your-name', span: true })}
-      </div>
-    </div>
-  </section>
-
-  <section class="card section">
-    ${sectionHead(`Key outcomes (<span data-outcomes-count>${outcomeChars}</span>/${LIMITS.outcomes})`, "Results you're proud of, including where each contribution applied — e.g. At Nimbus Commerce: Cut settlement time by 40%.", `<button type="button" class="btn btn-ghost btn-sm" data-action="outcome-add">${PLUS} Add outcome</button>`, true)}
-    <div class="items">
-      ${outcomes.length ? outcomes.map((text, i) => {
-        const p = `job_profile.key_outcomes.${i}`;
-        const ai = aiItems.has(p) || aiPaths.has(p);
-        return `<div class="outcome-row">
-          <input type="text" class="input${ai ? ' ai-filled' : ''}" id="${fid(p)}" data-outcome-index="${i}" value="${esc(text)}" placeholder="e.g. At Acme Pvt Ltd (Atlas): Reduced turnaround time by 35%." maxlength="${LIMITS.outcomes}" aria-label="Key outcome ${i + 1}">
-          <button type="button" class="btn-icon" data-action="outcome-remove" data-i="${i}" aria-label="Remove outcome ${i + 1}" title="Remove">${TRASH}</button>
-        </div>`;
-      }).join('') : `<button type="button" class="empty-cta" data-action="outcome-add">${PLUS} Add your first outcome</button>`}
-    </div>
-  </section>
-
-  <section class="card section">
-    ${sectionHead(`Languages (${langs.length}/${LIMITS.languages})`, 'Add the languages you can work in.', addBtn('job_profile.languages', 'Add language', langs.length >= LIMITS.languages))}
-    <div class="items">
-      ${langs.length ? langs.map((l, i) => {
-        const p = `job_profile.languages.${i}`;
-        return `<div class="lang-row">
-          ${F(p + '.language', 'Language', { required: true, placeholder: 'e.g. English', list: 'languages' })}
-          ${F(p + '.proficiency', 'Proficiency', { type: 'select', options: ENUMS.langProf, placeholder: 'Select proficiency' })}
-          <button type="button" class="btn-icon" style="margin-top:27px" data-action="remove" data-path="${p}" aria-label="Remove language ${i + 1}" title="Remove">${TRASH}</button>
-        </div>`;
-      }).join('') : `<button type="button" class="empty-cta" data-action="add" data-list="job_profile.languages">${PLUS} Add your first language</button>`}
-    </div>
-  </section>
-
-  <section class="card section">
-    ${sectionHead(`Certifications (${certs.length}/${LIMITS.certifications})`, 'Add certifications that back up your skills.', addBtn('job_profile.certifications', 'Add certification', certs.length >= LIMITS.certifications))}
-    <div class="items">
-      ${certs.length ? certs.map((c, i) => {
-        const p = `job_profile.certifications.${i}`;
-        return itemCard(p, c.name || `Certification ${i + 1}`, `
-          ${F(p + '.name', 'Certification Name', { required: true, placeholder: 'e.g. PMP, AWS Solutions Architect' })}
-          ${F(p + '.issuer', 'Issuing Organisation', { placeholder: 'e.g. PMI, Amazon Web Services' })}
-          ${F(p + '.issue_date', 'Issue Date', { type: 'date', max: today() })}
-          ${F(p + '.expiry_date', 'Expiry Date', { type: 'date', disabled: c.does_not_expire, hint: c.does_not_expire ? 'Does not expire' : undefined })}
-          <div class="field span-2">${Check(p + '.does_not_expire', 'This certification does not expire')}</div>
-          ${F(p + '.credential_url', 'Credential URL', { type: 'url', placeholder: 'https://', inputmode: 'url', span: true })}`, certStatus(c));
-      }).join('') : `<button type="button" class="empty-cta" data-action="add" data-list="job_profile.certifications">${PLUS} Add your first certification</button>`}
-    </div>
-  </section>
-
-  <section class="card section">
-    ${sectionHead('Visibility', 'Choose who can see your job profile and resume. Your salary is only ever shown to you.')}
-    ${Switch('job_profile.open_to_work', 'Open to work', "Shows recruiters you're looking.")}
-    ${Switch('job_profile.show_job_profile_on_public_profile', 'Show job profile on my public profile', 'When off, only you can see it.')}
-    ${Switch('job_profile.let_signed_in_members_open_resume', 'Let signed-in members open my resume', "Visitors who aren't signed in never can.")}
-    ${Switch('job_profile.share_resume_with_verified_businesses', 'Share my resume with verified businesses', 'Employers of jobs you apply to can always open it.')}
-  </section>`;
-}
 
 function salaryHint(path) {
   const v = getPath(state, path);
@@ -1763,8 +1901,7 @@ const RENDERERS = {
   basic: renderBasic,
   password: renderPassword,
   networking: renderNetworking,
-  education: renderEducation,
-  job: renderJob,
+  work: renderWork,
   career: renderCareer,
 };
 let rendering = false; // Chrome fires focusout on the focused element when innerHTML removes it
@@ -1811,14 +1948,14 @@ function updateSummary() {
   bar.firstElementChild.style.width = pct + '%';
 }
 function updateBadges() {
-  for (const [tab, sec] of Object.entries(TABS)) {
+  for (const tab of Object.keys(TABS)) {
     const btn = document.getElementById('tab-' + tab);
-    const n = [...aiPaths].filter(p => p.startsWith(sec + '.')).length;
+    const n = [...aiPaths].filter(p => inTab(tab, p)).length;
     const badge = btn.querySelector('.tab-badge');
     badge.hidden = n === 0;
     badge.textContent = n;
     badge.title = `${n} field${n === 1 ? '' : 's'} filled from your resume`;
-    btn.querySelector('.tab-err').hidden = !Object.keys(errors).some(p => p.startsWith(sec + '.'));
+    btn.querySelector('.tab-err').hidden = !Object.keys(errors).some(p => inTab(tab, p));
   }
 }
 function updateStatus() {
@@ -1833,7 +1970,7 @@ function updateChrome() { updateSummary(); updateBadges(); updateStatus(); }
 function markDirty() { dirty = true; updateStatus(); }
 
 /* ---------- Tabs ---------- */
-const TAB_ALIASES = { experience: 'education', 'job-profile': 'job', job_profile: 'job' };
+const TAB_ALIASES = { education: 'work', experience: 'work', job: 'work', 'job-profile': 'work', job_profile: 'work', work_details: 'work', details: 'work' };
 function switchTab(tab, { focus = false } = {}) {
   tab = TAB_ALIASES[tab] || tab;
   if (!TABS[tab] && tab !== 'admin') tab = 'basic';
@@ -1892,7 +2029,8 @@ function onFieldInput(e) {
   if (el.type === 'range') {
     v = +el.value;
     const tier = document.querySelector(`[data-tier-for="${CSS.escape(path)}"]`);
-    if (tier) tier.textContent = tierLabel(v);
+    if (tier) tier.innerHTML = tierHtml(v);
+    el.closest('.skill-prof')?.querySelectorAll('.tier-scale span').forEach(t => t.classList.toggle('on', t.textContent === skillTier(v)));
     el.setAttribute('aria-valuetext', tierLabel(v));
     el.closest('.rating')?.classList.remove('unrated');
   }
@@ -2013,7 +2151,17 @@ form.addEventListener('click', e => {
   } else if (btn.dataset.action === 'outcome-remove') {
     removeAt('job_profile.key_outcomes', +btn.dataset.i);
     renderForms();
+  } else if (btn.dataset.action === 'resume-replace') {
+    document.getElementById('resumeAttach').click();
+  } else if (btn.dataset.action === 'cover-pick') {
+    document.getElementById('coverInput').click();
+  } else if (btn.dataset.action === 'work-jump') {
+    const target = document.getElementById('work-' + btn.dataset.sec);
+    setWorkSection(btn.dataset.sec);
+    workJumpUntil = Date.now() + 900; // let the smooth scroll finish before the scroll spy takes over
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } else if (btn.dataset.action === 'resume-remove') {
+    setResumeFile(null);
     state.job_profile.resume_file_name = null;
     state.career_preferences.resume_file_name = null;
     markDirty();
@@ -2155,9 +2303,20 @@ document.getElementById('resumeAttach').addEventListener('change', e => {
   if (file.size > 5 * 1024 * 1024) { toast('The file is larger than 5 MB.', true); return; }
   state.job_profile.resume_file_name = file.name;
   state.career_preferences.resume_file_name = file.name;
+  setResumeFile(file);
   markDirty();
   renderForms();
   toast('Resume attached. Save to keep it.');
+});
+
+document.getElementById('coverInput').addEventListener('change', e => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('Choose a PNG, JPG or WEBP image.', true); return; }
+  if (coverUrl) URL.revokeObjectURL(coverUrl);
+  coverUrl = URL.createObjectURL(file);
+  renderForms();
 });
 
 document.querySelector('.tabs').addEventListener('click', e => {
@@ -2467,6 +2626,7 @@ function readSse(text, from, onEvent) {
   return from;
 }
 
+let lastUpload = null;
 function startExtraction(file) {
   const ext = (file.name.split('.').pop() || '').toLowerCase();
   if (!CONFIG.acceptedExt.includes(ext)) {
@@ -2482,6 +2642,7 @@ function startExtraction(file) {
     return;
   }
   setBusy(true, file);
+  lastUpload = file;
   stageText = STAGE_TEXT.reading;
   busyNote = '';
   if (MOCK) return runMock(file);
@@ -2573,7 +2734,7 @@ async function responseError(status, text) { return responseErrorSync(status, te
 
 function handleExtracted(data, fileName, { streamed = false } = {}) {
   const raw = data?.profile ?? data?.data ?? data;
-  const keys = Object.values(TABS);
+  const keys = Object.values(TABS).flat();
   if (!raw || typeof raw !== 'object' || !keys.some(k => k in raw)) {
     renderResult({ kind: 'err', title: "Couldn't understand the extracted data", body: 'The response did not contain any profile sections.' });
     return;
@@ -2582,6 +2743,7 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
   const res = applyExtraction(raw, { replace: els.replace.checked });
   // The uploaded resume becomes the profile's resume unless one is already attached.
   if (res.filled > 0 && fileName) {
+    if (!state.job_profile.resume_file_name && lastUpload?.name === fileName) setResumeFile(lastUpload);
     if (!state.job_profile.resume_file_name) state.job_profile.resume_file_name = fileName;
     if (!state.career_preferences.resume_file_name) state.career_preferences.resume_file_name = fileName;
   }
@@ -2598,8 +2760,9 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
   dirty = true;
   renderForms();
   // After a streamed fill the user may be watching another tab: leave them there.
-  if (!streamed) switchTab(Object.keys(TABS).find(t => res.perSection[TABS[t]]) || 'basic');
-  const parts = Object.entries(TABS).filter(([, s]) => res.perSection[s]).map(([t, s]) => `${document.getElementById('tab-' + t).firstChild.textContent.trim()} (${res.perSection[s]})`);
+  const perTab = Object.entries(TABS).map(([t, ss]) => [t, ss.reduce((n, s) => n + (res.perSection[s] || 0), 0)]).filter(([, n]) => n);
+  if (!streamed) switchTab(perTab[0]?.[0] || 'basic');
+  const parts = perTab.map(([t, n]) => `${document.getElementById('tab-' + t).firstChild.textContent.trim()} (${n})`);
   if (res.photoFilled) parts.push('Profile Photo');
   renderResult({
     kind: 'ok',
@@ -2815,10 +2978,13 @@ function admMoveField(id, delta) {
   const a = adm.cfg.fields.indexOf(f), b = adm.cfg.fields.indexOf(same[k]);
   [adm.cfg.fields[a], adm.cfg.fields[b]] = [adm.cfg.fields[b], adm.cfg.fields[a]];
 }
-function admAddTab() {
-  let n = adm.cfg.tabs.length + 1, id;
-  do { id = `tab_${n++}`; } while (adm.cfg.tabs.some(t => t.id === id));
-  adm.cfg.tabs.push({ id, label: 'New tab' });
+function admAddTab(name) {
+  const label = (name || '').trim().replace(/\s+/g, ' ').slice(0, 60) || 'New tab';
+  const base = admSlug(label.replace(/&/g, ' ')) || 'tab';
+  let id = base, n = 2;
+  while (adm.cfg.tabs.some(t => t.id === id)) id = `${base.slice(0, 36)}_${n++}`;
+  adm.cfg.tabs.push({ id, label });
+  return id;
 }
 function admRenameTabId(oldId, newId) {
   newId = admSlug(newId);
@@ -2900,6 +3066,32 @@ function admRow(f, first, last) {
       ${f.builtin ? '' : '<button type="button" class="btn-icon adm-del" data-adm="del" title="Delete this custom field" aria-label="Delete">✕</button>'}
     </span>
   </div>${more}`;
+}
+function admTabsCard() {
+  const c = adm.cfg;
+  return `<section class="card section" id="adm-tabs">
+    ${sectionHead('Tabs', 'Add, rename and order the tabs fields are grouped into. The name is what users see; the ID is the tab\'s key in the result.')}
+    <div class="adm-tabs-list">
+      ${c.tabs.map((t, i) => {
+        const n = c.fields.filter(f => f.tab === t.id).length;
+        return `<div class="adm-tabs-row" data-tabid="${esc(t.id)}">
+          <span class="adm-num" aria-hidden="true">${i + 1}</span>
+          <input class="input" data-tabprop="label" value="${esc(t.label)}" aria-label="Tab name" maxlength="60">
+          <input class="input adm-mono" data-tabprop="id" value="${esc(t.id)}" aria-label="Tab ID (key in the result)" spellcheck="false" maxlength="40" title="Tab ID: the tab's key in the result">
+          <span class="adm-count">${n} field${n === 1 ? '' : 's'}</span>
+          <span class="adm-actions">
+            <button type="button" class="btn-icon" data-adm="tab-up" title="Move tab up"${i === 0 ? ' disabled' : ''} aria-label="Move ${esc(t.label)} up">↑</button>
+            <button type="button" class="btn-icon" data-adm="tab-down" title="Move tab down"${i === c.tabs.length - 1 ? ' disabled' : ''} aria-label="Move ${esc(t.label)} down">↓</button>
+            <button type="button" class="btn-icon adm-del" data-adm="tab-del" title="${n ? 'Move its fields to another tab first' : 'Delete tab'}"${n ? ' disabled' : ''} aria-label="Delete ${esc(t.label)}">✕</button>
+          </span>
+        </div>`;
+      }).join('')}
+    </div>
+    <div class="adm-tab-add">
+      <input class="input" id="adm-newtab" placeholder="New tab name, e.g. Preferences" maxlength="60" aria-label="New tab name">
+      <button type="button" class="btn btn-outline btn-sm" data-adm="add-tab">+ Add tab</button>
+    </div>
+  </section>`;
 }
 function admTabCard(t, i) {
   const fields = adm.cfg.fields.filter(f => f.tab === t.id);
@@ -2991,9 +3183,8 @@ function renderAdmin() {
   el.innerHTML = `
   <section class="card section adm-head">
     <div class="section-head">
-      <div><h3>Autofill fields</h3><p>Rename fields, move them between tabs, turn them off, tell the model what to look for, and add new fields. Changes apply to the next resume.</p></div>
+      <div><h3>Autofill fields</h3><p>Add and rename tabs; rename fields, move them between tabs, turn them off, tell the model what to look for, and add new fields. Changes apply to the next resume.</p></div>
       <div class="adm-toolbar">
-        <button type="button" class="btn btn-outline btn-sm" data-adm="add-tab">+ Add tab</button>
         <button type="button" class="btn btn-outline btn-sm" data-adm="preview"${adm.busy ? ' disabled' : ''}>Preview prompt</button>
         <button type="button" class="btn btn-outline btn-sm" data-adm="reset"${adm.busy ? ' disabled' : ''}>Reset to built-in</button>
         <button type="button" class="btn btn-outline btn-sm" data-adm="discard"${dirty && !adm.busy ? '' : ' disabled'}>Discard changes</button>
@@ -3014,6 +3205,7 @@ function renderAdmin() {
     <details><summary class="hint" style="cursor:pointer">System prompt</summary><pre class="adm-pre">${esc(adm.preview.system)}</pre></details>
     <pre class="adm-pre">${esc(adm.preview.user)}</pre>
   </section>` : ''}
+  ${admTabsCard()}
   ${c.tabs.map(admTabCard).join('')}
   ${admAddCard()}
   ${admTestCard()}`;
@@ -3087,7 +3279,13 @@ async function admRunTest() {
       case 'preview': admPreview(); return;
       case 'preview-close': adm.preview = null; break;
       case 'test': admRunTest(); return;
-      case 'add-tab': admAddTab(); break;
+      case 'add-tab': {
+        const id = admAddTab(document.getElementById('adm-newtab')?.value);
+        renderAdmin();
+        document.querySelector(`#panel-admin section[data-tabid="${CSS.escape(id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        toast('Tab added. Move fields into it with their Tab dropdown, or add a field, then save.');
+        return;
+      }
       case 'tab-up': admMove(adm.cfg.tabs, tabIndex, -1); break;
       case 'tab-down': admMove(adm.cfg.tabs, tabIndex, 1); break;
       case 'tab-del': adm.cfg.tabs.splice(tabIndex, 1); break;
@@ -3131,8 +3329,12 @@ async function admRunTest() {
     if (tabId && t.dataset.tabprop === 'label') adm.cfg.tabs.find(x => x.id === tabId).label = t.value;
     admRefreshChrome();
   });
+  panel.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'adm-newtab') { e.preventDefault(); panel.querySelector('[data-adm="add-tab"]')?.click(); }
+  });
   panel.addEventListener('change', e => {
     const t = e.target;
+    if (t.dataset.tabprop === 'label' && t.closest('[data-tabid]')) { renderAdmin(); return; } // the name shows in two places
     if (t.dataset.add === 'type' || t.dataset.add === 'tab') { adm.adding[t.dataset.add] = t.value; renderAdmin(); return; }
     const fid = t.closest('[data-fid]')?.dataset.fid;
     if (fid && t.dataset.prop === 'tab') { admField(fid).tab = t.value; renderAdmin(); return; }

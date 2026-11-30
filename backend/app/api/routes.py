@@ -464,8 +464,9 @@ Layout = Literal["configured", "canonical"]
 _LAYOUT_QUERY = Query(
     "configured",
     description="`configured` (default): grouped by the admin's tabs and keys, with custom fields "
-    "(see `GET /api/profile/fields`). `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields. "
-    "With the default layout both are the same.",
+    "(see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, "
+    "`work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, "
+    "without custom fields.",
 )
 
 
@@ -493,8 +494,9 @@ def _actor(request: Request) -> str | None:
     responses={
         200: {
             "model": BONCProfileExtraction,
-            "description": "The profile. With the default field layout (or `layout=canonical`) it has exactly this "
-            "shape; after an admin renames, moves, turns off or adds fields it follows `GET /api/profile/fields`.",
+            "description": "The profile, grouped by the field layout's tabs (see `GET /api/profile/fields`): by default "
+            "Basic Details, Networking, Work & Details and Career Preferences. With `layout=canonical` it has exactly "
+            "this shape.",
         },
         413: _err("Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`)."),
         415: _err("Unsupported resume file type (`UNSUPPORTED_FILE_TYPE`)."),

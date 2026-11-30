@@ -302,7 +302,7 @@ def test_long_resume_is_trimmed_to_context_window(tmp_path):
 def test_extract_resume_pdf_and_pipeline_isolation(env):
     client, container, resume_pdf = env
     res = client.post(
-        "/api/profile/extract-resume",
+        "/api/profile/extract-resume?layout=canonical",
         files={"file": ("aarav_resume.pdf", resume_pdf, "application/pdf")},
     )
     assert res.status_code == 200, res.text
@@ -673,7 +673,7 @@ def test_profile_html_served_and_linked(env):
     res_profile = client.get("/profile.html")
     assert res_profile.status_code == 200
     assert "/api/profile/extract-resume" in res_profile.text
-    assert 'data-tab="job"' in res_profile.text
+    assert 'data-tab="work"' in res_profile.text and "Work &amp; Details" in res_profile.text
     assert 'data-tab="password"' in res_profile.text
     assert "Astra AI filling instructions" in res_profile.text
 
@@ -808,7 +808,7 @@ def test_extract_resume_stream_sends_partials_then_the_same_result(tmp_path, mon
     container = build_test_container(tmp_path, llm=StubLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2)))
     client = TestClient(create_app(container=container)).__enter__()
     files = {"file": ("aarav_resume.pdf", resume_pdf, "application/pdf")}
-    res = client.post("/api/profile/extract-resume/stream", files=files)
+    res = client.post("/api/profile/extract-resume/stream?layout=canonical", files=files)
     assert res.status_code == 200 and res.headers["content-type"].startswith("text/event-stream")
     events = _sse_events(res.text)
     kinds = [k for k, _ in events]
@@ -820,7 +820,7 @@ def test_extract_resume_stream_sends_partials_then_the_same_result(tmp_path, mon
     assert named["education_and_experience"]["experience"] == []
     assert all("profile_image" not in p for p in partials)
     final = events[-1][1]
-    assert final == client.post("/api/profile/extract-resume", files=files).json()
+    assert final == client.post("/api/profile/extract-resume?layout=canonical", files=files).json()
     assert list(container.settings.tmp_dir.iterdir()) == []
 
 

@@ -56,7 +56,7 @@ _SECTION_KEYS = ("basic_details", "networking", "education_and_experience", "car
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
-PROFILE_SYSTEM_PROMPT = """You are BONC Astra AI. You extract candidate profile data from resumes into strict JSON matching the BONCProfileExtraction schema for Basic Details, Networking, Education & Experience, and Job Profile.
+PROFILE_SYSTEM_PROMPT = """You are BONC Astra AI. You extract candidate profile data from resumes into strict JSON matching the BONCProfileExtraction schema for the Basic Details, Networking, and Work & Details (experience, education, skills, languages, certifications) tabs.
 
 Astra AI filling instructions:
 1. Return ONLY a single valid JSON object. Do not include markdown fences, comments, or explanatory text.

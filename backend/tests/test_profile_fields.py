@@ -24,6 +24,7 @@ from app.services.profile_fields import (
     clean_custom_values,
     default_config,
     form_layout,
+    normalise,
 )
 from tests.conftest import StubLLM, make_text_pdf
 from tests.test_profile_extraction import RESUME_PAGES, SAMPLE_LLM_JSON, build_test_container
@@ -50,10 +51,36 @@ def sample_profile() -> dict:
     return BONCProfileExtraction.model_validate(SAMPLE_LLM_JSON).model_dump(mode="json")
 
 
-# --- Defaults change nothing ---------------------------------------------------------------------
-def test_default_layout_is_the_canonical_profile():
+# --- Defaults -----------------------------------------------------------------------------------
+def test_default_layout_follows_the_profile_page():
     canonical = sample_profile()
-    assert apply_layout(canonical, {}, default_config()) == canonical
+    cfg = default_config()
+    assert [(t.id, t.label) for t in cfg.tabs] == [
+        ("basic_details", "Basic Details"), ("networking", "Networking"),
+        ("work_details", "Work & Details"), ("career_preferences", "Career Preferences"),
+    ]
+    normalise(cfg.tabs, cfg.fields)  # valid as it is: no key clashes
+    out = apply_layout(canonical, {}, cfg)
+    assert list(out) == ["basic_details", "networking", "work_details", "career_preferences", "profile_image"]
+    assert out["basic_details"] == canonical["basic_details"]
+    assert out["networking"] == canonical["networking"]
+    assert out["career_preferences"] == canonical["career_preferences"]
+    work = out["work_details"]
+    ee, jp = canonical["education_and_experience"], canonical["job_profile"]
+    assert list(work)[:5] == ["resume_file_name", "experience", "education", "skills", "target_roles"]
+    assert work["experience"] == ee["experience"] and work["skills"] == ee["skills"]
+    assert work["notice_period_value"] == jp["notice_period_value"] and work["key_outcomes"] == jp["key_outcomes"]
+    assert "job_profile" not in work  # the Job Profile copies of the lists are off
+
+
+def test_every_builtin_field_has_a_place():
+    """A field added to the schema must get a place in the default layout (or be a turned-off copy)."""
+    from app.services.profile_fields import _DEFAULT_FIELDS
+
+    placed = {fid for fid, _, _ in _DEFAULT_FIELDS}
+    ids = {f.id for f in builtin_fields()}
+    assert placed <= ids, placed - ids  # no stale IDs
+    assert {f.id for f in builtin_fields() if f.id not in placed and f.enabled} == set()
 
 
 def test_default_prompt_and_schema_are_unchanged():
@@ -167,7 +194,7 @@ def test_stale_version_conflicts_and_reset(tmp_path):
         store.save(update_from(first))  # still version 0
     reset = store.reset(actor="admin-2")
     assert reset.version == 2 and reset.updated_by == "admin-2"
-    assert {f.id: f.label for f in reset.fields}["basic_details.first_name"] == "First name"
+    assert {f.id: f.label for f in reset.fields}["basic_details.first_name"] == "First Name"
 
 
 def test_broken_saved_file_falls_back_to_defaults(tmp_path):
@@ -182,11 +209,11 @@ def with_custom_fields():
     cfg = store.get()
     edit(cfg, "education_and_experience.skills.primary", hint="Prefer technical skills over soft skills.")
     cfg.fields += [
-        FieldDef(id="custom.notice_period", key="notice_period", label="Notice period", tab="job_profile",
+        FieldDef(id="custom.notice_period", key="notice_period", label="Notice period", tab="work_details",
                  type="text", hint="As stated, e.g. '30 days'."),
-        FieldDef(id="custom.years_experience", key="years", label="Years of experience", tab="job_profile", type="number"),
+        FieldDef(id="custom.years_experience", key="years", label="Years of experience", tab="work_details", type="number"),
         FieldDef(id="custom.willing_to_travel", key="travel", label="Willing to travel", tab="career_preferences", type="boolean"),
-        FieldDef(id="custom.seniority", key="seniority", label="Seniority", tab="job_profile", type="select",
+        FieldDef(id="custom.seniority", key="seniority", label="Seniority", tab="work_details", type="select",
                  options=["Junior", "Mid", "Senior"]),
         FieldDef(id="custom.cities", key="cities", label="Cities worked in", tab="networking", type="list"),
     ]
@@ -240,13 +267,13 @@ def api(tmp_path):
 def test_admin_api_round_trip(api):
     client, container = api
     cfg = client.get("/api/admin/profile-fields").json()
-    assert cfg["version"] == 0 and len(cfg["tabs"]) == 5
+    assert cfg["version"] == 0 and len(cfg["tabs"]) == 4
 
     for f in cfg["fields"]:
         if f["id"] == "basic_details.first_name":
             f["key"], f["label"] = "given_name", "Given name"
     cfg["fields"].append({"id": "custom.notice_period", "key": "notice_period", "label": "Notice period",
-                          "tab": "job_profile", "type": "text", "hint": "As stated in the resume."})
+                          "tab": "work_details", "type": "text", "hint": "As stated in the resume."})
     saved = client.put("/api/admin/profile-fields", json=cfg)
     assert saved.status_code == 200, saved.text
     assert saved.json()["version"] == 1
@@ -261,7 +288,7 @@ def test_admin_api_round_trip(api):
     assert res.json()["error"]["details"]["problems"]
 
     form = client.get("/api/profile/fields").json()
-    job = next(t for t in form["tabs"] if t["id"] == "job_profile")
+    job = next(t for t in form["tabs"] if t["id"] == "work_details")
     assert job["fields"][-1] == {"id": "custom.notice_period", "key": "notice_period", "label": "Notice period",
                                  "type": "text", "options": [], "subfields": [], "builtin": False}
 
@@ -278,7 +305,7 @@ def test_extraction_follows_the_layout(api, tmp_path):
     store = _field_store(container)  # the store the routes use
     cfg = store.get()
     edit(cfg, "basic_details.first_name", key="given_name")
-    cfg.fields.append(FieldDef(id="custom.notice_period", key="notice", label="Notice period", tab="job_profile", type="text",
+    cfg.fields.append(FieldDef(id="custom.notice_period", key="notice", label="Notice period", tab="work_details", type="text",
                                check_in_resume=False))
     store.save(update_from(cfg))
     pdf = make_text_pdf(RESUME_PAGES)
@@ -287,7 +314,7 @@ def test_extraction_follows_the_layout(api, tmp_path):
     assert res.status_code == 200, res.text
     body = res.json()
     assert body["basic_details"]["given_name"] == "Aarav" and "first_name" not in body["basic_details"]
-    assert body["job_profile"]["notice"] == "Immediate"
+    assert body["work_details"]["notice"] == "Immediate"
     assert "custom_fields" in container.llm.calls[-1][1].content  # the model was asked for it
 
     canonical = client.post("/api/profile/extract-resume?layout=canonical",
@@ -299,4 +326,4 @@ def test_extraction_follows_the_layout(api, tmp_path):
                        files={"file": ("cv.pdf", pdf, "application/pdf")}) as stream:
         text = "".join(stream.iter_text())
     result = json.loads(text.split("event: result\ndata: ")[1].split("\n")[0])
-    assert result["basic_details"]["given_name"] == "Aarav" and result["job_profile"]["notice"] == "Immediate"
+    assert result["basic_details"]["given_name"] == "Aarav" and result["work_details"]["notice"] == "Immediate"

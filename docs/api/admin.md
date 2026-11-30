@@ -1,6 +1,7 @@
 # Admin: autofill fields
 
 An admin controls resume autofill from the frontend, with no code change:
+- **add and rename tabs**, and change their order;
 - **rename** a field (its label and its key in the result);
 - **move** it to another tab, or a new tab;
 - **turn it off**;
@@ -22,9 +23,9 @@ Changes apply to the next resume.
 ## How it works
 
 - **The result follows the layout.** `POST /api/profile/extract-resume` (and `/stream`) group the result by the layout's tabs and keys, and include custom fields. A form drawn from `GET /api/profile/fields` therefore keeps working when fields are renamed, moved, turned off or added.
-- **The default layout changes nothing.** Until an admin saves, the result is exactly the `BONCProfileExtraction` shape described in [Profile](profile.md). Add `?layout=canonical` to an extract call to always get that fixed shape, without custom fields.
+- **The default layout is the BONC profile page.** Until an admin saves, the tabs are Basic Details, Networking, Work & Details and Career Preferences (see [Default layout](profile.md#default-layout-the-profile-page-tabs)). The model's prompt is the same as with no layout at all. Add `?layout=canonical` to an extract call to always get the fixed `BONCProfileExtraction` shape, without custom fields.
 - **Rename and move** only change where a value appears. The model reads the resume the same way.
-- **Off** leaves the field out of the result. The model still reads the resume, so fields worked out from it stay correct (e.g. the Job Profile from the Experience entries).
+- **Off** leaves the field out of the result. The model still reads the resume, so fields worked out from it stay correct (e.g. the current company from the Experience entries).
 - **Instructions** (`hint`) are added to the model's prompt for that field. They only work for fields the model writes (`model_filled: true`). Fields with `model_filled: false` are worked out by code from other fields, so they can't take an instruction.
 - **Custom fields** are added to the model's prompt and output. Their values are type-checked. With `check_in_resume` (the default for text, date, number and list fields), a value is kept only if it appears in the resume, which stops invented values.
 - **Cost:** each custom field and instruction makes every resume take slightly longer on the CPU. There is a limit of 30 custom fields.
@@ -52,8 +53,8 @@ Changes apply to the next resume.
       ]
     },
     {
-      "id": "job_profile",
-      "label": "Job Profile",
+      "id": "work_details",
+      "label": "Work & Details",
       "fields": [
         {"id": "custom.notice_period", "key": "notice_period", "label": "Notice period", "type": "text",
          "options": [], "subfields": [], "builtin": false}
@@ -127,13 +128,16 @@ Send the whole layout back, changed. In the body:
 - **Add a field:** include it with an `id` starting with `custom.`, plus a `type`, a `key` and a `tab`.
 - **Remove a custom field:** leave it out.
 - **Built-in fields** can't be removed. Turn them off instead; if one is left out it comes back with its defaults.
-- **Add a tab:** include it in `tabs`.
+- **Add a tab:** include it in `tabs`, as `{"id": "preferences", "label": "Preferences"}`. The `id` is the tab's key in the result (lowercase letters, digits and `_`); the `label` is the name users see.
+- **Rename a tab:** change its `label`. Changing its `id` changes the key in the result; change the `tab` of its fields to match.
+- **Reorder tabs:** the order of `tabs` is the display order.
 - **Delete a tab:** leave it out. It must have no fields left in it.
+- A tab with no fields that are on is left out of the result and of `GET /api/profile/fields`.
 
 **Request:** `application/json`, `{"version": 3, "tabs": [...], "fields": [...]}`. Read-only properties of built-in fields are ignored.
 
 ```json
-{"id": "custom.notice_period", "key": "notice_period", "label": "Notice period", "tab": "job_profile",
+{"id": "custom.notice_period", "key": "notice_period", "label": "Notice period", "tab": "work_details",
  "type": "text", "hint": "The notice period as written, like '30 days' or 'Immediate'.", "check_in_resume": true}
 ```
 
@@ -170,4 +174,4 @@ Removes every custom field, instruction, rename and move, and turns all fields b
 
 ## Trying it locally
 
-The local demo page (`http://localhost:8080/profile.html?tab=admin`, not deployed) has an **Admin** tab built on these endpoints. It lets you edit the fields, preview the prompt, save, and **test with a resume** to see the result exactly as the API returns it.
+The local demo page (`http://localhost:8080/profile.html?tab=admin`, not deployed) has an **Admin** tab built on these endpoints. It lets you add, rename and reorder tabs (the **Tabs** panel), edit the fields, preview the prompt, save, and **test with a resume** to see the result exactly as the API returns it.

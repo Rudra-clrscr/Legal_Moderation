@@ -2,13 +2,17 @@
   "openapi": "3.1.0",
   "info": {
     "title": "SVM Astra AI",
-    "description": "BONC Astra AI - Structural Vision Model (SVM): reads documents (scanned ones too), answers questions about them, flags risks, writes summaries and fills profiles from resumes.",
+    "description": "BONC Astra AI - Structural Vision Model (SVM): document reading (scanned ones too), grounded Q&A, risk review, map-reduce summaries, and BONC profile resume autofill.\n\n### Capabilities\n- **Documents & OCR**: Upload PDF, Word (`.doc`/`.docx`), or image files with optional PDF password decryption, quality-scored extraction via **BONC Astra AI - Structural Vision Model (SVM)**, and clause-aware Markdown chunking.\n- **Grounded Analysis (SSE)**: Question answering and contract risk / insights review stream Server-Sent Events (`text/event-stream`) with validated `[S#]` source citations.\n- **Summaries**: Asynchronous map-reduce document summaries with progress polling.\n- **BONC Profile**: Resume parsing and structured profile extraction (`BONCProfileExtraction`), available as both one-shot JSON and live SSE streaming.\n\n### Error Envelope\nDomain errors return JSON in the form `{\"error\": {\"code\": \"...\", \"message\": \"...\", \"details\": {...}}}`.\n",
     "version": "0.1.0"
   },
   "paths": {
     "/api/health": {
       "get": {
-        "summary": "Health",
+        "tags": [
+          "Health & Engine"
+        ],
+        "summary": "Service health & capabilities",
+        "description": "Reports API availability, **BONC Astra AI** model readiness, the active vision model, installed document parsers, and available Word-to-PDF converters.",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
@@ -16,9 +20,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Health Api Health Get"
+                  "$ref": "#/components/schemas/HealthResponse"
                 }
               }
             }
@@ -33,7 +35,11 @@
     },
     "/api/engine": {
       "get": {
-        "summary": "Get Engine",
+        "tags": [
+          "Health & Engine"
+        ],
+        "summary": "Get active inference engine",
+        "description": "Returns the current default inference engine preference (`auto`, `gpu`, or `cpu`) and active provider.",
         "operationId": "get_engine_api_engine_get",
         "responses": {
           "200": {
@@ -41,11 +47,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Get Engine Api Engine Get"
+                  "$ref": "#/components/schemas/EngineStatusResponse"
                 }
               }
             }
@@ -58,17 +60,17 @@
         ]
       },
       "post": {
-        "summary": "Set Engine",
+        "tags": [
+          "Health & Engine"
+        ],
+        "summary": "Set default inference engine",
+        "description": "Updates the default execution engine (`auto`, `gpu`, or `cpu`) used when analysis requests omit `engine`.",
         "operationId": "set_engine_api_engine_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object",
-                "title": "Data"
+                "$ref": "#/components/schemas/EngineSelectRequest"
               }
             }
           },
@@ -80,11 +82,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Set Engine Api Engine Post"
+                  "$ref": "#/components/schemas/EngineUpdateResponse"
                 }
               }
             }
@@ -109,7 +107,11 @@
     },
     "/api/documents": {
       "get": {
-        "summary": "List Documents",
+        "tags": [
+          "Documents"
+        ],
+        "summary": "List all documents",
+        "description": "Returns metadata and processing status for all uploaded documents.",
         "operationId": "list_documents_api_documents_get",
         "responses": {
           "200": {
@@ -134,7 +136,11 @@
         ]
       },
       "post": {
-        "summary": "Upload Document",
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Upload and ingest a document",
+        "description": "Accepts PDF, Word (`.doc`/`.docx`), or image (`.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`) files. File validation, PDF decryption, and format conversion run synchronously before returning `202 Accepted`; OCR/text extraction, chunking, and vector indexing proceed in the background. Poll `GET /api/documents/{doc_id}` until `status` becomes `ready` or `failed`.",
         "operationId": "upload_document_api_documents_post",
         "requestBody": {
           "content": {
@@ -157,12 +163,42 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "413": {
+            "description": "File exceeds the configured `max_upload_mb` limit (`FILE_TOO_LARGE`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported file type (`UNSUPPORTED_FILE_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Encrypted PDF requires a password (`PASSWORD_REQUIRED`), password failed (`INVALID_PASSWORD`), page limit exceeded (`TOO_MANY_PAGES`), or file is unreadable (`DOCUMENT_UNREADABLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Empty file or unexpected ingestion failure (`INTERNAL_ERROR`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -177,7 +213,11 @@
     },
     "/api/documents/{doc_id}": {
       "get": {
-        "summary": "Get Document",
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Get document status and parse report",
+        "description": "Returns the document record, processing status (`processing`, `ready`, `failed`), chunk count, and parse report.",
         "operationId": "get_document_api_documents__doc_id__get",
         "security": [
           {
@@ -191,8 +231,13 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "responses": {
@@ -202,6 +247,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/DocumentInfo"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -219,7 +274,11 @@
         }
       },
       "delete": {
-        "summary": "Delete Document",
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Delete a document",
+        "description": "Cancels any active summary job, removes indexed vectors from ChromaDB, and deletes the document record and stored files.",
         "operationId": "delete_document_api_documents__doc_id__delete",
         "security": [
           {
@@ -233,13 +292,28 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -256,8 +330,11 @@
     },
     "/api/documents/{doc_id}/chunks": {
       "get": {
-        "summary": "List Chunks",
-        "description": "Inspect how a document was chunked (useful when tuning parsing/chunking).",
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Inspect document chunks",
+        "description": "Returns the clause- and heading-aware Markdown chunks indexed for the document (useful when inspecting parsing/chunking quality).",
         "operationId": "list_chunks_api_documents__doc_id__chunks_get",
         "security": [
           {
@@ -271,8 +348,13 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "responses": {
@@ -283,10 +365,29 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "object",
-                    "additionalProperties": true
+                    "$ref": "#/components/schemas/DocumentChunk"
                   },
                   "title": "Response List Chunks Api Documents  Doc Id  Chunks Get"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Document is still processing or failed ingestion (`DOCUMENT_NOT_READY`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -306,7 +407,11 @@
     },
     "/api/documents/{doc_id}/chat": {
       "post": {
-        "summary": "Chat",
+        "tags": [
+          "Analysis (SSE)"
+        ],
+        "summary": "Ask a question about a document (SSE)",
+        "description": "Retrieves relevant chunks and streams a citation-grounded answer via Server-Sent Events (`text/event-stream`).\n\n**SSE events emitted in order:**\n- `sources`: `{ \"sources\": SourceChunk[] }` — all excerpts passed to the model\n- `token`: `{ \"text\": string }` — streamed response tokens\n- `citations`: `{ \"citations\": SourceChunk[], \"invalid_source_ids\": string[] }` — validated `[S#]` citations\n- `done`: `{ \"disclaimer\": string, \"uncited\": boolean }`\n- `error`: `{ \"code\": string, \"message\": string }` (if an error occurs mid-stream)",
         "operationId": "chat_api_documents__doc_id__chat_post",
         "security": [
           {
@@ -320,8 +425,13 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "requestBody": {
@@ -336,10 +446,43 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Server-Sent Events stream for citation-grounded Q&A.",
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: sources\ndata: {\"sources\": [{\"source_id\": \"S1\", \"section_label\": \"Section 3.1\"}]}\n\nevent: token\ndata: {\"text\": \"The Supplier may terminate [S1].\"}\n\nevent: citations\ndata: {\"citations\": [{\"source_id\": \"S1\"}], \"invalid_source_ids\": []}\n\nevent: done\ndata: {\"disclaimer\": \"...\", \"uncited\": false}\n\n"
+              }
+            }
+          },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Document is not ready (`DOCUMENT_NOT_READY`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM model is not loaded or unavailable (`MODEL_UNAVAILABLE`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           },
@@ -358,7 +501,11 @@
     },
     "/api/documents/{doc_id}/risk-analysis": {
       "post": {
-        "summary": "Risk Analysis",
+        "tags": [
+          "Analysis (SSE)"
+        ],
+        "summary": "Run contract risk or insights analysis (SSE)",
+        "description": "Runs multi-query retrieval across key clause families (or general insights queries when `doc_type == \"normal\"`) and streams structured findings via Server-Sent Events (`text/event-stream`).\n\n**SSE events emitted in order:**\n- `sources`: `{ \"sources\": SourceChunk[] }`\n- `token`: `{ \"text\": string }`\n- `citations`: `{ \"citations\": SourceChunk[], \"invalid_source_ids\": string[] }`\n- `risks`: `{ \"risks\": RiskFinding[] }` — parsed findings with severity and `citation_missing` flags\n- `done`: `{ \"disclaimer\": string, \"uncited\": boolean }`\n- `error`: `{ \"code\": string, \"message\": string }`",
         "operationId": "risk_analysis_api_documents__doc_id__risk_analysis_post",
         "security": [
           {
@@ -372,8 +519,13 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "requestBody": {
@@ -388,10 +540,43 @@
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "Server-Sent Events stream for structured risk or insights analysis.",
             "content": {
-              "application/json": {
-                "schema": {}
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: sources\ndata: {\"sources\": [{\"source_id\": \"S3\", \"section_label\": \"Section 3.1\"}]}\n\nevent: token\ndata: {\"text\": \"### Risk 1: Termination for convenience...\"}\n\nevent: risks\ndata: {\"risks\": [{\"title\": \"Termination for convenience\", \"severity\": \"High\", \"source_ids\": [\"S3\"], \"citation_missing\": false}]}\n\nevent: done\ndata: {\"disclaimer\": \"...\", \"uncited\": false}\n\n"
+              }
+            }
+          },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Document is not ready (`DOCUMENT_NOT_READY`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM model is not loaded or unavailable (`MODEL_UNAVAILABLE`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           },
@@ -410,7 +595,11 @@
     },
     "/api/documents/{doc_id}/summary": {
       "post": {
-        "summary": "Start Summary",
+        "tags": [
+          "Summaries"
+        ],
+        "summary": "Start map-reduce summary job",
+        "description": "Starts (or returns an existing) background map-reduce summarization job for a ready document. Set `{\"force\": true}` to regenerate an already completed summary. Poll `GET /api/documents/{doc_id}/summary` for progress.",
         "operationId": "start_summary_api_documents__doc_id__summary_post",
         "security": [
           {
@@ -424,8 +613,13 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "requestBody": {
@@ -456,6 +650,36 @@
               }
             }
           },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Document is not ready (`DOCUMENT_NOT_READY`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM model is not loaded or unavailable (`MODEL_UNAVAILABLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -469,7 +693,11 @@
         }
       },
       "get": {
-        "summary": "Get Summary",
+        "tags": [
+          "Summaries"
+        ],
+        "summary": "Get summary job status & result",
+        "description": "Returns the current progress (`progress_done` / `progress_total`) and completed executive & per-section summaries.",
         "operationId": "get_summary_api_documents__doc_id__summary_get",
         "security": [
           {
@@ -483,8 +711,13 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "32-character hexadecimal document identifier returned by `POST /api/documents`.",
+              "examples": [
+                "4f41dd0584854c85975a75fde4d27946"
+              ],
               "title": "Doc Id"
-            }
+            },
+            "description": "32-character hexadecimal document identifier returned by `POST /api/documents`."
           }
         ],
         "responses": {
@@ -494,6 +727,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SummaryJob"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Document ID not found (`DOCUMENT_NOT_FOUND`) or no summary started yet (`SUMMARY_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -513,8 +756,11 @@
     },
     "/api/profile/warmup": {
       "post": {
-        "summary": "Warm Up Profile Model",
-        "description": "Called when the profile page opens, so the model is loaded before a resume is uploaded.",
+        "tags": [
+          "BONC Profile"
+        ],
+        "summary": "Warm up profile extraction model",
+        "description": "Called when the profile page opens so **BONC Astra AI** is loaded before a resume is uploaded.",
         "operationId": "warm_up_profile_model_api_profile_warmup_post",
         "responses": {
           "202": {
@@ -522,11 +768,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Warm Up Profile Model Api Profile Warmup Post"
+                  "$ref": "#/components/schemas/WarmupResponse"
                 }
               }
             }
@@ -541,22 +783,48 @@
     },
     "/api/profile/extract-resume": {
       "post": {
-        "summary": "Extract Resume",
-        "description": "``primary_phone_number`` (optional) is the user's registered number; an alternate number\non the resume that matches it is not filled in.",
+        "tags": [
+          "BONC Profile"
+        ],
+        "summary": "Extract BONC profile from resume (JSON)",
+        "description": "Parses an uploaded resume (PDF, `.doc`/`.docx`, or image), applies deterministic text-grounding corrections, extracts any embedded portrait photo, and returns a validated `BONCProfileExtraction` JSON payload.\n\n`primary_phone_number` (optional) is the user's registered number; an alternate number on the resume that matches it is omitted.",
         "operationId": "extract_resume_api_profile_extract_resume_post",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "layout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "configured",
+                "canonical"
+              ],
+              "type": "string",
+              "description": "`configured` (default): grouped by the admin's tabs and keys, with custom fields (see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, `work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields.",
+              "default": "configured",
+              "title": "Layout"
+            },
+            "description": "`configured` (default): grouped by the admin's tabs and keys, with custom fields (see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, `work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields."
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/Body_extract_resume_api_profile_extract_resume_post"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
-            "description": "Successful Response",
+            "description": "The profile, grouped by the field layout's tabs (see `GET /api/profile/fields`): by default Basic Details, Networking, Work & Details and Career Preferences. With `layout=canonical` it has exactly this shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -565,12 +833,150 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "413": {
+            "description": "Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`).",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported resume file type (`UNSUPPORTED_FILE_TYPE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Resume could not be read or decrypted (`DOCUMENT_UNREADABLE`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "LLM output could not be parsed (`GENERATION_FAILED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "LLM model is unavailable (`MODEL_UNAVAILABLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile/extract-resume/stream": {
+      "post": {
+        "tags": [
+          "BONC Profile"
+        ],
+        "summary": "Extract BONC profile from resume (SSE)",
+        "description": "Streams resume extraction progress and partial `BONCProfileExtraction` snapshots via Server-Sent Events (`text/event-stream`).\n\n**SSE events:**\n- `stage`: `{\"stage\": \"reading\" | \"extracting\"}`\n- `partial`: the profile so far, without `profile_image`, while the model is generating\n- `result`: the full profile (identical to `POST /api/profile/extract-resume`)\n- `error`: `{\"code\", \"message\", \"status\"}`\n\n`primary_phone_number` works the same as in `/api/profile/extract-resume`.",
+        "operationId": "extract_resume_stream_api_profile_extract_resume_stream_post",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "layout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "configured",
+                "canonical"
+              ],
+              "type": "string",
+              "description": "`configured` (default): grouped by the admin's tabs and keys, with custom fields (see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, `work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields.",
+              "default": "configured",
+              "title": "Layout"
+            },
+            "description": "`configured` (default): grouped by the admin's tabs and keys, with custom fields (see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, `work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_extract_resume_stream_api_profile_extract_resume_stream_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Server-Sent Events stream for live resume profile extraction.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: stage\ndata: {\"stage\": \"reading\"}\n\nevent: stage\ndata: {\"stage\": \"extracting\"}\n\nevent: partial\ndata: {\"basic_details\": {\"first_name\": \"Aarav\"}}\n\nevent: result\ndata: {\"basic_details\": {\"first_name\": \"Aarav\", \"last_name\": \"Mehta\"}}\n\n"
+              }
+            }
+          },
+          "413": {
+            "description": "Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Empty resume upload (`DOCUMENT_UNREADABLE`).",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profile/fields": {
+      "get": {
+        "tags": [
+          "BONC Profile"
+        ],
+        "summary": "Autofill form layout",
+        "description": "The tabs and fields the autofill result contains, in order, as set by an admin: each field's key, label, type (`text`, `number`, `date`, `boolean`, `select`, `multiselect`, `list`, `group_list`) and allowed values. A frontend draws the profile form from this, so renamed, moved, turned-off and new fields need no code change.",
+        "operationId": "get_profile_form_api_profile_fields_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FormLayout"
                 }
               }
             }
@@ -583,16 +989,44 @@
         ]
       }
     },
-    "/api/profile/extract-resume/stream": {
-      "post": {
-        "summary": "Extract Resume Stream",
-        "description": "Server-Sent Events: ``stage`` ({\"stage\": \"reading\" | \"extracting\"}), ``partial`` (the\nprofile so far, without the photo) while the model writes, then ``result`` (the same body\nas /profile/extract-resume) or ``error`` ({\"code\", \"message\", \"status\"}).\n``primary_phone_number`` works as in /profile/extract-resume.",
-        "operationId": "extract_resume_stream_api_profile_extract_resume_stream_post",
+    "/api/admin/profile-fields": {
+      "get": {
+        "tags": [
+          "Admin: Autofill fields"
+        ],
+        "summary": "Get the field layout",
+        "description": "Every autofill field (also the turned-off ones), with its tab, key, label, model hint and read-only details.",
+        "operationId": "get_field_config_api_admin_profile_fields_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileFieldConfig"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Admin: Autofill fields"
+        ],
+        "summary": "Save the field layout",
+        "description": "Saves the whole layout: tabs (order, names) and fields (order, tab, key, label, on/off, model hint). Add a field with an ID starting with `custom.` and a type; remove a custom field by leaving it out. Built-in fields can't be deleted (turn them off). Send the `version` you loaded: if someone saved since, the answer is 409 and nothing changes. Takes effect on the next resume.",
+        "operationId": "save_field_config_api_admin_profile_fields_put",
         "requestBody": {
           "content": {
-            "multipart/form-data": {
+            "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Body_extract_resume_stream_api_profile_extract_resume_stream_post"
+                "$ref": "#/components/schemas/ProfileFieldConfigUpdate"
               }
             }
           },
@@ -603,16 +1037,102 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileFieldConfig"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Someone saved a newer version first (`FIELD_CONFIG_CONFLICT`). Reload and apply your changes again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           },
           "422": {
-            "description": "Validation Error",
+            "description": "The layout has problems (`INVALID_FIELD_CONFIG`); `details.problems` lists them all.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/profile-fields/reset": {
+      "post": {
+        "tags": [
+          "Admin: Autofill fields"
+        ],
+        "summary": "Reset the field layout",
+        "description": "Back to the built-in layout: all fields on, original tabs, keys and labels, no hints, no custom fields.",
+        "operationId": "reset_field_config_api_admin_profile_fields_reset_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProfileFieldConfig"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/profile-fields/prompt-preview": {
+      "post": {
+        "tags": [
+          "Admin: Autofill fields"
+        ],
+        "summary": "Preview the model prompt",
+        "description": "The prompt and output schema the model would get with this layout, without saving it. Send the layout being edited (its `version` is ignored).",
+        "operationId": "preview_field_prompt_api_admin_profile_fields_prompt_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileFieldConfigUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The layout has problems (`INVALID_FIELD_CONFIG`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
@@ -810,6 +1330,9 @@
           "education_and_experience": {
             "$ref": "#/components/schemas/EducationAndExperience"
           },
+          "job_profile": {
+            "$ref": "#/components/schemas/JobProfile"
+          },
           "career_preferences": {
             "$ref": "#/components/schemas/CareerPreferences"
           },
@@ -909,7 +1432,8 @@
           "file": {
             "type": "string",
             "contentMediaType": "application/octet-stream",
-            "title": "File"
+            "title": "File",
+            "description": "Resume file (PDF, Word `.doc`/`.docx`, or image)."
           },
           "primary_phone_number": {
             "anyOf": [
@@ -920,7 +1444,8 @@
                 "type": "null"
               }
             ],
-            "title": "Primary Phone Number"
+            "title": "Primary Phone Number",
+            "description": "Optional registered primary phone number used to suppress duplicate alternate phone numbers."
           }
         },
         "type": "object",
@@ -934,7 +1459,8 @@
           "file": {
             "type": "string",
             "contentMediaType": "application/octet-stream",
-            "title": "File"
+            "title": "File",
+            "description": "Resume file (PDF, Word `.doc`/`.docx`, or image)."
           },
           "primary_phone_number": {
             "anyOf": [
@@ -945,7 +1471,8 @@
                 "type": "null"
               }
             ],
-            "title": "Primary Phone Number"
+            "title": "Primary Phone Number",
+            "description": "Optional registered primary phone number used to suppress duplicate alternate phone numbers."
           }
         },
         "type": "object",
@@ -959,7 +1486,8 @@
           "file": {
             "type": "string",
             "contentMediaType": "application/octet-stream",
-            "title": "File"
+            "title": "File",
+            "description": "Document file to ingest (PDF, Word, or image)."
           },
           "password": {
             "anyOf": [
@@ -970,7 +1498,8 @@
                 "type": "null"
               }
             ],
-            "title": "Password"
+            "title": "Password",
+            "description": "Optional password for encrypted PDF or Word files."
           },
           "doc_type": {
             "anyOf": [
@@ -981,7 +1510,8 @@
                 "type": "null"
               }
             ],
-            "title": "Doc Type"
+            "title": "Doc Type",
+            "description": "Document workspace type: `legal` (contracts/clauses) or `normal` (general documents)."
           },
           "category": {
             "anyOf": [
@@ -992,7 +1522,8 @@
                 "type": "null"
               }
             ],
-            "title": "Category"
+            "title": "Category",
+            "description": "Optional document category tag (e.g. `auto`, `nda`, `msa`, `payment`, `employment`, `compliance`)."
           }
         },
         "type": "object",
@@ -1298,6 +1829,65 @@
         ],
         "title": "ChatRequest"
       },
+      "DocumentChunk": {
+        "properties": {
+          "chunk_id": {
+            "type": "string",
+            "title": "Chunk Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "doc_id": {
+            "type": "string",
+            "title": "Doc Id"
+          },
+          "chunk_index": {
+            "type": "integer",
+            "title": "Chunk Index"
+          },
+          "header_path": {
+            "type": "string",
+            "title": "Header Path"
+          },
+          "section_label": {
+            "type": "string",
+            "title": "Section Label"
+          },
+          "section_title": {
+            "type": "string",
+            "title": "Section Title"
+          },
+          "page_start": {
+            "type": "integer",
+            "title": "Page Start"
+          },
+          "page_end": {
+            "type": "integer",
+            "title": "Page End"
+          },
+          "token_estimate": {
+            "type": "integer",
+            "title": "Token Estimate"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chunk_id",
+          "text",
+          "doc_id",
+          "chunk_index",
+          "header_path",
+          "section_label",
+          "section_title",
+          "page_start",
+          "page_end",
+          "token_estimate"
+        ],
+        "title": "DocumentChunk",
+        "description": "A single indexed Markdown chunk stored for retrieval."
+      },
       "DocumentInfo": {
         "properties": {
           "doc_id": {
@@ -1405,15 +1995,16 @@
               "type": "string",
               "enum": [
                 "Technology & Software",
-                "Banking, Financial Services & Insurance",
                 "Healthcare & Pharma",
                 "Consumer & Retail",
                 "Logistics & Supply Chain",
+                "Banking, Financial Services & Insurance",
                 "Manufacturing & Industrial",
                 "Energy & Utilities",
-                "Telecom & Media",
                 "Education & EdTech",
+                "Media, Entertainment & Gaming",
                 "Real Estate & Construction",
+                "Telecom",
                 "Automotive & Mobility",
                 "Travel, Hospitality & Food Services",
                 "Professional Services & Consulting",
@@ -1538,15 +2129,105 @@
         "type": "object",
         "title": "EducationItem"
       },
+      "EngineSelectRequest": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "gpu",
+              "cpu"
+            ],
+            "title": "Engine",
+            "description": "Default execution engine preference applied when requests omit `engine`.",
+            "default": "auto",
+            "examples": [
+              "auto"
+            ]
+          }
+        },
+        "type": "object",
+        "title": "EngineSelectRequest"
+      },
+      "EngineStatusResponse": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine",
+            "description": "Active default engine mode (`auto`, `gpu`, or `cpu`).",
+            "examples": [
+              "auto"
+            ]
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "description": "Active backend provider.",
+            "examples": [
+              "ollama"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "provider"
+        ],
+        "title": "EngineStatusResponse"
+      },
+      "EngineUpdateResponse": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "gpu",
+              "cpu"
+            ],
+            "title": "Engine"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "examples": [
+              "ok"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine",
+          "status"
+        ],
+        "title": "EngineUpdateResponse"
+      },
       "ErrorInfo": {
         "properties": {
           "code": {
             "type": "string",
-            "title": "Code"
+            "title": "Code",
+            "description": "Stable machine-readable error code.",
+            "examples": [
+              "DOCUMENT_NOT_FOUND"
+            ]
           },
           "message": {
             "type": "string",
-            "title": "Message"
+            "title": "Message",
+            "description": "Human-readable explanation of the error."
+          },
+          "details": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Details",
+            "description": "Optional structured error details."
           }
         },
         "type": "object",
@@ -1555,6 +2236,19 @@
           "message"
         ],
         "title": "ErrorInfo"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "description": "Standard error envelope returned by domain exceptions."
       },
       "ExperienceItem": {
         "properties": {
@@ -1661,6 +2355,226 @@
         "type": "object",
         "title": "ExperienceItem"
       },
+      "FieldDef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Stable field ID. Built-in: the canonical path (`basic_details.first_name`). Custom: `custom.<slug>`. Never changes.",
+            "examples": [
+              "basic_details.first_name"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "Key in the result, inside its tab. Dots nest (`address.city`).",
+            "examples": [
+              "first_name"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Label shown to users.",
+            "examples": [
+              "First name"
+            ]
+          },
+          "tab": {
+            "type": "string",
+            "title": "Tab",
+            "description": "ID of the tab the field appears in.",
+            "examples": [
+              "basic_details"
+            ]
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "description": "Off = left out of the result and the form.",
+            "default": true
+          },
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint",
+            "description": "Extra instruction for the model about this field. Only for fields the model writes (`model_filled`)."
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin",
+            "description": "Read-only. Built-in fields can be turned off but not deleted.",
+            "default": false
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "boolean",
+              "select",
+              "multiselect",
+              "list",
+              "group_list",
+              "object"
+            ],
+            "title": "Type",
+            "description": "Read-only for built-in fields.",
+            "default": "text"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options",
+            "description": "Allowed values for `select` / `multiselect`."
+          },
+          "subfields": {
+            "items": {
+              "$ref": "#/components/schemas/SubField"
+            },
+            "type": "array",
+            "title": "Subfields",
+            "description": "Read-only. Parts of each entry of a `group_list`."
+          },
+          "model_filled": {
+            "type": "boolean",
+            "title": "Model Filled",
+            "description": "Read-only. True when the model writes this field; false when code derives it from other fields.",
+            "default": true
+          },
+          "check_in_resume": {
+            "type": "boolean",
+            "title": "Check In Resume",
+            "description": "Custom fields: keep a value only if it appears in the resume text (text, date, number, list).",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "label",
+          "tab"
+        ],
+        "title": "FieldDef"
+      },
+      "FormField": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "boolean",
+              "select",
+              "multiselect",
+              "list",
+              "group_list",
+              "object"
+            ],
+            "title": "Type"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          },
+          "subfields": {
+            "items": {
+              "$ref": "#/components/schemas/SubField"
+            },
+            "type": "array",
+            "title": "Subfields"
+          },
+          "builtin": {
+            "type": "boolean",
+            "title": "Builtin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "label",
+          "type",
+          "builtin"
+        ],
+        "title": "FormField"
+      },
+      "FormLayout": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Layout version; changes whenever an admin saves."
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/FormTab"
+            },
+            "type": "array",
+            "title": "Tabs",
+            "description": "Tabs in order, each with its enabled fields in order. Empty tabs are left out."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "tabs"
+        ],
+        "title": "FormLayout"
+      },
+      "FormTab": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FormField"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "fields"
+        ],
+        "title": "FormTab"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1673,6 +2587,425 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "examples": [
+              "ok"
+            ]
+          },
+          "llm": {
+            "$ref": "#/components/schemas/LLMStatus"
+          },
+          "vision_model": {
+            "type": "string",
+            "title": "Vision Model",
+            "examples": [
+              "BONC Astra AI - Structural Vision Model (SVM)"
+            ]
+          },
+          "parsers_available": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Parsers Available",
+            "examples": [
+              [
+                "BONC Astra AI - Structural Vision Model (SVM)",
+                "pypdf"
+              ]
+            ]
+          },
+          "word_converters": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Word Converters",
+            "examples": [
+              [
+                "libreoffice"
+              ]
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "llm",
+          "vision_model",
+          "parsers_available",
+          "word_converters"
+        ],
+        "title": "HealthResponse"
+      },
+      "JobProfile": {
+        "properties": {
+          "resume_file_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume File Name"
+          },
+          "skills": {
+            "$ref": "#/components/schemas/Skills"
+          },
+          "target_roles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Target Roles"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tools"
+          },
+          "preferred_locations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Preferred Locations"
+          },
+          "sub_domains": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Sub Domains"
+          },
+          "industry_clusters": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "Technology & Software",
+                "Healthcare & Pharma",
+                "Consumer & Retail",
+                "Logistics & Supply Chain",
+                "Banking, Financial Services & Insurance",
+                "Manufacturing & Industrial",
+                "Energy & Utilities",
+                "Education & EdTech",
+                "Media, Entertainment & Gaming",
+                "Real Estate & Construction",
+                "Telecom",
+                "Automotive & Mobility",
+                "Travel, Hospitality & Food Services",
+                "Professional Services & Consulting",
+                "Government & Public Sector",
+                "Agriculture & Food Processing",
+                "Non-Profit & Social Impact"
+              ]
+            },
+            "type": "array",
+            "title": "Industry Clusters"
+          },
+          "work_modes": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "Hybrid",
+                "Remote",
+                "On-Site"
+              ]
+            },
+            "type": "array",
+            "title": "Work Modes"
+          },
+          "is_fresher": {
+            "type": "boolean",
+            "title": "Is Fresher",
+            "default": false
+          },
+          "total_experience_years": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Experience Years"
+          },
+          "current_company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Company"
+          },
+          "current_designation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Designation"
+          },
+          "current_salary_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Salary Amount"
+          },
+          "current_salary_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Salary Unit"
+          },
+          "expected_salary_amount": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Salary Amount"
+          },
+          "expected_salary_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Salary Unit"
+          },
+          "join_immediately": {
+            "type": "boolean",
+            "title": "Join Immediately",
+            "default": false
+          },
+          "serving_notice_period": {
+            "type": "boolean",
+            "title": "Serving Notice Period",
+            "default": false
+          },
+          "notice_period_value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Period Value"
+          },
+          "notice_period_unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice Period Unit"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "open_to_relocation": {
+            "type": "boolean",
+            "title": "Open To Relocation",
+            "default": false
+          },
+          "linkedin_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedin Url"
+          },
+          "key_outcomes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Key Outcomes"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/LanguageItem"
+            },
+            "type": "array",
+            "title": "Languages"
+          },
+          "certifications": {
+            "items": {
+              "$ref": "#/components/schemas/CertificationItem"
+            },
+            "type": "array",
+            "title": "Certifications"
+          },
+          "open_to_work": {
+            "type": "boolean",
+            "title": "Open To Work",
+            "default": false
+          },
+          "show_job_profile_on_public_profile": {
+            "type": "boolean",
+            "title": "Show Job Profile On Public Profile",
+            "default": false
+          },
+          "let_signed_in_members_open_resume": {
+            "type": "boolean",
+            "title": "Let Signed In Members Open Resume",
+            "default": false
+          },
+          "share_resume_with_verified_businesses": {
+            "type": "boolean",
+            "title": "Share Resume With Verified Businesses",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "JobProfile"
+      },
+      "LLMStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State",
+            "description": "Model lifecycle state (`not_loaded`, `loading`, `ready`, `error`).",
+            "examples": [
+              "ready"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Load or runtime error message, if any."
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider",
+            "description": "Active inference provider.",
+            "examples": [
+              "ollama"
+            ]
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name",
+            "description": "Public product name for the LLM.",
+            "examples": [
+              "BONC Astra AI"
+            ]
+          },
+          "model_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Path",
+            "description": "Public product name (kept for backwards compatibility).",
+            "examples": [
+              "BONC Astra AI"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "LLMStatus"
       },
       "LanguageItem": {
         "properties": {
@@ -1768,10 +3101,65 @@
             },
             "type": "array",
             "title": "Social Links"
+          },
+          "visibility": {
+            "$ref": "#/components/schemas/NetworkingVisibility"
           }
         },
         "type": "object",
         "title": "Networking"
+      },
+      "NetworkingVisibility": {
+        "properties": {
+          "about": {
+            "type": "boolean",
+            "title": "About",
+            "default": true
+          },
+          "location": {
+            "type": "boolean",
+            "title": "Location",
+            "default": true
+          },
+          "profession": {
+            "type": "boolean",
+            "title": "Profession",
+            "default": true
+          },
+          "social_links": {
+            "type": "boolean",
+            "title": "Social Links",
+            "default": true
+          },
+          "education": {
+            "type": "boolean",
+            "title": "Education",
+            "default": true
+          },
+          "experience": {
+            "type": "boolean",
+            "title": "Experience",
+            "default": true
+          },
+          "contact_number": {
+            "type": "boolean",
+            "title": "Contact Number",
+            "default": false
+          },
+          "email": {
+            "type": "boolean",
+            "title": "Email",
+            "default": false
+          },
+          "date_of_birth": {
+            "type": "boolean",
+            "title": "Date Of Birth",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "NetworkingVisibility",
+        "description": "Networking tab, Profile Visibility: what other members can see. Set by the user, never by\nautofill. Defaults match the BONC profile page."
       },
       "ParseReport": {
         "properties": {
@@ -1809,6 +3197,119 @@
           "quality_score"
         ],
         "title": "ParseReport"
+      },
+      "ProfileFieldConfig": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "Increases with every save. Send it back with PUT.",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By",
+            "description": "Admin ID of the last change."
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/TabDef"
+            },
+            "type": "array",
+            "title": "Tabs"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldDef"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "All fields, in display order."
+          }
+        },
+        "type": "object",
+        "required": [
+          "tabs",
+          "fields"
+        ],
+        "title": "ProfileFieldConfig"
+      },
+      "ProfileFieldConfigUpdate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "description": "The `version` you loaded; a newer saved version means someone else saved first (409)."
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/TabDef"
+            },
+            "type": "array",
+            "title": "Tabs"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldDef"
+            },
+            "type": "array",
+            "title": "Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "tabs",
+          "fields"
+        ],
+        "title": "ProfileFieldConfigUpdate",
+        "description": "Body of PUT: the whole layout. Read-only parts of built-in fields are ignored."
+      },
+      "PromptPreview": {
+        "properties": {
+          "system": {
+            "type": "string",
+            "title": "System",
+            "description": "The model's system prompt (fixed)."
+          },
+          "user": {
+            "type": "string",
+            "title": "User",
+            "description": "The user prompt with the admin's hints and custom fields; the resume text goes at the end."
+          },
+          "output_schema": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Output Schema",
+            "description": "JSON schema the model's reply is held to."
+          }
+        },
+        "type": "object",
+        "required": [
+          "system",
+          "user",
+          "output_schema"
+        ],
+        "title": "PromptPreview"
       },
       "RiskAnalysisRequest": {
         "properties": {
@@ -1968,6 +3469,43 @@
         ],
         "title": "SocialLink"
       },
+      "SubField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "number",
+              "date",
+              "boolean",
+              "select",
+              "multiselect",
+              "list",
+              "group_list",
+              "object"
+            ],
+            "title": "Type"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "SubField",
+        "description": "One part of an entry in a group list (e.g. ``degree`` in an education entry)."
+      },
       "SummaryJob": {
         "properties": {
           "doc_id": {
@@ -2081,6 +3619,32 @@
         ],
         "title": "SummaryStatus"
       },
+      "TabDef": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Stable tab ID; the result's top-level key.",
+            "examples": [
+              "basic_details"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Tab name shown to users.",
+            "examples": [
+              "Basic Details"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "TabDef"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -2120,6 +3684,22 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WarmupResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "examples": [
+              "warming"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "WarmupResponse"
       }
     },
     "securitySchemes": {
@@ -2130,6 +3710,32 @@
       }
     }
   },
+  "tags": [
+    {
+      "name": "Health & Engine",
+      "description": "Service health, available parsers/converters, and runtime inference engine selection."
+    },
+    {
+      "name": "Documents",
+      "description": "Upload, list, inspect, delete, and view indexed chunks for legal or general documents."
+    },
+    {
+      "name": "Analysis (SSE)",
+      "description": "Server-Sent Events (`text/event-stream`) endpoints for citation-grounded Q&A and risk/insights analysis."
+    },
+    {
+      "name": "Summaries",
+      "description": "Start and poll background map-reduce summarization jobs."
+    },
+    {
+      "name": "BONC Profile",
+      "description": "Warm up the extractor, parse resumes into the BONC profile, and get the form layout the result follows."
+    },
+    {
+      "name": "Admin: Autofill fields",
+      "description": "Control resume autofill without a code change: rename fields, move them between tabs, turn them off, give the model extra instructions, and add new fields the model fills."
+    }
+  ],
   "servers": [
     {
       "url": "/svm"
