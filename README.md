@@ -150,6 +150,10 @@ pytest
 
 The tests use stub LLM and vector-store implementations, so they don't need the models.
 
+### API reference
+
+Every endpoint, with what to send, what comes back and when to use it: [docs/api/](docs/api/README.md). Live Swagger: https://boncaistageapi.boncnetwork.com/svm/docs.
+
 ### Deploy on a server
 
 [deploy/README.md](deploy/README.md) sets the API up on an Ubuntu server with Docker, Ollama (CPU), nginx and HTTPS: `sudo bash deploy/setup.sh`. The server serves the API and its Swagger docs (`/docs`) only. `LEGAL_SERVE_UI=false` turns off the web pages, and `/` then redirects to `/docs`.
