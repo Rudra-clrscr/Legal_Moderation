@@ -159,6 +159,11 @@ class Settings(BaseSettings):
         return self.data_dir / "tmp"
 
     @property
+    def profile_fields_file(self) -> Path:
+        """The admin's layout of the resume autofill fields (see app.services.profile_fields)."""
+        return self.data_dir / "profile_fields.json"
+
+    @property
     def max_upload_bytes(self) -> int:
         return self.max_upload_mb * 1024 * 1024
 

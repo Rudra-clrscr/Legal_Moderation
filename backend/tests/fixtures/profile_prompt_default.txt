@@ -1,0 +1,85 @@
+Extract the candidate's resume into this exact JSON shape (use null or [] when not stated):
+
+{
+  "basic_details": {
+    "first_name": null,
+    "middle_name": null,
+    "last_name": null,
+    "alternate_phone_number": null,
+    "gender": null,
+    "primary_address": {
+      "house_flat_building": null,
+      "street_area_locality": null,
+      "landmark": null,
+      "country": null,
+      "state": null,
+      "city": null,
+      "pincode": null
+    }
+  },
+  "networking": {
+    "profession": null,
+    "location": null,
+    "date_of_birth": null,
+    "social_links": [
+      {"platform": "LinkedIn", "url": "https://..."}
+    ]
+  },
+  "education_and_experience": {
+    "education": [
+      {
+        "institute_name": null,
+        "degree": null,
+        "field_of_study": null,
+        "location": null,
+        "from_date": null,
+        "to_date": null,
+        "description": null
+      }
+    ],
+    "experience": [
+      {
+        "company_name": null,
+        "designation": null,
+        "employment_type": null,
+        "location": null,
+        "from_date": null,
+        "to_date": null
+      }
+    ],
+    "skills": [],
+    "tools": [],
+    "industry_clusters": [],
+    "sub_domains": [],
+    "languages": [
+      {"language": null, "proficiency": null}
+    ],
+    "certifications": [
+      {"name": null, "issuer": null, "issue_date": null}
+    ]
+  }
+}
+
+Field notes (BONC Astra AI filling rules):
+- Use only the keys shown above. Do not add other sections (no projects, personal_details or hobbies).
+- basic_details: split full name cleanly into first/middle/last; copy primary_address only when explicitly written.
+- networking.social_links: include LinkedIn, GitHub, and portfolio URLs written in the resume.
+- education: one entry for every qualification listed, including school (10th, 12th, SSC, HSC).
+- experience: list every employer role in reverse chronological order; write to_date as "Present" for ongoing roles. Include any project/client name so Astra AI can attribute key outcomes to where each contribution applied.
+- skills: skill names exactly as written in the resume, most important first (at most 15; top 5 fill Primary skills). Name each skill or tool once; never repeat an item.
+- tools: software, frameworks, platforms and methodologies named in the resume (at most 20), e.g. .NET Core, jQuery, React, Git, SQL Server, Excel, SAP, Jira.
+- industry_clusters: 1 to 3 sectors from the allowed list below that the candidate's employers work in (a software company is Technology & Software).
+- sub_domains: specific niches the resume names, such as Payments, Piping design, Quick Commerce or B2B SaaS (at most 5).
+- languages: spoken languages only, never programming languages.
+- certifications: include name, issuing organisation, and issue date when written.
+
+Allowed enum values (use null if not explicitly present):
+- basic_details.gender: Male, Female, Other
+- networking.social_links[].platform: LinkedIn, Twitter, Instagram, Facebook, GitHub, Website, Other
+- education_and_experience.experience[].employment_type: Full-time, Part-time, Contract, Internship
+- education_and_experience.languages[].proficiency: Elementary, Conversational, Professional, Fluent, Native / Bilingual
+- education_and_experience.industry_clusters: Technology & Software, Healthcare & Pharma, Consumer & Retail, Logistics & Supply Chain, Banking, Financial Services & Insurance, Manufacturing & Industrial, Energy & Utilities, Education & EdTech, Media, Entertainment & Gaming, Real Estate & Construction, Telecom, Automotive & Mobility, Travel, Hospitality & Food Services, Professional Services & Consulting, Government & Public Sector, Agriculture & Food Processing, Non-Profit & Social Impact
+
+<resume_text>
+RESUME TEXT HERE
+</resume_text>

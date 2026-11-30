@@ -19,6 +19,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | [Documents](documents.md) | Upload, list, get, delete documents; inspect chunks |
 | [Analysis](analysis.md) | Chat (Q&A), risk analysis, document summary |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
+| [Admin: autofill fields](admin.md) | Rename, move, turn off and add autofill fields; model instructions |
 | [System](system.md) | Health check, engine setting |
 
 ## All endpoints
@@ -40,6 +41,11 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | POST | `/api/profile/warmup` | Load the model ahead of a resume upload | Admin |
 | POST | `/api/profile/extract-resume` | Resume → BONC profile fields (one JSON response) | Admin |
 | POST | `/api/profile/extract-resume/stream` | Resume → BONC profile fields, streamed while it is written (SSE) | Admin |
+| GET | `/api/profile/fields` | The autofill form layout: tabs and fields in order | Admin |
+| GET | `/api/admin/profile-fields` | The full field layout, including fields that are off | Admin |
+| PUT | `/api/admin/profile-fields` | Save the field layout | Admin |
+| POST | `/api/admin/profile-fields/prompt-preview` | Preview the model prompt for a layout | Admin |
+| POST | `/api/admin/profile-fields/reset` | Back to the built-in layout | Admin |
 
 ## Sign-in
 
@@ -75,6 +81,7 @@ The service's own errors have this shape:
 |---|---|---|
 | 404 | `DOCUMENT_NOT_FOUND` | Unknown `doc_id` |
 | 404 | `SUMMARY_NOT_FOUND` | No summary was started for this document |
+| 409 | `FIELD_CONFIG_CONFLICT` | Someone saved the field layout after you loaded it |
 | 409 | `DOCUMENT_NOT_READY` | The document is still processing (or failed); wait for `status: "ready"` |
 | 413 | `FILE_TOO_LARGE` | Over 50 MB (documents) or 10 MB (resumes) |
 | 415 | `UNSUPPORTED_FILE_TYPE` | Not a PDF, Word (`.doc`/`.docx`) or image file |
@@ -83,6 +90,7 @@ The service's own errors have this shape:
 | 422 | `DOCUMENT_UNREADABLE` | Empty, damaged, or no text could be read |
 | 422 | `TOO_MANY_PAGES` | Over 500 pages |
 | 422 | `PROMPT_TOO_LONG` | The input is too long for the model |
+| 422 | `INVALID_FIELD_CONFIG` | The field layout has problems (`details.problems` lists them) |
 | 503 | `MODEL_UNAVAILABLE` | BONC Astra AI is not loaded yet (e.g. just after a restart). Retry shortly |
 | 500 | `GENERATION_FAILED` / `INTERNAL_ERROR` | Unexpected failure |
 

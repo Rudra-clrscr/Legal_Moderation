@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field, field_validator
 
-from app.branding import public_parser_name, public_parser_text
+from app.branding import AI_MODEL_NAME, VISION_MODEL_NAME, public_parser_name, public_parser_text
 
 DISCLAIMER = (
     "This is an automated legal analysis based on the provided document text. "
@@ -34,13 +34,58 @@ class DocumentStatus(str, Enum):
 # Reports and errors are shown to users, so the SVM parsers appear under the product name
 # (see app.branding). The validators also rename records saved before the rename ("marker").
 class ErrorInfo(BaseModel):
-    code: str
-    message: str
+    code: str = Field(description="Stable machine-readable error code.", examples=["DOCUMENT_NOT_FOUND"])
+    message: str = Field(description="Human-readable explanation of the error.")
+    details: dict[str, Any] | None = Field(default=None, description="Optional structured error details.")
 
     @field_validator("message")
     @classmethod
     def _public_message(cls, value: str) -> str:
         return public_parser_text(value)
+
+
+class ErrorResponse(BaseModel):
+    """Standard error envelope returned by domain exceptions."""
+
+    error: ErrorInfo
+
+
+class LLMStatus(BaseModel):
+    state: str = Field(description="Model lifecycle state (`not_loaded`, `loading`, `ready`, `error`).", examples=["ready"])
+    error: str | None = Field(default=None, description="Load or runtime error message, if any.")
+    provider: str | None = Field(default=None, description="Active inference provider.", examples=["ollama"])
+    model_name: str | None = Field(default=None, description="Public product name for the LLM.", examples=[AI_MODEL_NAME])
+    model_path: str | None = Field(default=None, description="Public product name (kept for backwards compatibility).", examples=[AI_MODEL_NAME])
+
+
+class HealthResponse(BaseModel):
+    status: str = Field(examples=["ok"])
+    llm: LLMStatus
+    vision_model: str = Field(examples=[VISION_MODEL_NAME])
+    parsers_available: list[str] = Field(examples=[[VISION_MODEL_NAME, "pypdf"]])
+    word_converters: list[str] = Field(examples=[["libreoffice"]])
+
+
+class EngineStatusResponse(BaseModel):
+    engine: str = Field(description="Active default engine mode (`auto`, `gpu`, or `cpu`).", examples=["auto"])
+    provider: str = Field(description="Active backend provider.", examples=["ollama"])
+
+
+class EngineSelectRequest(BaseModel):
+    engine: Literal["auto", "gpu", "cpu"] = Field(
+        default="auto",
+        description="Default execution engine preference applied when requests omit `engine`.",
+        examples=["auto"],
+    )
+
+
+class EngineUpdateResponse(BaseModel):
+    engine: Literal["auto", "gpu", "cpu"]
+    status: str = Field(examples=["ok"])
+
+
+class WarmupResponse(BaseModel):
+    status: str = Field(examples=["warming"])
 
 
 class ParseReport(BaseModel):
@@ -119,6 +164,21 @@ class SourceChunk(BaseModel):
         if self.section_title and self.section_title.lower() not in label.lower():
             label = f"{label} — {self.section_title}"
         return f"Source: {label}, {format_pages(self.page_start, self.page_end)}"
+
+
+class DocumentChunk(BaseModel):
+    """A single indexed Markdown chunk stored for retrieval."""
+
+    chunk_id: str
+    text: str
+    doc_id: str
+    chunk_index: int
+    header_path: str
+    section_label: str
+    section_title: str
+    page_start: int
+    page_end: int
+    token_estimate: int
 
 
 class RiskFinding(BaseModel):

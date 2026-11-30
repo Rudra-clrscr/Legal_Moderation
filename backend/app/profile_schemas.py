@@ -62,15 +62,16 @@ JobCategory = Literal[
 # Tier-1 industry clusters: a fixed list so recruiter search can index on it.
 INDUSTRY_CLUSTER_OPTIONS = (
     "Technology & Software",
-    "Banking, Financial Services & Insurance",
     "Healthcare & Pharma",
     "Consumer & Retail",
     "Logistics & Supply Chain",
+    "Banking, Financial Services & Insurance",
     "Manufacturing & Industrial",
     "Energy & Utilities",
-    "Telecom & Media",
     "Education & EdTech",
+    "Media, Entertainment & Gaming",
     "Real Estate & Construction",
+    "Telecom",
     "Automotive & Mobility",
     "Travel, Hospitality & Food Services",
     "Professional Services & Consulting",
@@ -78,10 +79,21 @@ INDUSTRY_CLUSTER_OPTIONS = (
     "Agriculture & Food Processing",
     "Non-Profit & Social Impact",
 )
+_INDUSTRY_SYNONYMS = {
+    "telecommedia": "Telecom",
+    "telecomandmedia": "Telecom",
+    "media": "Media, Entertainment & Gaming",
+    "entertainment": "Media, Entertainment & Gaming",
+    "gaming": "Media, Entertainment & Gaming",
+}
+SALARY_UNIT_OPTIONS = ("INR / Year", "LPA", "INR / Month", "USD / Year")
+NOTICE_UNIT_OPTIONS = ("Days", "Weeks", "Months")
 LANGUAGE_PROFICIENCY_OPTIONS = ("Elementary", "Conversational", "Professional", "Fluent", "Native / Bilingual")
 SKILL_PROFICIENCY_MIN, SKILL_PROFICIENCY_MAX = 1, 10
 MAX_PRIMARY_SKILLS = 5
 MAX_SECONDARY_SKILLS = 15
+MAX_TARGET_ROLES = 5
+MAX_TOOLS = 20
 # Resume autofill fills at most this many secondary skills; the user can add the rest (up to
 # MAX_SECONDARY_SKILLS) by hand. Product decision, 2026-11-27.
 AUTOFILL_MAX_SECONDARY_SKILLS = 6
@@ -597,6 +609,9 @@ class CertificationItem(BaseModel):
 
     @model_validator(mode="after")
     def _no_expiry_clears_date(self) -> "CertificationItem":
+        if self.issue_date and (rng := _split_range(self.issue_date)):
+            end = rng[1].strip()
+            self.issue_date = None if end.lower() in _ONGOING_TOKENS else end
         if self.expiry_date and self.expiry_date.lower() in {"none", "never", "no expiry", "does not expire", "lifetime"}:
             self.expiry_date, self.does_not_expire = None, True
         if self.does_not_expire:
@@ -625,6 +640,17 @@ _LIST_KEY_ALIASES: dict[str, tuple[str, ...]] = {
     "languages": ("languages_known", "language_known", "spoken_languages"),
     "certifications": ("certificates", "certification", "licenses_and_certifications"),
 }
+
+
+def _match_industry_clusters(value: Any) -> list[str]:
+    out: list[str] = []
+    for raw in _clean_tags(value, 20):
+        matched = _match_enum(raw, INDUSTRY_CLUSTER_OPTIONS) or _INDUSTRY_SYNONYMS.get(_ENUM_KEY_RE.sub("", raw.lower()))
+        if matched and matched not in out:
+            out.append(matched)
+        if len(out) >= 3:
+            break
+    return out
 
 
 class EducationAndExperience(BaseModel):
@@ -668,8 +694,7 @@ class EducationAndExperience(BaseModel):
     @field_validator("industry_clusters", mode="before")
     @classmethod
     def _clean_clusters(cls, value: Any) -> list[str]:
-        matched = [_match_enum(v, INDUSTRY_CLUSTER_OPTIONS) for v in _clean_tags(value, 20)]
-        return list(dict.fromkeys(m for m in matched if m))[:3]
+        return _match_industry_clusters(value)
 
     @field_validator("languages", mode="before")
     @classmethod
@@ -806,10 +831,352 @@ class CareerPreferences(BaseModel):
         return _clean_int(value)
 
 
+_OUTCOME_LABEL_PREFIX_RE = re.compile(
+    r"^(?:key\s+)?(?:contributions?|achievements?|accomplishments?|impact|results?)\s*[-–:]\s*",
+    re.IGNORECASE,
+)
+_PROJECT_CLIENT_RE = re.compile(r"^\s*(?:project|client(?:\s+name)?)\s*[-–:]\s*([^\n]+)", re.IGNORECASE | re.MULTILINE)
+_OUTCOME_METRIC_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*(?:%|x\b|k\b|\+|cr|lakh|million|mn|users|clients|hours|days)|[₹$€£]\s*\d",
+    re.IGNORECASE,
+)
+
+
+def _trim_at_word(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    if limit <= 4:
+        return text[:limit].rstrip()
+    cut = text[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+    return (cut if len(cut) >= limit // 2 else text[: limit - 1].rstrip()) + "…"
+
+
+def _strip_outcome_prefix(text: str) -> str:
+    cleaned = text.lstrip("•-*–· ").strip()
+    cleaned = _OUTCOME_LABEL_PREFIX_RE.sub("", cleaned).strip()
+    if cleaned and cleaned[0].islower():
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
+
+def _role_context(exp: ExperienceItem) -> str | None:
+    """Short 'where this contribution was made' label: 'At <Company> (<Project/Role>)'."""
+    company = _clean_str(exp.company_name)
+    designation = _clean_str(exp.designation)
+    project = None
+    if exp.description and (m := _PROJECT_CLIENT_RE.search(exp.description)):
+        cand = re.split(r"\s+[-–—]\s+|\s*\(|\s*,\s*", m.group(1).strip(), maxsplit=1)[0].strip(" .:-–")
+        if 2 <= len(cand) <= 40 and (not company or cand.lower() not in company.lower()):
+            project = cand
+    if company and project:
+        return f"At {company} ({project})"
+    if company and designation and len(designation) <= 35 and designation.lower() not in company.lower():
+        return f"At {company} ({designation})"
+    if company:
+        return f"At {company}"
+    if designation:
+        return f"As {designation}"
+    return None
+
+
+def _attributed_role_outcomes(experiences: list[ExperienceItem]) -> list[str]:
+    """Build Job Profile key_outcomes attributed to each role/project, balanced across roles within 500 chars."""
+    per_role: list[list[str]] = []
+    for exp in experiences:
+        if not exp.key_outcomes:
+            continue
+        ctx = _role_context(exp)
+        candidates: list[tuple[int, int, str]] = []
+        for idx, raw_line in enumerate(exp.key_outcomes.splitlines()):
+            body = _strip_outcome_prefix(raw_line)
+            if not body:
+                continue
+            already_attributed = bool(
+                re.match(r"^(?:at|as|for)\s+", body, re.IGNORECASE)
+                or (exp.company_name and exp.company_name.lower() in body.lower())
+            )
+            formatted = body if (not ctx or already_attributed) else f"{ctx}: {body}"
+            score = 1 if _OUTCOME_METRIC_RE.search(body) else 0
+            candidates.append((-score, idx, formatted))
+        if candidates:
+            candidates.sort()
+            per_role.append([text for _, _, text in candidates])
+
+    out: list[str] = []
+    seen: set[str] = set()
+    used_chars = 0
+    max_rounds = max((len(r) for r in per_role), default=0)
+    for round_idx in range(max_rounds):
+        for role_items in per_role:
+            if round_idx >= len(role_items):
+                continue
+            text = role_items[round_idx]
+            key = _ENUM_KEY_RE.sub("", text.lower())
+            if not key or key in seen:
+                continue
+            extra = len(text) + (1 if out else 0)
+            if used_chars + extra > KEY_OUTCOMES_MAX_CHARS:
+                if not out:
+                    trimmed = _trim_at_word(text, KEY_OUTCOMES_MAX_CHARS)
+                    out.append(trimmed)
+                    seen.add(key)
+                    used_chars = len(trimmed)
+                continue
+            seen.add(key)
+            out.append(text)
+            used_chars += extra
+    return out
+
+
+def _clean_outcome_lines(value: Any) -> list[str]:
+    """Normalize key outcomes into clean, de-duplicated lines within KEY_OUTCOMES_MAX_CHARS."""
+    if isinstance(value, str):
+        raw_items = value.splitlines()
+    elif isinstance(value, list):
+        raw_items = value
+    else:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    used_chars = 0
+    for item in raw_items:
+        text = _clean_str(item)
+        if not text:
+            continue
+        text = text.lstrip("•-*–· ").strip()
+        if not text:
+            continue
+        key = _ENUM_KEY_RE.sub("", text.lower())
+        if not key or key in seen:
+            continue
+        extra = len(text) + (1 if out else 0)
+        if used_chars + extra > KEY_OUTCOMES_MAX_CHARS:
+            if not out:
+                trimmed = _trim_at_word(text, KEY_OUTCOMES_MAX_CHARS)
+                out.append(trimmed)
+                seen.add(key)
+            break
+        seen.add(key)
+        out.append(text)
+        used_chars += extra
+    return out
+
+
+class JobProfile(BaseModel):
+    resume_file_name: str | None = None
+    skills: Skills = Field(default_factory=Skills)
+    target_roles: list[str] = Field(default_factory=list)
+    tools: list[str] = Field(default_factory=list)
+    preferred_locations: list[str] = Field(default_factory=list)
+    sub_domains: list[str] = Field(default_factory=list)
+    industry_clusters: list[IndustryCluster] = Field(default_factory=list)
+    work_modes: list[WorkMode] = Field(default_factory=list)
+    is_fresher: bool = False
+    total_experience_years: float | None = None
+    current_company: str | None = None
+    current_designation: str | None = None
+    current_salary_amount: float | None = None
+    current_salary_unit: str | None = None
+    expected_salary_amount: float | None = None
+    expected_salary_unit: str | None = None
+    join_immediately: bool = False
+    serving_notice_period: bool = False
+    notice_period_value: int | None = None
+    notice_period_unit: str | None = None
+    country: str | None = None
+    state: str | None = None
+    city: str | None = None
+    open_to_relocation: bool = False
+    linkedin_url: str | None = None
+    key_outcomes: list[str] = Field(default_factory=list)
+    languages: list[LanguageItem] = Field(default_factory=list)
+    certifications: list[CertificationItem] = Field(default_factory=list)
+    open_to_work: bool = False
+    show_job_profile_on_public_profile: bool = False
+    let_signed_in_members_open_resume: bool = False
+    share_resume_with_verified_businesses: bool = False
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _coerce_skills(cls, value: Any) -> Any:
+        return value if isinstance(value, (dict, list, str, Skills)) else {}
+
+    @field_validator("target_roles", mode="before")
+    @classmethod
+    def _clean_roles(cls, value: Any) -> list[str]:
+        return _clean_tags(value, MAX_TARGET_ROLES, max_len=100)
+
+    @field_validator("tools", mode="before")
+    @classmethod
+    def _clean_tools(cls, value: Any) -> list[str]:
+        return _clean_tags(value, MAX_TOOLS)
+
+    @field_validator("preferred_locations", mode="before")
+    @classmethod
+    def _clean_locations(cls, value: Any) -> list[str]:
+        return _clean_tags(value, 10)
+
+    @field_validator("sub_domains", mode="before")
+    @classmethod
+    def _clean_sub_domains(cls, value: Any) -> list[str]:
+        return _clean_tags(value, 10)
+
+    @field_validator("industry_clusters", mode="before")
+    @classmethod
+    def _clean_clusters(cls, value: Any) -> list[str]:
+        return _match_industry_clusters(value)
+
+    @field_validator("work_modes", mode="before")
+    @classmethod
+    def _clean_work_modes(cls, value: Any) -> list[str]:
+        matched = [_match_enum(v, WORK_MODE_OPTIONS) for v in _clean_tags(value, 10)]
+        return list(dict.fromkeys(m for m in matched if m))[:3]
+
+    @field_validator("total_experience_years", "current_salary_amount", "expected_salary_amount", mode="before")
+    @classmethod
+    def _clean_amounts(cls, value: Any) -> float | None:
+        return _clean_float(value)
+
+    @field_validator("notice_period_value", mode="before")
+    @classmethod
+    def _clean_notice_val(cls, value: Any) -> int | None:
+        return _clean_int(value)
+
+    @field_validator("current_salary_unit", "expected_salary_unit", mode="before")
+    @classmethod
+    def _clean_salary_unit(cls, value: Any) -> str | None:
+        return _match_enum(value, SALARY_UNIT_OPTIONS) or _clean_str(value)
+
+    @field_validator("notice_period_unit", mode="before")
+    @classmethod
+    def _clean_notice_unit(cls, value: Any) -> str | None:
+        return _match_enum(value, NOTICE_UNIT_OPTIONS) or _clean_str(value)
+
+    @field_validator(
+        "resume_file_name",
+        "current_company",
+        "current_designation",
+        "country",
+        "state",
+        "city",
+        "linkedin_url",
+        mode="before",
+    )
+    @classmethod
+    def _clean_text(cls, value: Any) -> str | None:
+        return _clean_str(value)
+
+    @field_validator("key_outcomes", mode="before")
+    @classmethod
+    def _clean_outcomes(cls, value: Any) -> list[str]:
+        return _clean_outcome_lines(value)
+
+    @field_validator("languages", mode="before")
+    @classmethod
+    def _coerce_languages(cls, value: Any) -> list[Any]:
+        if isinstance(value, dict):
+            value = [{"language": k, "proficiency": v} for k, v in value.items()]
+        items = _coerce_model_list(value, LanguageItem, 10, scalar_key="language")
+        seen: set[str] = set()
+        return [i for i in items if not (i.language.lower() in seen or seen.add(i.language.lower()))]
+
+    @field_validator("certifications", mode="before")
+    @classmethod
+    def _coerce_certifications(cls, value: Any) -> list[Any]:
+        return _coerce_model_list(value, CertificationItem, 20, scalar_key="name")
+
+    @field_validator(
+        "is_fresher",
+        "join_immediately",
+        "serving_notice_period",
+        "open_to_relocation",
+        "open_to_work",
+        "show_job_profile_on_public_profile",
+        "let_signed_in_members_open_resume",
+        "share_resume_with_verified_businesses",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_bool(cls, value: Any) -> bool:
+        return value if isinstance(value, bool) else False
+
+
+def sync_job_profile(profile: "BONCProfileExtraction") -> None:
+    """Keep JobProfile synchronized with EducationAndExperience, CareerPreferences, Networking and BasicDetails."""
+    ee = profile.education_and_experience
+    cp = profile.career_preferences
+    jp = profile.job_profile
+
+    if not (jp.skills.primary or jp.skills.secondary) and (ee.skills.primary or ee.skills.secondary):
+        jp.skills = ee.skills.model_copy(deep=True)
+    elif not (ee.skills.primary or ee.skills.secondary) and (jp.skills.primary or jp.skills.secondary):
+        ee.skills = jp.skills.model_copy(deep=True)
+
+    for field, limit in (("tools", MAX_TOOLS), ("industry_clusters", 3), ("sub_domains", 10)):
+        jp_vals = getattr(jp, field)
+        ee_vals = getattr(ee, field)
+        if not jp_vals and ee_vals:
+            setattr(jp, field, list(ee_vals)[:limit])
+        elif not ee_vals and jp_vals:
+            setattr(ee, field, list(jp_vals))
+
+    if not jp.languages and ee.languages:
+        jp.languages = [item.model_copy(deep=True) for item in ee.languages]
+    elif not ee.languages and jp.languages:
+        ee.languages = [item.model_copy(deep=True) for item in jp.languages]
+
+    if not jp.certifications and ee.certifications:
+        jp.certifications = [item.model_copy(deep=True) for item in ee.certifications]
+    elif not ee.certifications and jp.certifications:
+        ee.certifications = [item.model_copy(deep=True) for item in jp.certifications]
+
+    if not jp.target_roles and cp.target_roles:
+        jp.target_roles = list(cp.target_roles)[:MAX_TARGET_ROLES]
+    elif not cp.target_roles and jp.target_roles:
+        cp.target_roles = list(jp.target_roles)
+
+    if not jp.preferred_locations and cp.preferred_locations:
+        jp.preferred_locations = list(cp.preferred_locations)
+    elif not cp.preferred_locations and jp.preferred_locations:
+        cp.preferred_locations = list(jp.preferred_locations)
+
+    if not jp.work_modes and cp.work_modes:
+        jp.work_modes = list(cp.work_modes)
+    elif not cp.work_modes and jp.work_modes:
+        cp.work_modes = list(jp.work_modes)
+        cp.work_mode = cp.work_modes[0]
+
+    if jp.open_to_relocation and not cp.open_to_relocation:
+        cp.open_to_relocation = True
+    elif cp.open_to_relocation and not jp.open_to_relocation:
+        jp.open_to_relocation = True
+
+    addr = profile.basic_details.primary_address
+    jp.country = jp.country or cp.preferred_country or addr.country
+    jp.state = jp.state or cp.preferred_state or addr.state
+    jp.city = jp.city or cp.preferred_city or addr.city
+
+    if not jp.linkedin_url:
+        li = next((s.url for s in profile.networking.social_links if s.platform == "LinkedIn"), None)
+        if li:
+            jp.linkedin_url = li
+    elif not any(s.platform == "LinkedIn" for s in profile.networking.social_links):
+        profile.networking.social_links.append(SocialLink(platform="LinkedIn", url=jp.linkedin_url))
+
+    if not jp.is_fresher and (not jp.current_company or not jp.current_designation) and ee.experience:
+        current_role = next((e for e in ee.experience if e.currently_working_here), ee.experience[0])
+        jp.current_company = jp.current_company or current_role.company_name
+        jp.current_designation = jp.current_designation or current_role.designation
+
+    if not jp.key_outcomes and ee.experience:
+        jp.key_outcomes = _attributed_role_outcomes(ee.experience)
+
+
 class BONCProfileExtraction(BaseModel):
     basic_details: BasicDetails = Field(default_factory=BasicDetails)
     networking: Networking = Field(default_factory=Networking)
     education_and_experience: EducationAndExperience = Field(default_factory=EducationAndExperience)
+    job_profile: JobProfile = Field(default_factory=JobProfile)
     career_preferences: CareerPreferences = Field(default_factory=CareerPreferences)
     profile_image: str | None = None
 
@@ -839,6 +1206,7 @@ class BONCProfileExtraction(BaseModel):
         "basic_details",
         "networking",
         "education_and_experience",
+        "job_profile",
         "career_preferences",
         mode="before",
     )
@@ -855,3 +1223,8 @@ class BONCProfileExtraction(BaseModel):
         if cleaned and cleaned.startswith("data:image/"):
             return cleaned
         return None
+
+    @model_validator(mode="after")
+    def _sync_sections(self) -> "BONCProfileExtraction":
+        sync_job_profile(self)
+        return self

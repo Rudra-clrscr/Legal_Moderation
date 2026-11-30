@@ -670,3 +670,100 @@ def test_project_sub_label_inside_a_job_is_not_a_projects_section():
         {"company_name": "Code Aspire", "designation": "Software Engineer"},
     ]}), text)
     assert [e.company_name for e in p.education_and_experience.experience] == ["Absolute ERP", "Code Aspire"]
+
+
+def test_job_profile_grounding_experience_fresher_notice_and_roles():
+    experienced_text = (
+        "Maya Rao\n"
+        "Senior Analyst | Bengaluru, Karnataka\n"
+        "https://linkedin.com/in/maya-rao\n"
+        "6.5 years of experience in analytics.\n"
+        "Notice Period: 30 days | Open to relocate\n"
+        "Target roles: Product Analyst, Senior Data Analyst\n"
+        "Preferred locations: Bengaluru, Pune\n"
+        "EXPERIENCE\n"
+        "Acme Pvt Ltd - Senior Analyst (Jan 2022 - Present)\n"
+        "• Reduced turnaround time by 35% across 3 dark stores.\n"
+    )
+    p = ground_profile(
+        _profile(
+            basic_details={"first_name": "Maya", "last_name": "Rao"},
+            education_and_experience={
+                "experience": [{"company_name": "Acme Pvt Ltd", "designation": "Senior Analyst", "from_date": "Jan 2022", "to_date": "Present"}],
+            },
+        ),
+        experienced_text,
+    )
+    jp = p.job_profile
+    assert jp.is_fresher is False
+    assert jp.total_experience_years == 6.5
+    assert (jp.current_company, jp.current_designation) == ("Acme Pvt Ltd", "Senior Analyst")
+    assert (jp.notice_period_value, jp.notice_period_unit) == (30, "Days")
+    assert jp.open_to_relocation is True
+    assert jp.target_roles == ["Product Analyst", "Senior Data Analyst"]
+    assert jp.preferred_locations == ["Bengaluru", "Pune"]
+    assert jp.linkedin_url == "https://linkedin.com/in/maya-rao"
+    assert jp.key_outcomes == ["At Acme Pvt Ltd (Senior Analyst): Reduced turnaround time by 35% across 3 dark stores."]
+
+    fresher_text = (
+        "Riya Sen\n"
+        "Entry-level B.Tech Computer Science graduate. Immediate joiner.\n"
+        "EDUCATION\n"
+        "NIT Trichy - B.Tech (2022 - 2026)\n"
+    )
+    pf = ground_profile(
+        _profile(
+            basic_details={"first_name": "Riya", "last_name": "Sen"},
+            education_and_experience={"education": [{"institute_name": "NIT Trichy", "degree": "B.Tech"}]},
+        ),
+        fresher_text,
+    )
+    assert pf.job_profile.is_fresher is True
+    assert pf.job_profile.total_experience_years == 0.0
+    assert pf.job_profile.join_immediately is True
+
+
+def test_bare_profile_domain_links_dropped_and_experience_years_estimated():
+    from app.services.profile_extractor import _clean_hyperlink
+
+    assert _clean_hyperlink("https://linkedin.com/") is None
+    assert _clean_hyperlink("https://github.com/") is None
+    assert _clean_hyperlink("https://www.linkedin.com/in/jane-doe") == "https://www.linkedin.com/in/jane-doe"
+
+    text = (
+        "Jane Doe\n"
+        "https://linkedin.com/\n"
+        "EXPERIENCE\n"
+        "Beta Corp - Senior Developer (Jan 2022 - Dec 2023)\n"
+        "Alpha Corp - Developer (Jan 2020 - Jun 2022)\n"  # overlaps Jan-Jun 2022 with Beta Corp
+        "Gamma Labs - Intern (May 2019 - Aug 2019)\n"     # internship excluded
+    )
+    p = ground_profile(
+        _profile(
+            networking={"social_links": [{"platform": "LinkedIn", "url": "https://linkedin.com/"}]},
+            education_and_experience={
+                "experience": [
+                    {"company_name": "Beta Corp", "designation": "Senior Developer", "from_date": "Jan 2022", "to_date": "Dec 2023"},
+                    {"company_name": "Alpha Corp", "designation": "Developer", "from_date": "Jan 2020", "to_date": "Jun 2022"},
+                    {"company_name": "Gamma Labs", "designation": "Intern", "employment_type": "Internship", "from_date": "May 2019", "to_date": "Aug 2019"},
+                ]
+            },
+        ),
+        text,
+    )
+    assert p.networking.social_links == []
+    assert p.job_profile.linkedin_url is None
+    # Jan 2020 - Dec 2023 inclusive = 48 months = 4.0 years (overlap not double-counted, intern excluded)
+    assert p.job_profile.total_experience_years == 4.0
+
+
+def test_job_profile_outcomes_include_where_each_contribution_applied():
+    model = {"education_and_experience": {"experience": [
+        {"company_name": "Brightsoft Pvt Ltd", "designation": "Consultant (Software Developer)"},
+        {"company_name": "Codeline Ltd", "designation": "Software Developer"},
+    ]}}
+    grounded = ground_profile(_profile(**model), ROLES_TEXT)
+    assert grounded.job_profile.key_outcomes == [
+        "At Brightsoft Pvt Ltd (Atlas): Reduced report load time by 40% by rewriting the SQL layer",
+        "At Codeline Ltd (Northwind): Created and updated modules for tagging and hatching",
+    ]

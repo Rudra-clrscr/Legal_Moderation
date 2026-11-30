@@ -89,6 +89,8 @@ To read the stream from a browser, see [Streaming](README.md#streaming-server-se
 
 ## The profile object (`BONCProfileExtraction`)
 
+**Admin layout.** An admin can rename, move, turn off and add fields (see [Admin: autofill fields](admin.md)). The extract endpoints then return the result in that layout: draw the form from `GET /api/profile/fields`. Until an admin changes something, the result is exactly the object below. Add `?layout=canonical` to an extract call to always get this fixed shape.
+
 Every field is optional. A field is filled only if the resume states it; anything else is `null` or an empty list for the user to complete. Some fields are never filled by autofill; see [What autofill fills](#what-autofill-fills).
 
 
