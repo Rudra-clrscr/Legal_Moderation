@@ -1077,7 +1077,7 @@
           "Admin: Autofill fields"
         ],
         "summary": "Reset the field layout",
-        "description": "Back to the built-in layout: all fields on, original tabs, keys and labels, no hints, no custom fields.",
+        "description": "Back to the built-in layout (the profile page's tabs, keys, labels and on/off settings), with no hints and no custom fields.",
         "operationId": "reset_field_config_api_admin_profile_fields_reset_post",
         "responses": {
           "200": {

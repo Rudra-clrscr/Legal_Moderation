@@ -166,7 +166,7 @@ Send the layout being edited (same body as PUT; `version` is ignored). Nothing i
 
 ## POST `/api/admin/profile-fields/reset` — Back to built-in
 
-Removes every custom field, instruction, rename and move, and turns all fields back on.
+Back to the built-in layout: the profile page's tabs, keys, labels and on/off settings. Removes every custom field, instruction, rename and move.
 
 **Response:** `200` with the built-in layout (its `version` keeps increasing).
 

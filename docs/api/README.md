@@ -18,8 +18,9 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 |---|---|
 | [Documents](documents.md) | Upload, list, get, delete documents; inspect chunks |
 | [Analysis](analysis.md) | Chat (Q&A), risk analysis, document summary |
+| [**Resume autofill guide**](../resume-autofill.md) | The whole feature on one page: every profile and admin endpoint, the result layout, admin how-tos |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
-| [Admin: autofill fields](admin.md) | Rename, move, turn off and add autofill fields; model instructions |
+| [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
 | [System](system.md) | Health check, engine setting |
 
 ## All endpoints

@@ -643,7 +643,7 @@ async def save_field_config(
     "/admin/profile-fields/reset",
     tags=[_ADMIN_TAG],
     summary="Reset the field layout",
-    description="Back to the built-in layout: all fields on, original tabs, keys and labels, no hints, no custom fields.",
+    description="Back to the built-in layout (the profile page's tabs, keys, labels and on/off settings), with no hints and no custom fields.",
     response_model=ProfileFieldConfig,
 )
 async def reset_field_config(request: Request, c: Container = Depends(get_container)) -> ProfileFieldConfig:
