@@ -3,8 +3,9 @@
 A user uploads a resume, and BONC Astra AI fills in their BONC profile from it. Admins control which fields are filled, what they are called and which tab they appear in, without a code change.
 
 This guide covers every endpoint of the feature:
-- the **profile page**: warm-up, extract, stream, form layout;
-- the **admin panel** (new): load, save, preview and reset the field layout.
+- the **profile page**: one extract endpoint (JSON or streamed, with optional SQL save) and the form layout;
+- the **admin panel** (new): load, save, preview and reset the field layout;
+- the **SQL gateway** (new): the target database schemas the profile can be written to, and a sandbox to test them.
 
 | | |
 |---|---|
@@ -12,8 +13,8 @@ This guide covers every endpoint of the feature:
 | **Sign-in** | Every call needs `Authorization: Bearer <AuthToken>` from a BONC **Admin** or **SuperAdmin** account (see [Sign-in](api/README.md#sign-in)) |
 | **Accepted files** | PDF, Word (`.doc`, `.docx`), or a photo or scan (PNG, JPEG, TIFF, WEBP, BMP). Max 10 MB |
 | **Speed** | About 1.5 minutes per resume. When streaming, the first fields appear after about 10 seconds |
-| **Storage** | Nothing is kept. The resume is deleted as soon as it has been read |
-| **Try it** | Swagger: `/svm/docs`, sections **BONC Profile** and **Admin: Autofill fields** |
+| **Storage** | The resume is deleted as soon as it has been read. The profile is only written to a database when you ask (see [SQL save](#sql-save-and-sandbox)) |
+| **Try it** | Swagger: `/svm/docs`, sections **BONC Profile**, **Admin: Autofill fields** and **Admin: SQL Gateway & Sandbox** |
 
 ---
 
@@ -25,8 +26,9 @@ This guide covers every endpoint of the feature:
 4. [Profile endpoints](#4-profile-endpoints)
 5. [Admin endpoints (new)](#5-admin-endpoints-new)
 6. [Admin how-tos](#6-admin-how-tos)
-7. [What autofill fills](#7-what-autofill-fills)
-8. [Errors](#8-errors)
+7. [SQL gateway endpoints (new)](#7-sql-gateway-endpoints-new)
+8. [What autofill fills](#8-what-autofill-fills)
+9. [Errors](#9-errors)
 
 ---
 
@@ -34,25 +36,28 @@ This guide covers every endpoint of the feature:
 
 | Method | Path | Called by | Purpose |
 |---|---|---|---|
-| POST | `/api/profile/warmup` | Profile page | Load the model before the user uploads |
-| POST | `/api/profile/extract-resume/stream` | Profile page | Resume → profile, fields arrive while the model works (**recommended**) |
-| POST | `/api/profile/extract-resume` | Backend / scripts | Resume → profile, one response at the end |
+| POST | `/api/profile/extract-resume` | Profile page, backend | Resume → profile. Streams with `stream=true`; one JSON response otherwise. Loads the model itself if needed, and can save to SQL |
 | GET | `/api/profile/fields` | Profile page | **New.** The tabs and fields to draw, in order |
 | GET | `/api/admin/profile-fields` | Admin panel | **New.** Load the full field layout, including fields that are off |
 | PUT | `/api/admin/profile-fields` | Admin panel | **New.** Save the field layout |
 | POST | `/api/admin/profile-fields/prompt-preview` | Admin panel | **New.** See what the model will be told, without saving |
 | POST | `/api/admin/profile-fields/reset` | Admin panel | **New.** Go back to the built-in layout |
+| GET | `/api/admin/sql-schemas` | Admin panel | **New.** List the target SQL schemas and whether a database is configured |
+| POST | `/api/admin/sql-schemas/import` | Admin panel | **New.** Add a schema from SQL DDL, a SQL Server column CSV, or JSON |
+| POST | `/api/admin/sql-schemas/{schema_id}/activate` | Admin panel | **New.** Mark a schema as active |
+| DELETE | `/api/admin/sql-schemas/{schema_id}` | Admin panel | **New.** Delete an imported schema |
+| POST | `/api/admin/sql-schemas/preview` | Admin panel | **New.** Show the rows and SQL for a profile, or write them to the sandbox |
+
+`POST /api/profile/warmup` and `POST /api/profile/extract-resume/stream` no longer exist. The extract endpoint warms the model up itself, and streams when asked.
 
 ---
 
 ## 2. Profile page flow
 
-1. When the profile page opens:
-   - call `POST /api/profile/warmup` and don't wait for it;
-   - call `GET /api/profile/fields` and draw the form from it. Cache it, and fetch it again when `version` changes.
-2. When the user picks a resume, call `POST /api/profile/extract-resume/stream`.
+1. When the profile page opens, call `GET /api/profile/fields` and draw the form from it. Cache it, and fetch it again when `version` changes.
+2. When the user picks a resume, call `POST /api/profile/extract-resume?stream=true`. No warm-up call is needed: the server loads the model at startup, and the stream sends a `warming` stage if it was still cold.
 3. Fill the form from each `partial` event, then from the final `result` event.
-4. The user reviews the fields and saves the profile through the normal BONC profile API. This service doesn't save profiles.
+4. The user reviews the fields and saves the profile through the normal BONC profile API. To have this service write the profile straight to the BONC database instead, see [SQL save](#sql-save-and-sandbox).
 
 Because the result follows the same layout as `GET /api/profile/fields`, a form drawn from it keeps working when an admin renames, moves, turns off or adds fields.
 
@@ -60,7 +65,7 @@ Because the result follows the same layout as `GET /api/profile/fields`, a form 
 
 ## 3. The result: tabs and fields
 
-The extract endpoints can return the result in two shapes, chosen with the `layout` query parameter:
+The extract endpoint can return the result in two shapes, chosen with the `layout` query parameter:
 
 | `layout` | Shape | Use it when |
 |---|---|---|
@@ -170,22 +175,9 @@ Every value is optional. Anything the resume doesn't state is `null`, `false` or
 
 ## 4. Profile endpoints
 
-### POST `/api/profile/warmup`: load the model early
+### POST `/api/profile/extract-resume`: resume to profile
 
-Starts loading the model in the background and returns at once. Call it when the profile page opens. Failures are ignored, because the upload loads the model anyway.
-
-- **Request:** no body.
-- **Response:** `202` `{"status": "warming"}`
-
-```bash
-curl -X POST "$BASE/api/profile/warmup" -H "Authorization: Bearer $TOKEN"
-```
-
----
-
-### POST `/api/profile/extract-resume/stream`: resume to profile, streamed
-
-Reads the resume and streams the profile as the model writes it. Use it from the profile page.
+Reads the resume and returns the profile. It loads the model first if it isn't loaded yet. It can stream the profile while the model writes it, and it can write the result to the BONC database.
 
 **Request:** `multipart/form-data`
 
@@ -193,20 +185,32 @@ Reads the resume and streams the profile as the model writes it. Use it from the
 |---|---|---|
 | `file` | yes | The resume |
 | `primary_phone_number` | no | The user's registered phone number. If the resume shows the same number, it isn't repeated as the alternate number |
+| `stream` | no | `true` to stream events (also as the query `?stream=true`, or the header `Accept: text/event-stream`) |
+| `user_id` | no | The user's BONC `UserRowId` (UUID). Needed to save to SQL |
+| `save` | no | `true` to write the profile to the database in `LEGAL_PROFILE_DB_URL`. Left out: saves when `user_id` is sent and a database is configured |
+| `sandbox` | no | `true` to write to the local test database instead (see [SQL save](#sql-save-and-sandbox)) |
+| `schema_id` | no | The SQL schema to map onto. Default: the active schema (`bonc_mssql` until an admin changes it) |
 
-**Query:** `layout=configured` (default) or `layout=canonical` (see [section 3](#3-the-result-tabs-and-fields)).
+**Query:**
+- `layout=configured` (default) or `layout=canonical` (see [section 3](#3-the-result-tabs-and-fields));
+- `stream=true` (see above);
+- `include_sql_preview=true` to add the SQL rows and statements under `_sql`, without writing anything.
 
-**Response:** `200`, `text/event-stream`. File size and type problems come back as normal HTTP errors before the stream starts.
+Problems with the file, its type or the SQL options come back as normal HTTP errors before any work starts.
+
+#### Streamed (`stream=true`): use it from the profile page
+
+**Response:** `200`, `text/event-stream`.
 
 | Event | Data | What to do |
 |---|---|---|
-| `stage` | `{"stage": "reading"}`, then `{"stage": "extracting"}` | Show "Reading resume…", then "Filling in your profile…" |
+| `stage` | `{"stage": "warming"}` (only when the model was cold), `"reading"`, `"extracting"`, then `"saving"` (only when saving) | Show "Starting up…", "Reading resume…", "Filling in your profile…", "Saving…" |
 | `partial` | The profile so far, without `profile_image` (sent many times) | Fill the form from it |
-| `result` | The final profile, with `profile_image` | Done: replace the form values with it |
-| `error` | `{"code": "...", "message": "...", "status": 422}` | Failed. `status` is what the non-streaming call would have returned. Ends the stream |
+| `result` | The final profile, with `profile_image` (and `_sql` when saving or previewing) | Done: replace the form values with it |
+| `error` | `{"code": "...", "message": "...", "status": 422}` | Failed. `status` is what the JSON call would have returned. Ends the stream |
 
 ```bash
-curl -N -X POST "$BASE/api/profile/extract-resume/stream" -H "Authorization: Bearer $TOKEN" \
+curl -N -X POST "$BASE/api/profile/extract-resume?stream=true" -H "Authorization: Bearer $TOKEN" \
   -F "file=@resume.pdf" -F "primary_phone_number=+91 98765 43210"
 ```
 
@@ -216,7 +220,7 @@ The browser's `EventSource` only supports GET, so read the stream with `fetch`:
 async function autofillFromResume(file, token, onPartial) {
   const form = new FormData();
   form.append("file", file);
-  const res = await fetch(`${BASE}/api/profile/extract-resume/stream`, {
+  const res = await fetch(`${BASE}/api/profile/extract-resume?stream=true`, {
     method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form,
   });
   if (!res.ok) throw (await res.json()).error;          // 401, 413, 415, 422 before the stream starts
@@ -239,18 +243,72 @@ async function autofillFromResume(file, token, onPartial) {
 }
 ```
 
----
+#### One response (no `stream`): use it server to server
 
-### POST `/api/profile/extract-resume`: resume to profile, one response
+Returns the finished profile in one JSON response, e.g. for a .NET job. Set the HTTP timeout to at least 3 minutes; the first call after a restart also waits for the model to load.
 
-The same as the stream, but returns the finished profile in one response. Use it server to server, e.g. from .NET. Set the HTTP timeout to at least 3 minutes.
-
-- **Request:** the same as the stream: `file`, optional `primary_phone_number`, optional `layout` query.
-- **Response:** `200` with the profile (see [section 3](#3-the-result-tabs-and-fields)).
+**Response:** `200` with the profile (see [section 3](#3-the-result-tabs-and-fields)), plus `_sql` when saving or previewing.
 
 ```bash
 curl -X POST "$BASE/api/profile/extract-resume?layout=canonical" -H "Authorization: Bearer $TOKEN" \
   -F "file=@resume.pdf"
+```
+
+#### SQL save and sandbox
+
+The profile can be written straight to the BONC SQL Server database, mapped onto its tables by a [SQL schema](#7-sql-gateway-endpoints-new). The built-in schema `bonc_mssql` covers `BoncUser`, `UserAddresses`, `UserSocialLinks`, `UserEducations`, `UserExperiences`, `CareerPreferences`, `CandidateProfiles`, `CandidateSkills`, `CandidateCertifications` and `CandidateLanguages`.
+
+| You send | What happens |
+|---|---|
+| Nothing extra | Nothing is written |
+| `user_id` and a database is configured | Written to the database for that user |
+| `save=true` | Written to the database. Needs `user_id` (`422 USER_ID_REQUIRED` without it). Fails with `503 DB_NOT_CONFIGURED` when `LEGAL_PROFILE_DB_URL` isn't set |
+| `sandbox=true` | Written to a local SQLite test database on the server (`data/sandbox_profile.db`), never to production |
+| `?include_sql_preview=true` | Nothing is written; the rows and SQL that would run are returned |
+
+The database is set on the server with `LEGAL_PROFILE_DB_URL` (`mssql://user:password@host:1433/Database` or `sqlite:///path/to/file.db`); see `deploy/.env.example`.
+
+When SQL is involved, the result has an `_sql` object:
+
+```json
+"_sql": {
+  "schema_id": "bonc_mssql", "schema_name": "BONC Network Staging & Prod (MSSQL)", "dialect": "mssql",
+  "target": "database", "saved": true, "user_id": "11111111-2222-3333-4444-555555555555",
+  "tables": [
+    { "table": "dbo.BoncUser", "operation": "upsert_user", "rows_affected": 1, "rows": [ … ] },
+    { "table": "dbo.UserExperiences", "operation": "replace_children", "rows_affected": 2, "rows": [ … ] }
+  ],
+  "statements": [
+    { "table": "dbo.BoncUser", "operation": "upsert_user",
+      "sql": "UPDATE \"BoncUser\" SET \"FirstName\" = ?, \"LastName\" = ? WHERE \"UserRowId\" = ?;", "params": [ … ] },
+    { "table": "dbo.UserExperiences", "operation": "soft_delete_previous", "sql": "UPDATE \"UserExperiences\" SET \"IsDeleted\" = 1 …", "params": [ … ] },
+    { "table": "dbo.UserExperiences", "operation": "insert", "sql": "INSERT INTO \"UserExperiences\" …", "params": [ … ] }
+  ],
+  "unmapped_profile_fields": [ "profile_image (BoncUser.ProfilePicture expects a stored file URL/path, not raw base64)", "…" ],
+  "warnings": [ "3 extracted profile section(s) have no column in `bonc_mssql` and are returned in JSON only." ],
+  "queried_back": {}
+}
+```
+
+The user's own row (`upsert_user`) is updated. List tables (`replace_children`) have the user's earlier rows soft-deleted and the new ones inserted. The profile photo isn't written: the database expects a stored file's URL.
+
+| Property | Meaning |
+|---|---|
+| `target` | `database`, `sandbox_sqlite` or `preview_only` |
+| `saved` | `true` when rows were written |
+| `tables` | Per table: the operation, rows affected and the rows |
+| `statements` | The SQL with its parameters (values are never put into the SQL text) |
+| `unmapped_profile_fields` | Profile fields the schema has no column for |
+| `queried_back` | Sandbox only: the rows read back after writing |
+
+```bash
+# Save for a user
+curl -X POST "$BASE/api/profile/extract-resume" -H "Authorization: Bearer $TOKEN" \
+  -F "file=@resume.pdf" -F "user_id=11111111-2222-3333-4444-555555555555" -F "save=true"
+
+# Try it in the sandbox, streamed
+curl -N -X POST "$BASE/api/profile/extract-resume?stream=true" -H "Authorization: Bearer $TOKEN" \
+  -F "file=@resume.pdf" -F "sandbox=true"
 ```
 
 ---
@@ -498,11 +556,138 @@ A dropdown needs `options`:
 - Each custom field and instruction adds a little time to every resume. The limit is 30 custom fields.
 - Instructions and custom fields are added to the model's prompt. With none, the prompt is exactly the built-in, tested one.
 - Use `prompt-preview` before saving a big change.
-- The local demo page (`http://localhost:8080/profile.html?tab=admin`, not deployed) has an **Admin** tab built on these endpoints. It has a Tabs panel, field editing, a prompt preview and a **Test with a resume** button.
+- The local demo page (`http://localhost:8080/profile.html?tab=admin`, not deployed) has an **Admin** tab built on these endpoints. It has a Tabs panel, field editing, a prompt preview and a **Test with a resume** button. Its **SQL Sandbox** tab is built on the [SQL gateway endpoints](#7-sql-gateway-endpoints-new).
 
 ---
 
-## 7. What autofill fills
+## 7. SQL gateway endpoints (new)
+
+A **SQL schema** says how the profile maps onto database tables: which table each section goes to, and which profile field fills each column. The extract endpoint uses it to [save the profile](#sql-save-and-sandbox). The built-in `bonc_mssql` schema matches BONC's SQL Server database and can't be changed or deleted. Admins can import others.
+
+### The schema object
+
+```json
+{
+  "id": "bonc_mssql", "name": "BONC Network Staging & Prod (MSSQL)", "dialect": "mssql",
+  "description": "…", "source_format": "preset",
+  "tables": [{
+    "schema_name": "dbo", "table_name": "UserExperiences", "mode": "replace_children",
+    "primary_key": "Id", "user_fk_column": "UserId",
+    "collection_source": "education_and_experience.experience",
+    "soft_delete_column": "IsDeleted", "replace_strategy": "soft_delete",
+    "columns": [
+      { "name": "Id", "data_type": "uniqueidentifier", "nullable": false, "is_primary_key": true, "source": "$uuid" },
+      { "name": "UserId", "data_type": "uniqueidentifier", "nullable": false, "fk_table": "BoncUser", "source": "$user_id" },
+      { "name": "CompanyName", "data_type": "nvarchar", "max_chars": 200, "nullable": false, "source": "company_name", "default_value": "" }
+    ]
+  }],
+  "unmapped_profile_fields": [ "…" ], "unmapped_columns": [], "updated_at": null, "updated_by": null
+}
+```
+
+| Property | Meaning |
+|---|---|
+| `source_format` | `preset` (built in), `ddl`, `csv` or `json` |
+| `tables[].mode` | `upsert_user`: one row per user, updated. `replace_children`: a list (e.g. experience), replaced on each save |
+| `tables[].collection_source` | For lists: the canonical profile path the rows come from |
+| `tables[].replace_strategy` | How earlier rows are replaced: `soft_delete` (sets `soft_delete_column`) or `delete` |
+| `columns[].source` | What fills the column: a canonical profile path, `custom.<id>` for a custom field, or `$user_id`, `$uuid`, `$now`, `$index` |
+| `unmapped_profile_fields` | Profile fields with no column in this schema |
+| `unmapped_columns` | Columns no profile field fills |
+
+---
+
+### GET `/api/admin/sql-schemas`: list schemas
+
+**Response:** `200`
+
+```json
+{ "active_schema_id": "bonc_mssql", "db_configured": false, "schemas": [ { "id": "bonc_mssql", … } ] }
+```
+
+`db_configured` says whether `LEGAL_PROFILE_DB_URL` is set, i.e. whether `save=true` can work.
+
+---
+
+### POST `/api/admin/sql-schemas/import`: add a schema
+
+Reads a schema, maps its columns to profile fields by name, and makes it the [active schema](#post-apiadminsql-schemasschema_idactivate-mark-a-schema-active).
+
+**Request:** `application/json`
+
+| Field | Required | Description |
+|---|---|---|
+| `name` | yes | Display name. Max 120 characters |
+| `content` | yes | The schema text. Max 500,000 characters |
+| `format` | no | `ddl` (default): `CREATE TABLE` statements. `csv`: a SQL Server `sys.columns` export. `json`: a [schema object](#the-schema-object) |
+| `id` | no | Schema ID. Made from `name` when left out. Can't be `bonc_mssql`. An imported schema with the same ID is replaced |
+| `dialect` | no | `mssql` (default) |
+| `sync_custom_fields` | no | `true` to add each column no profile field fills as a [custom autofill field](#6-admin-how-tos), so the model fills it |
+
+**Response:** `200`
+
+```json
+{ "active_schema_id": "hr_db", "schema": { "id": "hr_db", … }, "added_custom_fields": ["custom.notice_days"] }
+```
+
+**Errors:** `422 INVALID_SQL_SCHEMA` (no `CREATE TABLE` found, no columns, a bad identifier, or invalid JSON).
+
+```bash
+curl -X POST "$BASE/api/admin/sql-schemas/import" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "HR DB", "format": "ddl", "content": "CREATE TABLE Candidates (Id uniqueidentifier PRIMARY KEY, UserId uniqueidentifier, FirstName nvarchar(100), NoticeDays int)", "sync_custom_fields": true}'
+```
+
+---
+
+### POST `/api/admin/sql-schemas/{schema_id}/activate`: mark a schema active
+
+**Response:** `200`, the same as the [list](#get-apiadminsql-schemas-list-schemas).
+
+The active schema is the one the extract endpoint and the preview use when no `schema_id` is sent.
+
+**Errors:** `404 SQL_SCHEMA_NOT_FOUND`.
+
+---
+
+### DELETE `/api/admin/sql-schemas/{schema_id}`: delete a schema
+
+Deletes an imported schema. If it was active, `bonc_mssql` becomes active.
+
+**Response:** `200`, the same as the [list](#get-apiadminsql-schemas-list-schemas).
+
+**Errors:** `400 CANNOT_DELETE_PRESET` (for `bonc_mssql`), `404 SQL_SCHEMA_NOT_FOUND`.
+
+---
+
+### POST `/api/admin/sql-schemas/preview`: preview or test in the sandbox
+
+Maps a profile you send onto a schema, without reading a resume. Use it to check a schema before saving real profiles.
+
+**Request:** `application/json`
+
+| Field | Required | Description |
+|---|---|---|
+| `profile` | yes | A profile in the **canonical** shape (e.g. from `extract-resume?layout=canonical`) |
+| `custom` | no | Custom field values, as `{"custom.<id>": value}` |
+| `schema_id` | no | Default: the active schema |
+| `user_id` | no | Default: `00000000-0000-0000-0000-000000000001` |
+| `execute_sandbox` | no | `true` to write the rows to the sandbox database and read them back. `false` (default): only show the SQL |
+| `reset_sandbox` | no | `true` to empty the sandbox tables first |
+
+**Response:** `200` with the same object as [`_sql`](#sql-save-and-sandbox). `target` is `preview_only` or `sandbox_sqlite`.
+
+**Errors:** `404 SQL_SCHEMA_NOT_FOUND`.
+
+```bash
+curl -X POST "$BASE/api/admin/sql-schemas/preview" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"profile": {"basic_details": {"first_name": "Aarav", "last_name": "Mehta"}}, "execute_sandbox": true}'
+```
+
+---
+
+## 8. What autofill fills
 
 | Filled from the resume | Never filled (the user completes them) |
 |---|---|
@@ -524,20 +709,27 @@ Fixed value lists (gender, platforms, employment types, languages, industry clus
 
 ---
 
-## 8. Errors
+## 9. Errors
 
 The service's errors are JSON, as `{"error": {"code": "...", "message": "...", "details": {...}}}`.
 
 | Status | Code | When |
 |---|---|---|
+| 400 | `CANNOT_DELETE_PRESET` | Deleting the built-in `bonc_mssql` schema |
+| 404 | `SQL_SCHEMA_NOT_FOUND` | No SQL schema with that `schema_id` |
 | 409 | `FIELD_CONFIG_CONFLICT` | Saving a layout that someone else changed after you loaded it |
 | 413 | `FILE_TOO_LARGE` | The resume is over 10 MB |
 | 415 | `UNSUPPORTED_FILE_TYPE` | Not a PDF, Word file or image |
 | 422 | `DOCUMENT_UNREADABLE` | The file is empty or can't be read |
 | 422 | `PASSWORD_REQUIRED`, `INVALID_PASSWORD` | The PDF is password-protected |
 | 422 | `INVALID_FIELD_CONFIG` | The layout has problems; see `details.problems` |
+| 422 | `INVALID_SQL_SCHEMA` | An imported SQL schema couldn't be read |
+| 422 | `USER_ID_REQUIRED` | `save=true` with no `user_id`. The signed-in admin's ID is never used in its place |
 | 500 | `GENERATION_FAILED`, `INTERNAL_ERROR` | The model's answer couldn't be read, or an unexpected failure. Try again |
+| 500 | `INVALID_DB_URL`, `UNSUPPORTED_DB_URL`, `DB_DRIVER_MISSING` | The server's `LEGAL_PROFILE_DB_URL` setting is wrong, or `pymssql` isn't installed |
+| 502 | `DB_WRITE_FAILED` | The database rejected the write. Nothing is half-written: the write runs in one transaction |
 | 503 | `MODEL_UNAVAILABLE` | The model isn't loaded yet (e.g. just after a restart). Retry shortly |
+| 503 | `DB_NOT_CONFIGURED` | `save=true` but no database is configured |
 
 Two other error shapes:
 - **Sign-in:** `401` (no token, or an invalid or expired one) and `403` (the account isn't an Admin or SuperAdmin) return `{"detail": "..."}`.

@@ -672,6 +672,7 @@
     <button class="tab" role="tab" data-tab="networking" id="tab-networking" aria-controls="panel-networking">Networking <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="work" id="tab-work" aria-controls="panel-work">Work &amp; Details <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
     <button class="tab" role="tab" data-tab="career" id="tab-career" aria-controls="panel-career">Career Preferences <span class="tab-badge" hidden></span><span class="tab-err" hidden></span></button>
+    <button class="tab tab-admin" role="tab" data-tab="sandbox" id="tab-sandbox" aria-controls="panel-sandbox" title="SQL schema gateway &amp; isolated sandbox testing">🗄 SQL Sandbox</button>
     <button class="tab tab-admin" role="tab" data-tab="admin" id="tab-admin" aria-controls="panel-admin" title="Control which fields autofill fills (admin)">⚙ Admin</button>
   </nav>
 
@@ -682,6 +683,7 @@
     <div role="tabpanel" id="panel-work" aria-labelledby="tab-work" hidden></div>
     <div role="tabpanel" id="panel-career" aria-labelledby="tab-career" hidden></div>
   </form>
+  <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden></div>
   <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden></div>
 </main>
 
@@ -705,9 +707,8 @@
    Config — endpoints are owned by the backend team.
    ====================================================================== */
 const CONFIG = {
-  extractUrl: '/api/profile/extract-resume?layout=canonical', // this form uses the fixed shape; the Admin tab tests the admin layout
-  extractStreamUrl: '/api/profile/extract-resume/stream?layout=canonical', // fills fields as they arrive; null → one-shot
-  warmupUrl: '/api/profile/warmup', // loads the model while the user fills the form; null → off
+  extractUrl: '/api/profile/extract-resume?layout=canonical', // single unified endpoint (warmup + extract + optional save)
+  extractStreamUrl: '/api/profile/extract-resume?layout=canonical&stream=true', // streams stages & partials; null → one-shot JSON
   saveUrl: null,                     // e.g. '/api/profile' (PUT). null → local draft.
   maxResumeMb: 10,
   acceptedExt: ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'webp', 'bmp'],
@@ -1973,20 +1974,29 @@ function markDirty() { dirty = true; updateStatus(); }
 const TAB_ALIASES = { education: 'work', experience: 'work', job: 'work', 'job-profile': 'work', job_profile: 'work', work_details: 'work', details: 'work' };
 function switchTab(tab, { focus = false } = {}) {
   tab = TAB_ALIASES[tab] || tab;
-  if (!TABS[tab] && tab !== 'admin') tab = 'basic';
+  if (!TABS[tab] && tab !== 'admin' && tab !== 'sandbox') tab = 'basic';
   const isAdmin = tab === 'admin';
+  const isSandbox = tab === 'sandbox';
+  const isToolTab = isAdmin || isSandbox;
   const adminBtn = document.getElementById('tab-admin');
   adminBtn.classList.toggle('active', isAdmin);
   adminBtn.setAttribute('aria-selected', isAdmin);
   adminBtn.tabIndex = isAdmin ? 0 : -1;
   document.getElementById('panel-admin').hidden = !isAdmin;
-  document.querySelector('.actions').hidden = isAdmin; // "Save Changes" saves the profile, not the layout
+  const sbBtn = document.getElementById('tab-sandbox');
+  sbBtn.classList.toggle('active', isSandbox);
+  sbBtn.setAttribute('aria-selected', isSandbox);
+  sbBtn.tabIndex = isSandbox ? 0 : -1;
+  document.getElementById('panel-sandbox').hidden = !isSandbox;
+  document.querySelector('.actions').hidden = isToolTab; // "Save Changes" saves the profile, not the layout/sandbox
   if (isAdmin) {
     if (typeof openAdmin === 'function') openAdmin(); else window.__openAdminPending = true;
+  } else if (isSandbox) {
+    if (typeof openSandbox === 'function') openSandbox(); else window.__openSandboxPending = true;
   } else activeTab = tab;
   for (const t of Object.keys(TABS)) {
     const btn = document.getElementById('tab-' + t);
-    const on = t === tab && !isAdmin;
+    const on = t === tab && !isToolTab;
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-selected', on);
     btn.tabIndex = on ? 0 : -1;
@@ -2574,7 +2584,12 @@ function setExtracting() {
   clearInterval(busyTimer);
   busyTimer = setInterval(tick, 1000);
 }
-const STAGE_TEXT = { reading: 'BONC Astra AI is reading your resume…', extracting: 'BONC Astra AI is filling in your details…' };
+const STAGE_TEXT = {
+  warming: 'Warming up BONC Astra AI…',
+  reading: 'BONC Astra AI is reading your resume…',
+  extracting: 'BONC Astra AI is filling in your details…',
+  saving: 'Saving extracted details to SQL…',
+};
 
 /* ---------- Streaming autofill: fields fill in while the model is still writing ----------
    Each partial result is applied to the profile as it was before the upload, so the final
@@ -2873,8 +2888,6 @@ const SAMPLE = {
   renderForms();
   switchTab(new URLSearchParams(location.search).get('tab') || 'basic');
   if (MOCK) renderResult({ kind: 'info', title: 'Mock mode', body: 'Uploads are not sent to the server. Any PDF/DOC/DOCX will autofill with sample data.' });
-  // Load the model now so the first upload does not wait for it (best effort).
-  else if (CONFIG.warmupUrl) fetch(CONFIG.warmupUrl, { method: 'POST' }).catch(() => {});
 })();
 
 // Integration hooks for the backend / host app.
@@ -2896,7 +2909,7 @@ const ADMIN = {
   configUrl: '/api/admin/profile-fields',
   resetUrl: '/api/admin/profile-fields/reset',
   previewUrl: '/api/admin/profile-fields/prompt-preview',
-  testUrl: '/api/profile/extract-resume/stream',
+  testUrl: '/api/profile/extract-resume?stream=true',
 };
 const ADM_TYPES = { text: 'Text', number: 'Number', date: 'Date', boolean: 'Yes / No', select: 'Dropdown', multiselect: 'Multi-select', list: 'List', group_list: 'Repeating group', object: 'Group' };
 const ADM_CUSTOM_TYPES = ['text', 'number', 'date', 'boolean', 'select', 'multiselect', 'list'];
@@ -3347,6 +3360,313 @@ async function admRunTest() {
   });
   window.addEventListener('beforeunload', e => { if (admDirty()) { e.preventDefault(); e.returnValue = ''; } });
   if (window.__openAdminPending) openAdmin();
+})();
+</script>
+<script>
+'use strict';
+/* ======================================================================
+   SQL Gateway & Sandbox tab: external tool & isolated SQL test bench.
+   ====================================================================== */
+const SANDBOX = {
+  listUrl: '/api/admin/sql-schemas',
+  importUrl: '/api/admin/sql-schemas/import',
+  previewUrl: '/api/admin/sql-schemas/preview',
+  extractUrl: '/api/profile/extract-resume?layout=canonical&stream=true',
+};
+const sb = {
+  data: null,
+  selectedId: null,
+  loading: false,
+  error: null,
+  importing: false,
+  importName: '',
+  importFormat: 'ddl',
+  importDialect: 'mssql',
+  importContent: '',
+  syncCustom: true,
+  userId: '11111111-1111-1111-1111-111111111111',
+  running: false,
+  stage: '',
+  result: null,
+};
+
+function sbSelected() {
+  if (!sb.data) return null;
+  return sb.data.schemas.find(s => s.id === (sb.selectedId || sb.data.active_schema_id)) || sb.data.schemas[0] || null;
+}
+
+function openSandbox() { if (!sb.data && !sb.loading) sbLoad(); else renderSandbox(); }
+
+async function sbLoad() {
+  sb.loading = true; sb.error = null; renderSandbox();
+  try {
+    sb.data = await admFetch(SANDBOX.listUrl);
+    if (!sb.selectedId) sb.selectedId = sb.data.active_schema_id;
+  } catch (e) {
+    sb.error = `Could not load SQL schemas: ${e.message}`;
+  } finally {
+    sb.loading = false;
+    renderSandbox();
+  }
+}
+
+async function sbActivate(id) {
+  try {
+    sb.data = await admFetch(`${SANDBOX.listUrl}/${encodeURIComponent(id)}/activate`, { method: 'POST' });
+    sb.selectedId = sb.data.active_schema_id;
+    toast(`Activated schema "${id}".`);
+  } catch (e) { toast(e.message, true); }
+  renderSandbox();
+}
+
+async function sbDelete(id) {
+  if (!confirm(`Delete custom SQL schema "${id}"?`)) return;
+  try {
+    sb.data = await admFetch(`${SANDBOX.listUrl}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    sb.selectedId = sb.data.active_schema_id;
+    toast(`Deleted "${id}".`);
+  } catch (e) { toast(e.message, true); }
+  renderSandbox();
+}
+
+async function sbImport() {
+  const name = sb.importName.trim();
+  const content = sb.importContent.trim();
+  if (!name || !content) { toast('Enter a schema name and SQL DDL / CSV / JSON content.', true); return; }
+  sb.importing = true; renderSandbox();
+  try {
+    const res = await admFetch(SANDBOX.importUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        format: sb.importFormat,
+        dialect: sb.importDialect,
+        content,
+        sync_custom_fields: sb.syncCustom,
+      }),
+    });
+    sb.selectedId = res.schema.id;
+    sb.importName = ''; sb.importContent = '';
+    await sbLoad();
+    if (res.added_custom_fields?.length) {
+      adm.cfg = null;
+      toast(`Imported "${res.schema.name}" and added ${res.added_custom_fields.length} custom field(s) to Autofill.`);
+    } else {
+      toast(`Imported "${res.schema.name}" and set it active.`);
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    sb.importing = false;
+    renderSandbox();
+  }
+}
+
+async function sbPreviewForm(executeSandbox) {
+  const spec = sbSelected();
+  if (!spec) return;
+  sb.running = true; sb.stage = executeSandbox ? 'Writing to SQLite sandbox…' : 'Generating SQL preview…'; sb.error = null; renderSandbox();
+  try {
+    sb.result = await admFetch(SANDBOX.previewUrl, {
+      method: 'POST',
+      body: JSON.stringify({
+        schema_id: spec.id,
+        user_id: sb.userId.trim() || '11111111-1111-1111-1111-111111111111',
+        profile: getData(),
+        custom: {},
+        execute_sandbox: executeSandbox,
+      }),
+    });
+    toast(executeSandbox ? 'Executed against SQLite sandbox DB.' : 'SQL preview generated.');
+  } catch (e) {
+    sb.error = e.message;
+  } finally {
+    sb.running = false; sb.stage = ''; renderSandbox();
+  }
+}
+
+async function sbRunResume() {
+  const file = document.getElementById('sb-resume-file')?.files?.[0];
+  if (!file) { toast('Choose a resume file first.', true); return; }
+  const spec = sbSelected();
+  sb.running = true; sb.stage = 'Uploading resume…'; sb.error = null; sb.result = null; renderSandbox();
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('sandbox', 'true');
+  if (spec) fd.append('schema_id', spec.id);
+  if (sb.userId.trim()) fd.append('user_id', sb.userId.trim());
+  try {
+    const res = await fetch(SANDBOX.extractUrl, { method: 'POST', body: fd });
+    if (!res.ok) {
+      let b = null; try { b = await res.json(); } catch { /* empty */ }
+      throw new Error(b?.error?.message || `HTTP ${res.status}`);
+    }
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        const event = /^event: (.*)$/m.exec(block)?.[1];
+        const data = /^data: (.*)$/m.exec(block)?.[1];
+        if (!event || !data) continue;
+        const payload = JSON.parse(data);
+        if (event === 'stage') sb.stage = STAGE_TEXT[payload.stage] || payload.stage;
+        else if (event === 'result') sb.result = payload._sql || null;
+        else if (event === 'error') throw new Error(payload.message);
+        renderSandbox();
+      }
+    }
+    toast('Resume extracted and saved to SQLite sandbox.');
+  } catch (e) {
+    sb.error = e.message;
+  } finally {
+    sb.running = false; sb.stage = ''; renderSandbox();
+  }
+}
+
+function renderSandbox() {
+  const el = document.getElementById('panel-sandbox');
+  if (!el || el.hidden) return;
+  if (!sb.data) {
+    el.innerHTML = `<section class="card section"><p class="adm-note">${esc(sb.error || 'Loading SQL gateway schemas…')}</p>
+      ${sb.error ? '<button type="button" class="btn btn-outline btn-sm" data-sb="reload" style="margin-top:10px">Try again</button>' : ''}</section>`;
+    return;
+  }
+  const spec = sbSelected();
+  const res = sb.result;
+  el.innerHTML = `
+  <section class="card section adm-head">
+    <div class="section-head">
+      <div>
+        <h3>SQL Schema Gateway &amp; Sandbox</h3>
+        <p>Present this as an external schema-driven tool: test resume extraction against BONC's MSSQL schema or upload any SQL DDL / CSV schema without changing the core model.</p>
+      </div>
+      <div class="adm-toolbar">
+        <span class="adm-badge ${sb.data.db_configured ? 'hinted' : 'custom'}">${sb.data.db_configured ? 'Direct DB Configured' : 'Stateless + Sandbox Mode'}</span>
+        <button type="button" class="btn btn-outline btn-sm" data-sb="reload">Refresh</button>
+      </div>
+    </div>
+    <div class="grid" style="margin-top:12px">
+      <div class="field">
+        <label for="sb-schema-sel">Target SQL Schema</label>
+        <select class="input" id="sb-schema-sel" data-sb-bind="selectedId">
+          ${sb.data.schemas.map(s => `<option value="${esc(s.id)}"${s.id === spec?.id ? ' selected' : ''}>${esc(s.name)} (${esc(s.dialect)})${s.id === sb.data.active_schema_id ? ' ★ active' : ''}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field">
+        <label for="sb-userid">Test User ID (UserRowId UUID)</label>
+        <input class="input adm-mono" id="sb-userid" data-sb-bind="userId" value="${esc(sb.userId)}">
+      </div>
+    </div>
+    <div class="adm-toolbar" style="margin-top:10px">
+      <button type="button" class="btn btn-outline btn-sm" data-sb="activate"${!spec || spec.id === sb.data.active_schema_id ? ' disabled' : ''}>Set as active schema</button>
+      ${spec && spec.id !== 'bonc_mssql' ? `<button type="button" class="btn btn-outline btn-sm" data-sb="delete">Delete schema</button>` : ''}
+    </div>
+    ${sb.error ? `<ul class="adm-problems"><li>${esc(sb.error)}</li></ul>` : ''}
+  </section>
+
+  ${spec ? `<section class="card section">
+    ${sectionHead(spec.name, spec.description || `${spec.tables.length} tables · ${spec.dialect}`)}
+    ${spec.tables.map(t => `<details style="margin-bottom:8px">
+      <summary style="cursor:pointer;font-weight:600;font-size:13px">${esc(t.schema_name)}.${esc(t.table_name)} <span class="adm-badge derived">${esc(t.mode)}</span> <span class="hint">${t.columns.filter(c => c.source).length}/${t.columns.length} mapped</span></summary>
+      <dl class="adm-kv" style="margin-top:8px">${t.columns.map(c => `<dt>${esc(c.name)} <span class="hint">(${esc(c.data_type)}${c.nullable ? '' : ' NOT NULL'})</span></dt><dd><span class="adm-mono">${esc(c.source || (c.default_value != null ? `default: ${JSON.stringify(c.default_value)}` : '— unmapped —'))}</span></dd>`).join('')}</dl>
+    </details>`).join('')}
+    ${spec.unmapped_profile_fields?.length ? `<details style="margin-top:10px"><summary class="hint" style="cursor:pointer">Profile sections with no column in this schema (${spec.unmapped_profile_fields.length})</summary><ul style="margin:8px 0 0 18px;font-size:12px;color:var(--sub)">${spec.unmapped_profile_fields.map(u => `<li>${esc(u)}</li>`).join('')}</ul></details>` : ''}
+  </section>` : ''}
+
+  <section class="card section">
+    ${sectionHead('Run Sandbox Test', 'Test either the current form data or a fresh resume upload against the isolated local SQLite sandbox DB.')}
+    <div class="adm-toolbar">
+      <input type="file" id="sb-resume-file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" aria-label="Resume for sandbox">
+      <button type="button" class="btn btn-primary btn-sm" data-sb="run-resume"${sb.running ? ' disabled' : ''}>${sb.running ? 'Working…' : 'Extract Resume → Sandbox SQL'}</button>
+      <button type="button" class="btn btn-outline btn-sm" data-sb="run-form"${sb.running ? ' disabled' : ''}>Write Current Form → Sandbox SQL</button>
+      <button type="button" class="btn btn-outline btn-sm" data-sb="preview-form"${sb.running ? ' disabled' : ''}>Preview SQL Only</button>
+    </div>
+    ${sb.running && sb.stage ? `<p class="adm-note">${esc(sb.stage)}</p>` : ''}
+    ${res ? `<div style="margin-top:14px">
+      <div class="adm-meta">
+        <span>Target: <strong>${esc(res.target)}</strong> (${esc(res.dialect)})</span>
+        <span>Schema: <strong>${esc(res.schema_id)}</strong></span>
+        <span>Saved: <strong>${res.saved ? 'Yes' : 'Preview only'}</strong></span>
+      </div>
+      ${res.warnings?.length ? `<p class="adm-note">${res.warnings.map(esc).join(' · ')}</p>` : ''}
+      <details open style="margin-top:10px"><summary style="cursor:pointer;font-weight:600;font-size:13px">Parameterized SQL Statements (${res.statements.length})</summary>
+        <pre class="adm-pre">${esc(res.statements.map(s => `-- ${s.table} (${s.operation})\n${s.sql}\n-- params: ${JSON.stringify(s.params)}`).join('\n\n'))}</pre>
+      </details>
+      ${res.queried_back && Object.keys(res.queried_back).length ? `<details open style="margin-top:10px"><summary style="cursor:pointer;font-weight:600;font-size:13px">Rows Queried Back From SQLite Sandbox</summary>
+        <pre class="adm-pre">${esc(JSON.stringify(res.queried_back, null, 2))}</pre>
+      </details>` : ''}
+    </div>` : ''}
+  </section>
+
+  <section class="card section">
+    ${sectionHead('Upload / Import Custom SQL Schema', 'Paste SQL CREATE TABLE DDL or a SQL Server sys.columns CSV export. Unmapped columns can auto-create custom autofill fields.')}
+    <div class="grid">
+      <div class="field"><label for="sb-imp-name">Schema Name</label><input class="input" id="sb-imp-name" data-sb-bind="importName" value="${esc(sb.importName)}" placeholder="e.g. Candidate Portal Postgres"></div>
+      <div class="field"><label for="sb-imp-fmt">Format</label><select class="input" id="sb-imp-fmt" data-sb-bind="importFormat">
+        <option value="ddl"${sb.importFormat === 'ddl' ? ' selected' : ''}>SQL DDL (CREATE TABLE ...)</option>
+        <option value="csv"${sb.importFormat === 'csv' ? ' selected' : ''}>SQL Server sys.columns CSV</option>
+        <option value="json"${sb.importFormat === 'json' ? ' selected' : ''}>Gateway JSON</option>
+      </select></div>
+      <div class="field"><label for="sb-imp-dial">Dialect</label><select class="input" id="sb-imp-dial" data-sb-bind="importDialect">
+        <option value="mssql"${sb.importDialect === 'mssql' ? ' selected' : ''}>SQL Server (MSSQL)</option>
+        <option value="postgres"${sb.importDialect === 'postgres' ? ' selected' : ''}>PostgreSQL</option>
+        <option value="mysql"${sb.importDialect === 'mysql' ? ' selected' : ''}>MySQL</option>
+        <option value="sqlite"${sb.importDialect === 'sqlite' ? ' selected' : ''}>SQLite</option>
+      </select></div>
+      <div class="field"><label for="sb-imp-file">Or load from file (.sql / .csv / .json)</label><input type="file" id="sb-imp-file" accept=".sql,.csv,.json,.txt"></div>
+      <div class="field span-2"><label for="sb-imp-body">Schema Content</label><textarea class="input adm-mono" id="sb-imp-body" data-sb-bind="importContent" rows="6" placeholder="CREATE TABLE Candidates (UserId UNIQUEIDENTIFIER PRIMARY KEY, FirstName NVARCHAR(100), CurrentCompany NVARCHAR(200), ExpectedSalary DECIMAL(10,2));">${esc(sb.importContent)}</textarea></div>
+      <label class="check span-2"><input type="checkbox" data-sb-bind="syncCustom"${sb.syncCustom ? ' checked' : ''}><span>Automatically add unmapped SQL columns as Custom Autofill Fields (model extracts them without retraining)</span></label>
+    </div>
+    <div class="adm-toolbar" style="margin-top:12px">
+      <button type="button" class="btn btn-primary btn-sm" data-sb="import"${sb.importing ? ' disabled' : ''}>${sb.importing ? 'Importing…' : 'Import & Activate Schema'}</button>
+    </div>
+  </section>`;
+}
+
+(function initSandbox() {
+  const panel = document.getElementById('panel-sandbox');
+  if (!panel) return;
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('[data-sb]');
+    if (!b || b.disabled) return;
+    switch (b.dataset.sb) {
+      case 'reload': sbLoad(); break;
+      case 'activate': if (sbSelected()) sbActivate(sbSelected().id); break;
+      case 'delete': if (sbSelected()) sbDelete(sbSelected().id); break;
+      case 'import': sbImport(); break;
+      case 'run-resume': sbRunResume(); break;
+      case 'run-form': sbPreviewForm(true); break;
+      case 'preview-form': sbPreviewForm(false); break;
+    }
+  });
+  panel.addEventListener('input', e => {
+    const k = e.target.dataset.sbBind;
+    if (!k) return;
+    sb[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  });
+  panel.addEventListener('change', async e => {
+    if (e.target.id === 'sb-imp-file' && e.target.files?.[0]) {
+      const f = e.target.files[0];
+      sb.importContent = await f.text();
+      if (!sb.importName) sb.importName = f.name.replace(/\.[^.]+$/, '');
+      if (f.name.endsWith('.csv')) sb.importFormat = 'csv';
+      else if (f.name.endsWith('.json')) sb.importFormat = 'json';
+      else sb.importFormat = 'ddl';
+      renderSandbox();
+      return;
+    }
+    const k = e.target.dataset.sbBind;
+    if (k === 'selectedId') { sb.selectedId = e.target.value; sb.result = null; renderSandbox(); }
+    else if (k === 'importFormat' || k === 'importDialect' || k === 'syncCustom') {
+      sb[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+    }
+  });
+  if (window.__openSandboxPending) openSandbox();
 })();
 </script>
 </body>

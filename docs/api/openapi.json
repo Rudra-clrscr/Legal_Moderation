@@ -754,40 +754,13 @@
         }
       }
     },
-    "/api/profile/warmup": {
-      "post": {
-        "tags": [
-          "BONC Profile"
-        ],
-        "summary": "Warm up profile extraction model",
-        "description": "Called when the profile page opens so **BONC Astra AI** is loaded before a resume is uploaded.",
-        "operationId": "warm_up_profile_model_api_profile_warmup_post",
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WarmupResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BONC admin token": []
-          }
-        ]
-      }
-    },
     "/api/profile/extract-resume": {
       "post": {
         "tags": [
           "BONC Profile"
         ],
-        "summary": "Extract BONC profile from resume (JSON)",
-        "description": "Parses an uploaded resume (PDF, `.doc`/`.docx`, or image), applies deterministic text-grounding corrections, extracts any embedded portrait photo, and returns a validated `BONCProfileExtraction` JSON payload.\n\n`primary_phone_number` (optional) is the user's registered number; an alternate number on the resume that matches it is omitted.",
+        "summary": "Warm up, extract BONC profile from resume, and optionally save to SQL (JSON or SSE)",
+        "description": "Single unified endpoint for resume autofill. Automatically warms up **BONC Astra AI** if needed, parses the uploaded resume (PDF, `.doc`/`.docx`, or image), applies deterministic text-grounding corrections, extracts any embedded portrait photo, optionally saves directly to the configured SQL database (or local sandbox), and returns the profile.\n\n- **JSON mode (default):** returns `BONCProfileExtraction` (shaped by `layout`).\n- **Streaming mode (`stream=true` or `Accept: text/event-stream`):** streams SSE events: `stage` (`warming` | `reading` | `extracting` | `saving`), `partial`, `result`, and `error`.\n- **Database persistence:** pass `user_id` (BONC `UserRowId`) with `save=true` (or automatic when `LEGAL_PROFILE_DB_URL` is configured), or pass `sandbox=true` to test against the isolated SQLite sandbox.",
         "operationId": "extract_resume_api_profile_extract_resume_post",
         "security": [
           {
@@ -795,6 +768,36 @@
           }
         ],
         "parameters": [
+          {
+            "name": "stream",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Stream SSE events when true (can also be requested via `Accept: text/event-stream`).",
+              "title": "Stream"
+            },
+            "description": "Stream SSE events when true (can also be requested via `Accept: text/event-stream`)."
+          },
+          {
+            "name": "include_sql_preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Attach mapped SQL table rows and parameterized statements under `_sql` in the result.",
+              "default": false,
+              "title": "Include Sql Preview"
+            },
+            "description": "Attach mapped SQL table rows and parameterized statements under `_sql` in the result."
+          },
           {
             "name": "layout",
             "in": "query",
@@ -824,12 +827,18 @@
         },
         "responses": {
           "200": {
-            "description": "The profile, grouped by the field layout's tabs (see `GET /api/profile/fields`): by default Basic Details, Networking, Work & Details and Career Preferences. With `layout=canonical` it has exactly this shape.",
+            "description": "Extracted BONC profile (JSON) or live SSE progress & result stream (`text/event-stream`).",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BONCProfileExtraction"
                 }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "event: stage\ndata: {\"stage\": \"reading\"}\n\nevent: stage\ndata: {\"stage\": \"extracting\"}\n\nevent: partial\ndata: {\"basic_details\": {\"first_name\": \"Aarav\"}}\n\nevent: result\ndata: {\"basic_details\": {\"first_name\": \"Aarav\", \"last_name\": \"Mehta\"}}\n\n"
               }
             }
           },
@@ -854,7 +863,7 @@
             }
           },
           "422": {
-            "description": "Resume could not be read or decrypted (`DOCUMENT_UNREADABLE`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`).",
+            "description": "Resume could not be read/decrypted or required `user_id` missing (`DOCUMENT_UNREADABLE`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`, `USER_ID_REQUIRED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -873,8 +882,8 @@
               }
             }
           },
-          "503": {
-            "description": "LLM model is unavailable (`MODEL_UNAVAILABLE`).",
+          "502": {
+            "description": "Database write failed (`DB_WRITE_FAILED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -882,77 +891,11 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/api/profile/extract-resume/stream": {
-      "post": {
-        "tags": [
-          "BONC Profile"
-        ],
-        "summary": "Extract BONC profile from resume (SSE)",
-        "description": "Streams resume extraction progress and partial `BONCProfileExtraction` snapshots via Server-Sent Events (`text/event-stream`).\n\n**SSE events:**\n- `stage`: `{\"stage\": \"reading\" | \"extracting\"}`\n- `partial`: the profile so far, without `profile_image`, while the model is generating\n- `result`: the full profile (identical to `POST /api/profile/extract-resume`)\n- `error`: `{\"code\", \"message\", \"status\"}`\n\n`primary_phone_number` works the same as in `/api/profile/extract-resume`.",
-        "operationId": "extract_resume_stream_api_profile_extract_resume_stream_post",
-        "security": [
-          {
-            "BONC admin token": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "layout",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "enum": [
-                "configured",
-                "canonical"
-              ],
-              "type": "string",
-              "description": "`configured` (default): grouped by the admin's tabs and keys, with custom fields (see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, `work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields.",
-              "default": "configured",
-              "title": "Layout"
-            },
-            "description": "`configured` (default): grouped by the admin's tabs and keys, with custom fields (see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, `work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields."
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_extract_resume_stream_api_profile_extract_resume_stream_post"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Server-Sent Events stream for live resume profile extraction.",
-            "content": {
-              "text/event-stream": {
-                "schema": {
-                  "type": "string"
-                },
-                "example": "event: stage\ndata: {\"stage\": \"reading\"}\n\nevent: stage\ndata: {\"stage\": \"extracting\"}\n\nevent: partial\ndata: {\"basic_details\": {\"first_name\": \"Aarav\"}}\n\nevent: result\ndata: {\"basic_details\": {\"first_name\": \"Aarav\", \"last_name\": \"Mehta\"}}\n\n"
-              }
-            }
           },
-          "413": {
-            "description": "Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`).",
+          "503": {
+            "description": "LLM model or target database is unavailable (`MODEL_UNAVAILABLE`, `DB_NOT_CONFIGURED`).",
             "content": {
-              "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Empty resume upload (`DOCUMENT_UNREADABLE`).",
-            "content": {
-              "text/event-stream": {
+              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -1133,6 +1076,261 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/sql-schemas": {
+      "get": {
+        "tags": [
+          "Admin: SQL Gateway & Sandbox"
+        ],
+        "summary": "List target SQL schemas",
+        "description": "Lists the built-in BONC SQL Server preset (`bonc_mssql`) plus any custom uploaded SQL schemas, and reports whether direct DB persistence (`LEGAL_PROFILE_DB_URL`) is configured.",
+        "operationId": "list_sql_schemas_api_admin_sql_schemas_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlSchemasListResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/sql-schemas/import": {
+      "post": {
+        "tags": [
+          "Admin: SQL Gateway & Sandbox"
+        ],
+        "summary": "Import a target SQL schema (DDL, CSV, or JSON)",
+        "description": "Parses SQL `CREATE TABLE` DDL, a SQL Server `sys.columns` CSV export, or a JSON schema specification, auto-maps columns to `BONCProfileExtraction` fields, and sets it as the active schema. When `sync_custom_fields=true`, unmapped SQL columns are added as custom autofill fields automatically.",
+        "operationId": "import_sql_schema_api_admin_sql_schemas_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlSchemaImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlSchemaImportResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid SQL schema (`INVALID_SQL_SCHEMA`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/sql-schemas/{schema_id}/activate": {
+      "post": {
+        "tags": [
+          "Admin: SQL Gateway & Sandbox"
+        ],
+        "summary": "Activate a target SQL schema",
+        "operationId": "activate_sql_schema_api_admin_sql_schemas__schema_id__activate_post",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schema_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Schema Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlSchemasListResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SQL schema not found (`SQL_SCHEMA_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/sql-schemas/{schema_id}": {
+      "delete": {
+        "tags": [
+          "Admin: SQL Gateway & Sandbox"
+        ],
+        "summary": "Delete a custom SQL schema",
+        "operationId": "delete_sql_schema_api_admin_sql_schemas__schema_id__delete",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schema_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Schema Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlSchemasListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Cannot delete the built-in preset (`CANNOT_DELETE_PRESET`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SQL schema not found (`SQL_SCHEMA_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/sql-schemas/preview": {
+      "post": {
+        "tags": [
+          "Admin: SQL Gateway & Sandbox"
+        ],
+        "summary": "Preview SQL mapping or run in isolated SQLite sandbox",
+        "description": "Maps a canonical `BONCProfileExtraction` payload onto `schema_id` and returns table rows + parameterized SQL statements. Set `execute_sandbox=true` to write to the local SQLite sandbox DB and read rows back.",
+        "operationId": "preview_sql_mapping_api_admin_sql_schemas_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlExecutionResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "SQL schema not found (`SQL_SCHEMA_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1446,23 +1644,8 @@
             ],
             "title": "Primary Phone Number",
             "description": "Optional registered primary phone number used to suppress duplicate alternate phone numbers."
-          }
-        },
-        "type": "object",
-        "required": [
-          "file"
-        ],
-        "title": "Body_extract_resume_api_profile_extract_resume_post"
-      },
-      "Body_extract_resume_stream_api_profile_extract_resume_stream_post": {
-        "properties": {
-          "file": {
-            "type": "string",
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "description": "Resume file (PDF, Word `.doc`/`.docx`, or image)."
           },
-          "primary_phone_number": {
+          "user_id": {
             "anyOf": [
               {
                 "type": "string"
@@ -1471,15 +1654,57 @@
                 "type": "null"
               }
             ],
-            "title": "Primary Phone Number",
-            "description": "Optional registered primary phone number used to suppress duplicate alternate phone numbers."
+            "title": "User Id",
+            "description": "Optional BONC UserRowId (UUID) to write mapped rows directly to SQL."
+          },
+          "save": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Save",
+            "description": "Write mapped profile rows to the configured SQL database. Defaults to true when `user_id` is provided and `LEGAL_PROFILE_DB_URL` is set."
+          },
+          "sandbox": {
+            "type": "boolean",
+            "title": "Sandbox",
+            "description": "Run SQL mapping against the isolated local SQLite sandbox DB instead of production.",
+            "default": false
+          },
+          "schema_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Id",
+            "description": "Target SQL schema ID (defaults to active schema, e.g. `bonc_mssql`)."
+          },
+          "stream": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream",
+            "description": "Stream SSE events instead of waiting for a single JSON response."
           }
         },
         "type": "object",
         "required": [
           "file"
         ],
-        "title": "Body_extract_resume_stream_api_profile_extract_resume_stream_post"
+        "title": "Body_extract_resume_api_profile_extract_resume_post"
       },
       "Body_upload_document_api_documents_post": {
         "properties": {
@@ -3469,6 +3694,518 @@
         ],
         "title": "SocialLink"
       },
+      "SqlColumnSpec": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "data_type": {
+            "type": "string",
+            "title": "Data Type",
+            "default": "nvarchar"
+          },
+          "max_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Chars"
+          },
+          "nullable": {
+            "type": "boolean",
+            "title": "Nullable",
+            "default": true
+          },
+          "is_identity": {
+            "type": "boolean",
+            "title": "Is Identity",
+            "default": false
+          },
+          "is_primary_key": {
+            "type": "boolean",
+            "title": "Is Primary Key",
+            "default": false
+          },
+          "fk_table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fk Table"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "default_value": {
+            "title": "Default Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "SqlColumnSpec"
+      },
+      "SqlExecutionResult": {
+        "properties": {
+          "schema_id": {
+            "type": "string",
+            "title": "Schema Id"
+          },
+          "schema_name": {
+            "type": "string",
+            "title": "Schema Name"
+          },
+          "dialect": {
+            "type": "string",
+            "title": "Dialect"
+          },
+          "target": {
+            "type": "string",
+            "enum": [
+              "sandbox_sqlite",
+              "database",
+              "preview_only"
+            ],
+            "title": "Target"
+          },
+          "saved": {
+            "type": "boolean",
+            "title": "Saved",
+            "default": false
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/TableWriteSummary"
+            },
+            "type": "array",
+            "title": "Tables"
+          },
+          "statements": {
+            "items": {
+              "$ref": "#/components/schemas/SqlStatementPreview"
+            },
+            "type": "array",
+            "title": "Statements"
+          },
+          "unmapped_profile_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unmapped Profile Fields"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "queried_back": {
+            "additionalProperties": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Queried Back"
+          }
+        },
+        "type": "object",
+        "required": [
+          "schema_id",
+          "schema_name",
+          "dialect",
+          "target"
+        ],
+        "title": "SqlExecutionResult"
+      },
+      "SqlPreviewRequest": {
+        "properties": {
+          "schema_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Id"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "profile": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Profile"
+          },
+          "custom": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Custom"
+          },
+          "execute_sandbox": {
+            "type": "boolean",
+            "title": "Execute Sandbox",
+            "default": false
+          },
+          "reset_sandbox": {
+            "type": "boolean",
+            "title": "Reset Sandbox",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SqlPreviewRequest"
+      },
+      "SqlSchemaImportRequest": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "dialect": {
+            "type": "string",
+            "enum": [
+              "mssql",
+              "sqlite",
+              "postgres",
+              "mysql"
+            ],
+            "title": "Dialect",
+            "default": "mssql"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "ddl",
+              "csv",
+              "json"
+            ],
+            "title": "Format",
+            "default": "ddl"
+          },
+          "content": {
+            "type": "string",
+            "maxLength": 500000,
+            "minLength": 1,
+            "title": "Content"
+          },
+          "sync_custom_fields": {
+            "type": "boolean",
+            "title": "Sync Custom Fields",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "content"
+        ],
+        "title": "SqlSchemaImportRequest"
+      },
+      "SqlSchemaImportResponse": {
+        "properties": {
+          "active_schema_id": {
+            "type": "string",
+            "title": "Active Schema Id"
+          },
+          "schema": {
+            "$ref": "#/components/schemas/SqlSchemaSpec"
+          },
+          "added_custom_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added Custom Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active_schema_id",
+          "schema"
+        ],
+        "title": "SqlSchemaImportResponse"
+      },
+      "SqlSchemaSpec": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "dialect": {
+            "type": "string",
+            "enum": [
+              "mssql",
+              "sqlite",
+              "postgres",
+              "mysql"
+            ],
+            "title": "Dialect",
+            "default": "mssql"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "source_format": {
+            "type": "string",
+            "enum": [
+              "preset",
+              "ddl",
+              "csv",
+              "json"
+            ],
+            "title": "Source Format",
+            "default": "json"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/SqlTableSpec"
+            },
+            "type": "array",
+            "title": "Tables"
+          },
+          "unmapped_profile_fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unmapped Profile Fields"
+          },
+          "unmapped_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unmapped Columns"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SqlSchemaSpec"
+      },
+      "SqlSchemasListResponse": {
+        "properties": {
+          "active_schema_id": {
+            "type": "string",
+            "title": "Active Schema Id"
+          },
+          "db_configured": {
+            "type": "boolean",
+            "title": "Db Configured"
+          },
+          "schemas": {
+            "items": {
+              "$ref": "#/components/schemas/SqlSchemaSpec"
+            },
+            "type": "array",
+            "title": "Schemas"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active_schema_id",
+          "db_configured",
+          "schemas"
+        ],
+        "title": "SqlSchemasListResponse"
+      },
+      "SqlStatementPreview": {
+        "properties": {
+          "table": {
+            "type": "string",
+            "title": "Table"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "sql": {
+            "type": "string",
+            "title": "Sql"
+          },
+          "params": {
+            "items": {},
+            "type": "array",
+            "title": "Params"
+          }
+        },
+        "type": "object",
+        "required": [
+          "table",
+          "operation",
+          "sql"
+        ],
+        "title": "SqlStatementPreview"
+      },
+      "SqlTableSpec": {
+        "properties": {
+          "schema_name": {
+            "type": "string",
+            "title": "Schema Name",
+            "default": "dbo"
+          },
+          "table_name": {
+            "type": "string",
+            "title": "Table Name"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "upsert_user",
+              "replace_children",
+              "insert_rows"
+            ],
+            "title": "Mode",
+            "default": "upsert_user"
+          },
+          "primary_key": {
+            "type": "string",
+            "title": "Primary Key",
+            "default": "Id"
+          },
+          "user_fk_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Fk Column"
+          },
+          "collection_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Source"
+          },
+          "soft_delete_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soft Delete Column"
+          },
+          "replace_strategy": {
+            "type": "string",
+            "enum": [
+              "soft_delete",
+              "delete"
+            ],
+            "title": "Replace Strategy",
+            "default": "delete"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/SqlColumnSpec"
+            },
+            "type": "array",
+            "title": "Columns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "table_name"
+        ],
+        "title": "SqlTableSpec"
+      },
       "SubField": {
         "properties": {
           "name": {
@@ -3645,6 +4382,37 @@
         ],
         "title": "TabDef"
       },
+      "TableWriteSummary": {
+        "properties": {
+          "table": {
+            "type": "string",
+            "title": "Table"
+          },
+          "operation": {
+            "type": "string",
+            "title": "Operation"
+          },
+          "rows_affected": {
+            "type": "integer",
+            "title": "Rows Affected",
+            "default": 0
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "table",
+          "operation"
+        ],
+        "title": "TableWriteSummary"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -3684,22 +4452,6 @@
           "type"
         ],
         "title": "ValidationError"
-      },
-      "WarmupResponse": {
-        "properties": {
-          "status": {
-            "type": "string",
-            "title": "Status",
-            "examples": [
-              "warming"
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "status"
-        ],
-        "title": "WarmupResponse"
       }
     },
     "securitySchemes": {
@@ -3729,11 +4481,15 @@
     },
     {
       "name": "BONC Profile",
-      "description": "Warm up the extractor, parse resumes into the BONC profile, and get the form layout the result follows."
+      "description": "Single unified endpoint for resume parsing, model warmup, live SSE streaming, SQL persistence, and form layout."
     },
     {
       "name": "Admin: Autofill fields",
       "description": "Control resume autofill without a code change: rename fields, move them between tabs, turn them off, give the model extra instructions, and add new fields the model fills."
+    },
+    {
+      "name": "Admin: SQL Gateway & Sandbox",
+      "description": "Manage target SQL schemas (including the pre-loaded BONC MSSQL preset), import SQL DDL / CSV schemas, and test SQL mapping in an isolated sandbox database."
     }
   ],
   "servers": [

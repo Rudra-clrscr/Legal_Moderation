@@ -62,7 +62,8 @@ def test_api_needs_a_verified_admin_token(server_env):
     assert client.get("/api/documents", headers=bearer("expired")).status_code == 401
     assert client.get("/api/documents", headers=bearer("user-token")).status_code == 403
     assert client.get("/api/documents", headers=bearer("verifier-down")).status_code == 503  # fails closed
-    assert client.post("/api/profile/warmup").status_code == 401
+    assert client.post("/api/profile/extract-resume").status_code == 401
+    assert client.get("/api/admin/sql-schemas").status_code == 401
     assert client.get("/api/documents", headers=bearer("admin-token")).status_code == 200
     assert "admin-token" in verifier.tokens
 

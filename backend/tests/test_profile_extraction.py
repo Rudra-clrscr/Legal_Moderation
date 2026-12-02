@@ -808,7 +808,7 @@ def test_extract_resume_stream_sends_partials_then_the_same_result(tmp_path, mon
     container = build_test_container(tmp_path, llm=StubLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2)))
     client = TestClient(create_app(container=container)).__enter__()
     files = {"file": ("aarav_resume.pdf", resume_pdf, "application/pdf")}
-    res = client.post("/api/profile/extract-resume/stream?layout=canonical", files=files)
+    res = client.post("/api/profile/extract-resume?layout=canonical&stream=true", files=files)
     assert res.status_code == 200 and res.headers["content-type"].startswith("text/event-stream")
     events = _sse_events(res.text)
     kinds = [k for k, _ in events]
@@ -822,6 +822,27 @@ def test_extract_resume_stream_sends_partials_then_the_same_result(tmp_path, mon
     final = events[-1][1]
     assert final == client.post("/api/profile/extract-resume?layout=canonical", files=files).json()
     assert list(container.settings.tmp_dir.iterdir()) == []
+
+
+def test_extract_resume_auto_warms_when_model_is_cold(tmp_path):
+    class ColdLLM(StubLLM):
+        status = {"state": "not_loaded", "error": None, "model_path": "stub"}
+
+        async def ensure_ready(self) -> None:
+            self.status = {"state": "ready", "error": None, "model_path": "stub"}
+
+    resume_pdf = make_text_pdf(RESUME_PAGES)
+    container = build_test_container(tmp_path, llm=ColdLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2)))
+    client = TestClient(create_app(container=container)).__enter__()
+    res = client.post(
+        "/api/profile/extract-resume?layout=canonical",
+        files={"file": ("aarav_resume.pdf", resume_pdf, "application/pdf")},
+        headers={"Accept": "text/event-stream"},
+    )
+    events = _sse_events(res.text)
+    stages = [d["stage"] for k, d in events if k == "stage"]
+    assert stages == ["warming", "reading", "extracting"]
+    assert events[-1][0] == "result"
 
 
 def test_extract_resume_skips_alternate_phone_equal_to_primary(tmp_path):
@@ -839,7 +860,7 @@ def test_extract_resume_skips_alternate_phone_equal_to_primary(tmp_path):
     other = {"primary_phone_number": "+91 91234 56789"}
     assert alternate(client.post("/api/profile/extract-resume", files=files, data=other)) == "+91 98765 43210"
 
-    res = client.post("/api/profile/extract-resume/stream", files=files, data=same)
+    res = client.post("/api/profile/extract-resume?stream=true", files=files, data=same)
     events = _sse_events(res.text)
     assert events[-1][0] == "result"
     assert all(d["basic_details"]["alternate_phone_number"] is None for k, d in events if k in {"partial", "result"})
@@ -848,12 +869,12 @@ def test_extract_resume_skips_alternate_phone_equal_to_primary(tmp_path):
 def test_extract_resume_stream_reports_errors_as_events(tmp_path):
     container = build_test_container(tmp_path, llm=UnavailableLLM(reply="{}"))
     with TestClient(create_app(container=container)) as client:
-        res = client.post("/api/profile/extract-resume/stream", files={"file": ("r.pdf", make_text_pdf(RESUME_PAGES), "application/pdf")})
+        res = client.post("/api/profile/extract-resume?stream=true", files={"file": ("r.pdf", make_text_pdf(RESUME_PAGES), "application/pdf")})
     events = _sse_events(res.text)
     assert events[-1][0] == "error" and events[-1][1]["status"] == 503
     # Upload problems are still plain HTTP errors, before any stream starts.
     with TestClient(create_app(container=build_test_container(tmp_path))) as client:
-        empty = client.post("/api/profile/extract-resume/stream", files={"file": ("r.pdf", b"", "application/pdf")})
+        empty = client.post("/api/profile/extract-resume?stream=true", files={"file": ("r.pdf", b"", "application/pdf")})
     assert empty.status_code == 422
 
 

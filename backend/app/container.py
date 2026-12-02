@@ -13,6 +13,7 @@ from app.services.ingestion_service import IngestionService
 from app.services.llm_generator import LLMGenerator
 from app.services.profile_extractor import ProfileExtractionService
 from app.services.profile_fields import ProfileFieldStore
+from app.services.sql_gateway import ProfileDbWriter, SqliteSandboxRunner, SqlSchemaStore
 from app.services.summarizer import DocumentSummarizer, SummaryJobManager
 from app.services.vector_store import Embedder, VectorStore
 
@@ -29,6 +30,9 @@ class Container:
     summaries: SummaryJobManager
     profile_extractor: ProfileExtractionService | None = None
     profile_fields: ProfileFieldStore | None = None  # admin layout of the autofill fields
+    sql_schemas: SqlSchemaStore | None = None
+    sandbox_runner: SqliteSandboxRunner | None = None
+    profile_db_writer: ProfileDbWriter | None = None
 
 
 def build_container(settings: Settings) -> Container:
@@ -58,4 +62,7 @@ def build_container(settings: Settings) -> Container:
         summaries=SummaryJobManager(DocumentSummarizer(vector_store, llm, settings), registry),
         profile_extractor=profile_extractor,
         profile_fields=ProfileFieldStore(settings.profile_fields_file),
+        sql_schemas=SqlSchemaStore(settings.sql_schemas_file),
+        sandbox_runner=SqliteSandboxRunner(settings.sandbox_db_file),
+        profile_db_writer=ProfileDbWriter(settings),
     )

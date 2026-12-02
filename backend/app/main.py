@@ -52,18 +52,23 @@ _OPENAPI_TAGS = [
     },
     {
         "name": "BONC Profile",
-        "description": "Warm up the extractor, parse resumes into the BONC profile, and get the form layout the result follows.",
+        "description": "Single unified endpoint for resume parsing, model warmup, live SSE streaming, SQL persistence, and form layout.",
     },
     {
         "name": "Admin: Autofill fields",
         "description": "Control resume autofill without a code change: rename fields, move them between tabs, turn them off, "
         "give the model extra instructions, and add new fields the model fills.",
     },
+    {
+        "name": "Admin: SQL Gateway & Sandbox",
+        "description": "Manage target SQL schemas (including the pre-loaded BONC MSSQL preset), import SQL DDL / CSV schemas, "
+        "and test SQL mapping in an isolated sandbox database.",
+    },
 ]
 
 
 async def _warm_up(container: Container) -> None:
-    """Load the LLM and embedding model in the background so the first request is fast."""
+    """Load the LLM, embedding model, and profile prompt cache in the background so the first request is fast."""
     try:
         await asyncio.to_thread(container.vector_store.embedder.warm_up)
     except Exception:
@@ -72,6 +77,13 @@ async def _warm_up(container: Container) -> None:
         await asyncio.to_thread(container.llm.load)
     except LegalBotError as exc:
         logger.warning("LLM not loaded: %s", exc.message)
+        return
+    if container.profile_extractor is not None:
+        try:
+            fields = container.profile_fields.get() if container.profile_fields else None
+            await container.profile_extractor.warm_up(fields)
+        except Exception as exc:
+            logger.info("Profile prompt cache warm-up skipped: %s", exc)
 
 
 def create_app(

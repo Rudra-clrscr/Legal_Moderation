@@ -322,7 +322,7 @@ def test_extraction_follows_the_layout(api, tmp_path):
     assert canonical["basic_details"]["first_name"] == "Aarav"
     assert "notice" not in canonical["job_profile"] and "Immediate" not in json.dumps(canonical)
 
-    with client.stream("POST", "/api/profile/extract-resume/stream",
+    with client.stream("POST", "/api/profile/extract-resume?stream=true",
                        files={"file": ("cv.pdf", pdf, "application/pdf")}) as stream:
         text = "".join(stream.iter_text())
     result = json.loads(text.split("event: result\ndata: ")[1].split("\n")[0])

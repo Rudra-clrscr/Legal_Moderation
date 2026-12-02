@@ -25,5 +25,8 @@ onnxruntime-genai>=0.13.1; sys_platform != "win32"
 # Pinned to a commit: the repo has no release tags yet.
 bonc-auth[fastapi] @ https://github.com/Shreyansh2025/bonc-auth/archive/1a314e3e6db9959bc9a1f47db7a15d8bded155e7.zip
 
+# Direct SQL Server persistence for BONC profile extraction (SQLite uses stdlib sqlite3).
+pymssql>=2.3
+
 # Word (.doc/.docx) conversion through MS Word on Windows. LibreOffice (soffice on PATH) is used when present.
 pywin32>=306; sys_platform == "win32"
