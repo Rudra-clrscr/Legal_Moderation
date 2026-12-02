@@ -195,13 +195,16 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
         "/api/documents/{doc_id}/chat": {"post"},
         "/api/documents/{doc_id}/risk-analysis": {"post"},
         "/api/documents/{doc_id}/summary": {"get", "post"},
-        "/api/profile/warmup": {"post"},
         "/api/profile/extract-resume": {"post"},
-        "/api/profile/extract-resume/stream": {"post"},
         "/api/profile/fields": {"get"},
         "/api/admin/profile-fields": {"get", "put"},
         "/api/admin/profile-fields/reset": {"post"},
         "/api/admin/profile-fields/prompt-preview": {"post"},
+        "/api/admin/sql-schemas": {"get"},
+        "/api/admin/sql-schemas/import": {"post"},
+        "/api/admin/sql-schemas/{schema_id}/activate": {"post"},
+        "/api/admin/sql-schemas/{schema_id}": {"delete"},
+        "/api/admin/sql-schemas/preview": {"post"},
     }
     paths = spec["paths"]
     assert set(paths.keys()) == set(expected_operations.keys())
@@ -212,10 +215,13 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
             assert op.get("tags"), f"{method.upper()} {path} missing OpenAPI tags"
             assert op.get("summary"), f"{method.upper()} {path} missing OpenAPI summary"
 
-    for sse_path in ("/api/documents/{doc_id}/chat", "/api/documents/{doc_id}/risk-analysis", "/api/profile/extract-resume/stream"):
+    for sse_path in ("/api/documents/{doc_id}/chat", "/api/documents/{doc_id}/risk-analysis"):
         content = paths[sse_path]["post"]["responses"]["200"]["content"]
         assert "text/event-stream" in content
         assert "application/json" not in content
+
+    profile_content = paths["/api/profile/extract-resume"]["post"]["responses"]["200"]["content"]
+    assert "application/json" in profile_content and "text/event-stream" in profile_content
 
     schemas = spec["components"]["schemas"]
     for name in ("HealthResponse", "EngineStatusResponse", "EngineSelectRequest", "DocumentChunk", "ErrorResponse", "BONCProfileExtraction"):

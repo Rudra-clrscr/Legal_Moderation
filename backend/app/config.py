@@ -88,12 +88,19 @@ class Settings(BaseSettings):
     summary_map_max_new_tokens: int = 450
     summary_reduce_max_new_tokens: int = 1200
 
-    # --- Profile extraction -------------------------------------------------
+    # --- Profile extraction & SQL gateway -----------------------------------
     # Long resumes (6+ roles) need ~2.5k output tokens; the limit only costs time when used.
     profile_max_new_tokens: int = 3072
     # Use a PDF's own text layer for resumes when it passes the parse quality gate; scanned
     # resumes (and False here) use the same OCR chain as legal/normal documents.
     profile_prefer_text_layer: bool = True
+    # Optional target database for direct profile persistence:
+    #   mssql://user:password@host:1433/DatabaseName   or   sqlite:///path/to/profile.db
+    # Unset = stateless extraction (Sandbox SQLite remains available for testing).
+    profile_db_url: str | None = None
+    profile_db_encrypt: bool = True
+    profile_db_trust_cert: bool = True
+    profile_db_timeout_s: int = 15
 
     # --- Web pages ------------------------------------------------------------
     # The demo / profile pages in app/static. The server deploy turns them off: it serves only the
@@ -162,6 +169,16 @@ class Settings(BaseSettings):
     def profile_fields_file(self) -> Path:
         """The admin's layout of the resume autofill fields (see app.services.profile_fields)."""
         return self.data_dir / "profile_fields.json"
+
+    @property
+    def sql_schemas_file(self) -> Path:
+        """Uploaded/configured target SQL schemas for the gateway & sandbox."""
+        return self.data_dir / "sql_schemas.json"
+
+    @property
+    def sandbox_db_file(self) -> Path:
+        """Local SQLite sandbox database used to test schema mapping without touching production."""
+        return self.data_dir / "sandbox_profile.db"
 
     @property
     def max_upload_bytes(self) -> int:

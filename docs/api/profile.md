@@ -4,40 +4,20 @@ Upload a resume and get back the BONC user profile fields filled in from it. The
 
 [Back to the overview](README.md) · Base URL `https://boncaistageapi.boncnetwork.com/svm` · All calls need `Authorization: Bearer <AuthToken>`
 
-**Typical flow:**
-1. When the profile page opens, call `POST /api/profile/warmup` without waiting for it.
-2. When the user picks a resume, call `POST /api/profile/extract-resume/stream`.
-3. Show fields as `partial` events arrive, and replace them with the final `result`.
-
-Use the non-streaming `POST /api/profile/extract-resume` when you just want the end result, e.g. server-to-server from .NET.
+**Typical flow (single endpoint):**
+1. Warmup runs automatically on server startup and on-demand if cold — no separate `/warmup` call is required.
+2. When the user uploads a resume, call `POST /api/profile/extract-resume` (set `stream=true` or `Accept: text/event-stream` for live SSE progress, or omit for a single JSON response; pass `user_id` / `save=true` to persist directly to the configured SQL database, or `sandbox=true` to test against the isolated SQLite sandbox).
+3. In streaming mode, show fields as `partial` events arrive, and replace them with the final `result`.
 
 **Accepted files:** PDF, Word (`.doc`, `.docx`), or a photo or scan (PNG, JPEG, TIFF, WEBP, BMP). Max 10 MB. Scanned and image resumes are read with the Structural Vision Model.
 
-**Speed:** about 1.5 minutes per resume on this server. With the streaming endpoint, the first fields appear after about 10 seconds.
+**Speed:** about 1.5 minutes per resume on this server. With streaming enabled, the first fields appear after about 10 seconds.
 
 ---
 
-## POST `/api/profile/warmup` — Load the model early
+## POST `/api/profile/extract-resume` — Resume to profile (JSON or SSE + optional SQL save)
 
-Starts loading BONC Astra AI in the background and returns at once. Failures are ignored, because the upload loads the model anyway.
-
-**Use it when** the profile page opens, so the first resume upload doesn't wait for the model to load.
-
-**Request:** no body.
-
-**Response:** `202` `{"status": "warming"}`
-
-```bash
-curl -X POST "$BASE/api/profile/warmup" -H "Authorization: Bearer $TOKEN"
-```
-
----
-
-## POST `/api/profile/extract-resume` — Resume to profile (one response)
-
-Reads the resume and returns the complete [profile object](#the-profile-object-boncprofileextraction) when done.
-
-**Use it when** you don't need live progress, e.g. a backend job. Keep the HTTP timeout at 3 minutes or more.
+Single unified endpoint that automatically warms up BONC Astra AI if needed, reads the resume, returns the [profile object](#the-profile-object-boncprofileextraction), and optionally writes mapped rows directly to the target SQL database (or isolated SQLite sandbox).
 
 **Request:** `multipart/form-data`
 
@@ -45,51 +25,47 @@ Reads the resume and returns the complete [profile object](#the-profile-object-b
 |---|---|---|
 | `file` | yes | The resume |
 | `primary_phone_number` | no | The user's registered phone number. If the resume shows the same number, it isn't repeated as the alternate number |
+| `user_id` | no | BONC `UserRowId` (UUID) for SQL persistence. Required with `save=true`; the signed-in admin's ID is never used instead |
+| `save` | no | `true` to write directly to the configured database (`LEGAL_PROFILE_DB_URL`). Defaults to `true` when `user_id` is passed and `LEGAL_PROFILE_DB_URL` is configured |
+| `sandbox` | no | `true` to run SQL mapping against the isolated local SQLite sandbox DB (`sandbox_profile.db`) |
+| `schema_id` | no | Target SQL schema ID (defaults to active schema, e.g. `bonc_mssql`) |
+| `stream` | no | `true` (or query `?stream=true`, or header `Accept: text/event-stream`) to stream SSE events |
 
-**Response:** `200` with a [profile object](#the-profile-object-boncprofileextraction).
+**JSON Response:** `200` with a [profile object](#the-profile-object-boncprofileextraction) (plus `_sql` write/preview metadata when `save`, `sandbox`, or `?include_sql_preview=true` is active).
+
+**Streaming Response (`stream=true` or `Accept: text/event-stream`):** `200`, `text/event-stream`. File size, type, and validation problems return standard HTTP errors before the stream starts. SSE events:
+
+| Event | Data | What to do |
+|---|---|---|
+| `stage` | `{"stage": "warming" | "reading" | "extracting" | "saving"}` | Show live status (`warming` appears only if the model was cold) |
+| `partial` | A profile object (without `profile_image`) | The profile so far; sent many times while the model writes. Fill the form from it |
+| `result` | The final profile object (with `profile_image`, and `_sql` if SQL save/sandbox/preview is active) | Done. Replace the form values with this |
+| `error` | `{"code": "...", "message": "...", "status": 422}` | Failed; `status` is the HTTP status the non-streaming call would have returned. Ends the stream |
 
 **Errors:**
 - `413 FILE_TOO_LARGE`
 - `415 UNSUPPORTED_FILE_TYPE`
-- `422 DOCUMENT_UNREADABLE` (empty or unreadable file)
-- `503 MODEL_UNAVAILABLE`
+- `422 DOCUMENT_UNREADABLE` / `USER_ID_REQUIRED`
+- `502 DB_WRITE_FAILED`
+- `503 MODEL_UNAVAILABLE` / `DB_NOT_CONFIGURED`
 
 ```bash
+# JSON (one response, auto-warmup + save to configured DB)
 curl -X POST "$BASE/api/profile/extract-resume" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume.pdf" -F "primary_phone_number=+91 98765 43210"
+  -F "file=@resume.pdf" -F "primary_phone_number=+91 98765 43210" -F "user_id=11111111-2222-3333-4444-555555555555" -F "save=true"
+
+# SSE stream + SQLite sandbox
+curl -N -X POST "$BASE/api/profile/extract-resume?stream=true" -H "Authorization: Bearer $TOKEN" \
+  -F "file=@resume.pdf" -F "sandbox=true"
 ```
-
----
-
-## POST `/api/profile/extract-resume/stream` — Resume to profile (streamed)
-
-Same as above, but streams progress so the form can fill in while the model works.
-
-**Use it when** a user uploads a resume in the BONC profile page (recommended).
-
-**Request:** same as [extract-resume](#post-apiprofileextract-resume--resume-to-profile-one-response).
-
-**Response:** `200`, `text/event-stream`. File size and type problems come back as normal HTTP errors before the stream starts. The events are:
-
-| Event | Data | What to do |
-|---|---|---|
-| `stage` | `{"stage": "reading"}`, then `{"stage": "extracting"}` | Show a status: "Reading resume…", then "Filling in your profile…" |
-| `partial` | A profile object (without `profile_image`) | The profile so far; sent many times while the model writes. Fill the form from it |
-| `result` | The final profile object (with `profile_image`) | Done. Replace the form values with this |
-| `error` | `{"code": "...", "message": "...", "status": 422}` | Failed; `status` is the HTTP status the non-streaming call would have returned. Ends the stream |
-
-```bash
-curl -N -X POST "$BASE/api/profile/extract-resume/stream" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume.pdf"
-```
-
-To read the stream from a browser, see [Streaming](README.md#streaming-server-sent-events). Pass the form as `new FormData()` with `file` (and `primary_phone_number`).
 
 ---
 
 ## The profile object (`BONCProfileExtraction`)
 
-**Admin layout.** An admin can rename, move, turn off and add fields (see [Admin: autofill fields](admin.md)). The extract endpoints then return the result in that layout: draw the form from `GET /api/profile/fields`. Until an admin changes something, the result is exactly the object below. Add `?layout=canonical` to an extract call to always get this fixed shape.
+**Two shapes.** The object below is the fixed shape. Add `?layout=canonical` to an extract call to get it.
+
+Without that, the extract endpoints return the result grouped like the BONC profile page (see [Default layout](#default-layout-the-profile-page-tabs)). An admin can change that layout: add and rename tabs, and rename, move, turn off and add fields (see [Admin: autofill fields](admin.md)). Draw the form from `GET /api/profile/fields`.
 
 Every field is optional. A field is filled only if the resume states it; anything else is `null` or an empty list for the user to complete. Some fields are never filled by autofill; see [What autofill fills](#what-autofill-fills).
 
@@ -115,7 +91,11 @@ Every field is optional. A field is filled only if the resume states it; anythin
     "social_links": [
       {"platform": "LinkedIn", "url": "https://www.linkedin.com/in/priya-sharma"},
       {"platform": "GitHub", "url": "https://github.com/priyasharma"}
-    ]
+    ],
+    "visibility": {
+      "about": true, "location": true, "profession": true, "social_links": true, "education": true,
+      "experience": true, "contact_number": false, "email": false, "date_of_birth": false
+    }
   },
   "education_and_experience": {
     "education": [
@@ -153,11 +133,25 @@ Every field is optional. A field is filled only if the resume states it; anythin
 }
 ```
 
+### Default layout: the profile page tabs
+
+Without `?layout=canonical`, and until an admin changes the layout, the result has these tabs, in this order:
+
+| Tab ID (key in the result) | Shown as | What it holds |
+|---|---|---|
+| `basic_details` | Basic Details | Same as above |
+| `networking` | Networking | Same as above, including `visibility` |
+| `work_details` | Work & Details | `education_and_experience` and `job_profile` together, in the page's order: `resume_file_name`, `experience`, `education`, `skills` (`primary`, `secondary`), then Roles & focus (`target_roles`, `tools`, `preferred_locations`, `sub_domains`, `industry_clusters`, `work_modes`), Availability (`country`, `state`, `city`, `open_to_relocation`, `join_immediately`, `serving_notice_period`, `notice_period_value`, `notice_period_unit`, `is_fresher`, salary fields), `key_outcomes`, `languages`, `certifications`, the four Visibility switches, and `total_experience_years`, `current_company`, `current_designation`, `linkedin_url` (worked out from Experience and Networking) |
+| `career_preferences` | Career Preferences | Same as above |
+
+`profile_image` stays at the top level. Job Profile keeps copies of the skills, tools, sub-domains, industry clusters, languages and certifications; those copies are off by default, so each value appears once in `work_details`.
+
 ### What autofill fills
 
 | Filled from the resume | Never filled (the user completes them) |
 |---|---|
 | Name, alternate phone, address | `tag_line`, `about`, `additional_addresses` |
+| | `networking.visibility` (Profile Visibility switches; always the defaults shown above) |
 | `gender`, `date_of_birth` (only if written on the resume) | Skill `proficiency` and `years` |
 | Profession, location, social links | Certificate `expiry_date`, `credential_url` |
 | Education, experience (with `description` and `key_outcomes` from each role's own lines) | Career preferences other than `work_modes` / `work_mode` |

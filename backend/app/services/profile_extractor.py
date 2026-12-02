@@ -56,7 +56,7 @@ _SECTION_KEYS = ("basic_details", "networking", "education_and_experience", "car
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$", re.IGNORECASE)
 _TRAILING_COMMA_RE = re.compile(r",\s*([}\]])")
 
-PROFILE_SYSTEM_PROMPT = """You are BONC Astra AI. You extract candidate profile data from resumes into strict JSON matching the BONCProfileExtraction schema for Basic Details, Networking, Education & Experience, and Job Profile.
+PROFILE_SYSTEM_PROMPT = """You are BONC Astra AI. You extract candidate profile data from resumes into strict JSON matching the BONCProfileExtraction schema for the Basic Details, Networking, and Work & Details (experience, education, skills, languages, certifications) tabs.
 
 Astra AI filling instructions:
 1. Return ONLY a single valid JSON object. Do not include markdown fences, comments, or explanatory text.
@@ -656,6 +656,7 @@ class ProfileExtractionService:
         self._parser = parser
         self._llm = llm
         self._settings = settings
+        self._warmed_key: tuple[str | None, int | None] | None = None
 
     def _options(self, fields: ProfileFieldConfig | None = None) -> GenerationOptions:
         return GenerationOptions(
@@ -674,9 +675,15 @@ class ProfileExtractionService:
         """Load the model and have it read the fixed part of the prompt (instructions and the JSON
         shape, everything before the resume text). Ollama keeps that in its prompt cache, so the
         next upload only reads the resume: on CPU the fixed part alone takes ~15 s."""
-        await self._llm.warm_up()
-        if self._llm.status.get("provider") == "ollama":  # the ONNX worker keeps no prompt cache
+        if hasattr(self._llm, "warm_up"):
+            await self._llm.warm_up()
+        else:
+            await self._llm.ensure_ready()
+        provider = self._llm.status.get("provider")
+        key = (provider, fields.version if fields else None)
+        if provider == "ollama" and self._warmed_key != key:  # the ONNX worker keeps no prompt cache
             await self._generate(_profile_messages("", fields), replace(self._options(fields), max_new_tokens=1))
+        self._warmed_key = key
 
     async def _generate_stream(
         self, messages: list[ChatMessage], options: GenerationOptions
@@ -841,6 +848,14 @@ class ProfileExtractionService:
             raise UnsupportedFileTypeError(
                 "Supported resume formats: PDF, DOC, DOCX and images (PNG, JPEG, TIFF, BMP, WEBP)."
             )
+
+        needs_warm = self._llm.status.get("state") != "ready" or (
+            self._llm.status.get("provider") == "ollama"
+            and self._warmed_key != (self._llm.status.get("provider"), fields.version if fields else None)
+        )
+        if needs_warm:
+            yield ExtractionEvent("stage", stage="warming")
+            await self.warm_up(fields)
 
         yield ExtractionEvent("stage", stage="reading")
         await self._llm.ensure_ready()

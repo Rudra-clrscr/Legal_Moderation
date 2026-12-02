@@ -18,8 +18,9 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 |---|---|
 | [Documents](documents.md) | Upload, list, get, delete documents; inspect chunks |
 | [Analysis](analysis.md) | Chat (Q&A), risk analysis, document summary |
+| [**Resume autofill guide**](../resume-autofill.md) | The whole feature on one page: every profile and admin endpoint, the result layout, admin how-tos |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
-| [Admin: autofill fields](admin.md) | Rename, move, turn off and add autofill fields; model instructions |
+| [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
 | [System](system.md) | Health check, engine setting |
 
 ## All endpoints
@@ -38,14 +39,17 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | POST | `/api/documents/{doc_id}/risk-analysis` | Risk review with severity and citations (SSE) | Admin |
 | POST | `/api/documents/{doc_id}/summary` | Start a summary job | Admin |
 | GET | `/api/documents/{doc_id}/summary` | Summary job progress and result | Admin |
-| POST | `/api/profile/warmup` | Load the model ahead of a resume upload | Admin |
-| POST | `/api/profile/extract-resume` | Resume → BONC profile fields (one JSON response) | Admin |
-| POST | `/api/profile/extract-resume/stream` | Resume → BONC profile fields, streamed while it is written (SSE) | Admin |
+| POST | `/api/profile/extract-resume` | Unified endpoint: auto-warmup + resume → BONC profile fields (JSON or SSE via `stream=true` / `Accept: text/event-stream`), plus optional SQL DB save / sandbox | Admin |
 | GET | `/api/profile/fields` | The autofill form layout: tabs and fields in order | Admin |
 | GET | `/api/admin/profile-fields` | The full field layout, including fields that are off | Admin |
 | PUT | `/api/admin/profile-fields` | Save the field layout | Admin |
 | POST | `/api/admin/profile-fields/prompt-preview` | Preview the model prompt for a layout | Admin |
 | POST | `/api/admin/profile-fields/reset` | Back to the built-in layout | Admin |
+| GET | `/api/admin/sql-schemas` | List registered target SQL schemas (including `bonc_mssql` preset) and DB configuration status | Admin |
+| POST | `/api/admin/sql-schemas/import` | Import a custom SQL DDL, MSSQL CSV, or JSON schema and auto-map columns | Admin |
+| POST | `/api/admin/sql-schemas/{schema_id}/activate` | Set the active target SQL schema | Admin |
+| DELETE | `/api/admin/sql-schemas/{schema_id}` | Delete a custom SQL schema | Admin |
+| POST | `/api/admin/sql-schemas/preview` | Preview mapped SQL or run against the isolated SQLite sandbox DB | Admin |
 
 ## Sign-in
 

@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Path as ApiPath, Query, Request, Response, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from app.container import Container
 from app.errors import DocumentUnreadableError, FileTooLargeError, LegalBotError
@@ -27,7 +28,6 @@ from app.schemas import (
     RiskAnalysisRequest,
     SummaryJob,
     SummaryRequest,
-    WarmupResponse,
 )
 from app.services.analysis_service import StreamEvent
 from app.services.profile_extractor import (
@@ -45,6 +45,16 @@ from app.services.profile_fields import (
     apply_layout,
     form_layout,
     normalise,
+)
+from app.services.sql_gateway import (
+    ProfileDbWriter,
+    SqlExecutionResult,
+    SqlGatewayError,
+    SqlSchemaImportRequest,
+    SqlSchemaSpec,
+    SqlSchemaStore,
+    SqliteSandboxRunner,
+    map_profile_to_tables,
 )
 
 logger = logging.getLogger(__name__)
@@ -401,32 +411,6 @@ _RESUME_SUFFIXES = {".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".
 
 
 # --- BONC Profile ---------------------------------------------------------------------
-_warmups: set[asyncio.Task] = set()
-
-
-@router.post(
-    "/profile/warmup",
-    status_code=202,
-    tags=["BONC Profile"],
-    summary="Warm up profile extraction model",
-    description="Called when the profile page opens so **BONC Astra AI** is loaded before a resume is uploaded.",
-    response_model=WarmupResponse,
-)
-async def warm_up_profile_model(c: Container = Depends(get_container)) -> dict[str, str]:
-    """Called when the profile page opens, so the model is loaded before a resume is uploaded."""
-
-    async def run() -> None:
-        try:
-            await _profile_extractor(c).warm_up(_field_store(c).get())
-        except Exception as exc:  # best effort: the upload loads the model anyway
-            logger.info("Profile model warm-up skipped: %s", exc)
-
-    task = asyncio.create_task(run())
-    _warmups.add(task)
-    task.add_done_callback(_warmups.discard)
-    return {"status": "warming"}
-
-
 async def _save_resume_upload(file: UploadFile, c: Container) -> Path:
     c.settings.tmp_dir.mkdir(parents=True, exist_ok=True)
     raw_suffix = Path(file.filename or "").suffix.lower()
@@ -460,12 +444,31 @@ def _field_store(c: Container) -> ProfileFieldStore:
     return c.profile_fields
 
 
+def _sql_store(c: Container) -> SqlSchemaStore:
+    if c.sql_schemas is None:
+        c.sql_schemas = SqlSchemaStore(c.settings.sql_schemas_file)
+    return c.sql_schemas
+
+
+def _sandbox_runner(c: Container) -> SqliteSandboxRunner:
+    if c.sandbox_runner is None:
+        c.sandbox_runner = SqliteSandboxRunner(c.settings.sandbox_db_file)
+    return c.sandbox_runner
+
+
+def _db_writer(c: Container) -> ProfileDbWriter:
+    if c.profile_db_writer is None:
+        c.profile_db_writer = ProfileDbWriter(c.settings)
+    return c.profile_db_writer
+
+
 Layout = Literal["configured", "canonical"]
 _LAYOUT_QUERY = Query(
     "configured",
     description="`configured` (default): grouped by the admin's tabs and keys, with custom fields "
-    "(see `GET /api/profile/fields`). `canonical`: the fixed `BONCProfileExtraction` shape, without custom fields. "
-    "With the default layout both are the same.",
+    "(see `GET /api/profile/fields`); by default the BONC profile page's tabs: `basic_details`, `networking`, "
+    "`work_details` (Work & Details) and `career_preferences`. `canonical`: the fixed `BONCProfileExtraction` shape, "
+    "without custom fields.",
 )
 
 
@@ -480,104 +483,207 @@ def _actor(request: Request) -> str | None:
     return str(admin.get("adminId")) if isinstance(admin, dict) and admin.get("adminId") else None
 
 
+def _persist_or_preview_sql(
+    c: Container,
+    profile: BONCProfileExtraction,
+    custom: dict[str, Any] | None,
+    *,
+    schema_id: str | None,
+    user_id: str | None,
+    do_save: bool,
+    sandbox: bool,
+    include_sql_preview: bool,
+) -> SqlExecutionResult | None:
+    if not (do_save or sandbox or include_sql_preview):
+        return None
+    spec = _sql_store(c).get(schema_id)
+    canonical = profile.model_dump(mode="json", exclude={"profile_image"})
+    uid = user_id or "00000000-0000-0000-0000-000000000001"
+    if do_save:
+        return _db_writer(c).write(canonical, custom, spec, user_id=uid)
+    if sandbox:
+        return _sandbox_runner(c).execute(canonical, custom, spec, user_id=uid)
+    summaries, statements, warnings = map_profile_to_tables(canonical, custom, spec, user_id=uid)
+    return SqlExecutionResult(
+        schema_id=spec.id,
+        schema_name=spec.name,
+        dialect=spec.dialect,
+        target="preview_only",
+        saved=False,
+        user_id=user_id,
+        tables=summaries,
+        statements=statements,
+        unmapped_profile_fields=spec.unmapped_profile_fields,
+        warnings=warnings,
+    )
+
+
 @router.post(
     "/profile/extract-resume",
     tags=["BONC Profile"],
-    summary="Extract BONC profile from resume (JSON)",
+    summary="Warm up, extract BONC profile from resume, and optionally save to SQL (JSON or SSE)",
     description=(
-        "Parses an uploaded resume (PDF, `.doc`/`.docx`, or image), applies deterministic text-grounding corrections, "
-        "extracts any embedded portrait photo, and returns a validated `BONCProfileExtraction` JSON payload.\n\n"
-        "`primary_phone_number` (optional) is the user's registered number; an alternate number on the resume that matches it is omitted."
+        "Single unified endpoint for resume autofill. Automatically warms up **BONC Astra AI** if needed, "
+        "parses the uploaded resume (PDF, `.doc`/`.docx`, or image), applies deterministic text-grounding corrections, "
+        "extracts any embedded portrait photo, optionally saves directly to the configured SQL database (or local sandbox), "
+        "and returns the profile.\n\n"
+        "- **JSON mode (default):** returns `BONCProfileExtraction` (shaped by `layout`).\n"
+        "- **Streaming mode (`stream=true` or `Accept: text/event-stream`):** streams SSE events: "
+        "`stage` (`warming` | `reading` | `extracting` | `saving`), `partial`, `result`, and `error`.\n"
+        "- **Database persistence:** pass `user_id` (BONC `UserRowId`) with `save=true` (or automatic when `LEGAL_PROFILE_DB_URL` is configured), "
+        "or pass `sandbox=true` to test against the isolated SQLite sandbox."
     ),
     response_model=None,
     responses={
         200: {
             "model": BONCProfileExtraction,
-            "description": "The profile. With the default field layout (or `layout=canonical`) it has exactly this "
-            "shape; after an admin renames, moves, turns off or adds fields it follows `GET /api/profile/fields`.",
+            "description": "Extracted BONC profile (JSON) or live SSE progress & result stream (`text/event-stream`).",
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "example": (
+                        'event: stage\ndata: {"stage": "reading"}\n\n'
+                        'event: stage\ndata: {"stage": "extracting"}\n\n'
+                        'event: partial\ndata: {"basic_details": {"first_name": "Aarav"}}\n\n'
+                        'event: result\ndata: {"basic_details": {"first_name": "Aarav", "last_name": "Mehta"}}\n\n'
+                    ),
+                },
+            },
         },
         413: _err("Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`)."),
         415: _err("Unsupported resume file type (`UNSUPPORTED_FILE_TYPE`)."),
-        422: _err("Resume could not be read or decrypted (`DOCUMENT_UNREADABLE`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`)."),
+        422: _err("Resume could not be read/decrypted or required `user_id` missing (`DOCUMENT_UNREADABLE`, `PASSWORD_REQUIRED`, `INVALID_PASSWORD`, `USER_ID_REQUIRED`)."),
         500: _err("LLM output could not be parsed (`GENERATION_FAILED`)."),
-        503: _err("LLM model is unavailable (`MODEL_UNAVAILABLE`)."),
+        502: _err("Database write failed (`DB_WRITE_FAILED`)."),
+        503: _err("LLM model or target database is unavailable (`MODEL_UNAVAILABLE`, `DB_NOT_CONFIGURED`)."),
     },
 )
 async def extract_resume(
+    request: Request,
     file: UploadFile = File(..., description="Resume file (PDF, Word `.doc`/`.docx`, or image)."),
     primary_phone_number: str | None = Form(
         default=None,
         description="Optional registered primary phone number used to suppress duplicate alternate phone numbers.",
     ),
-    layout: Layout = _LAYOUT_QUERY,
-    c: Container = Depends(get_container),
-) -> dict[str, Any]:
-    tmp_path = await _save_resume_upload(file, c)
-    fields = _field_store(c).get()
-    try:
-        profile, custom = await _profile_extractor(c).extract_with_custom(
-            tmp_path, primary_phone=primary_phone_number, fields=fields
-        )
-    finally:
-        tmp_path.unlink(missing_ok=True)
-    return _shape(profile, custom, fields, layout)
-
-
-@router.post(
-    "/profile/extract-resume/stream",
-    tags=["BONC Profile"],
-    summary="Extract BONC profile from resume (SSE)",
-    description=(
-        "Streams resume extraction progress and partial `BONCProfileExtraction` snapshots via Server-Sent Events (`text/event-stream`).\n\n"
-        "**SSE events:**\n"
-        "- `stage`: `{\"stage\": \"reading\" | \"extracting\"}`\n"
-        "- `partial`: the profile so far, without `profile_image`, while the model is generating\n"
-        "- `result`: the full profile (identical to `POST /api/profile/extract-resume`)\n"
-        "- `error`: `{\"code\", \"message\", \"status\"}`\n\n"
-        "`primary_phone_number` works the same as in `/api/profile/extract-resume`."
-    ),
-    response_class=EventStreamResponse,
-    responses={
-        **_sse_response(
-            "Server-Sent Events stream for live resume profile extraction.",
-            'event: stage\ndata: {"stage": "reading"}\n\n'
-            'event: stage\ndata: {"stage": "extracting"}\n\n'
-            'event: partial\ndata: {"basic_details": {"first_name": "Aarav"}}\n\n'
-            'event: result\ndata: {"basic_details": {"first_name": "Aarav", "last_name": "Mehta"}}\n\n',
-        ),
-        413: _err("Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`)."),
-        422: _err("Empty resume upload (`DOCUMENT_UNREADABLE`)."),
-    },
-)
-async def extract_resume_stream(
-    file: UploadFile = File(..., description="Resume file (PDF, Word `.doc`/`.docx`, or image)."),
-    primary_phone_number: str | None = Form(
+    user_id: str | None = Form(
         default=None,
-        description="Optional registered primary phone number used to suppress duplicate alternate phone numbers.",
+        description="Optional BONC UserRowId (UUID) to write mapped rows directly to SQL.",
+    ),
+    save: bool | None = Form(
+        default=None,
+        description="Write mapped profile rows to the configured SQL database. Defaults to true when `user_id` is provided and `LEGAL_PROFILE_DB_URL` is set.",
+    ),
+    sandbox: bool = Form(
+        default=False,
+        description="Run SQL mapping against the isolated local SQLite sandbox DB instead of production.",
+    ),
+    schema_id: str | None = Form(
+        default=None,
+        description="Target SQL schema ID (defaults to active schema, e.g. `bonc_mssql`).",
+    ),
+    stream_form: bool | None = Form(
+        default=None,
+        alias="stream",
+        description="Stream SSE events instead of waiting for a single JSON response.",
+    ),
+    stream_query: bool | None = Query(
+        default=None,
+        alias="stream",
+        description="Stream SSE events when true (can also be requested via `Accept: text/event-stream`).",
+    ),
+    include_sql_preview: bool = Query(
+        default=False,
+        description="Attach mapped SQL table rows and parameterized statements under `_sql` in the result.",
     ),
     layout: Layout = _LAYOUT_QUERY,
     c: Container = Depends(get_container),
-) -> EventStreamResponse:
+) -> Response:
+    accept = (request.headers.get("accept") or "").lower()
+    wants_stream = (
+        stream_query
+        if stream_query is not None
+        else stream_form
+        if stream_form is not None
+        else "text/event-stream" in accept
+    )
+    # Only an explicit user_id: falling back to the signed-in admin would write the resume into the admin's own profile.
+    effective_user_id = (user_id or "").strip() or None
+    writer = _db_writer(c)
+    do_save = (save is True) or (save is None and not sandbox and bool(effective_user_id) and writer.is_configured)
+    if do_save:
+        if not effective_user_id:
+            raise SqlGatewayError("`user_id` is required when `save=true`.", "USER_ID_REQUIRED", 422)
+        if not writer.is_configured:
+            raise SqlGatewayError(
+                "Direct database persistence is not configured (set LEGAL_PROFILE_DB_URL).",
+                "DB_NOT_CONFIGURED",
+                503,
+            )
+    if do_save or sandbox or include_sql_preview:
+        _sql_store(c).get(schema_id)
+
     tmp_path = await _save_resume_upload(file, c)
     extractor = _profile_extractor(c)
     fields = _field_store(c).get()
 
-    async def events() -> AsyncIterator[str]:
-        stream = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
+    if not wants_stream:
         try:
-            async for event in stream:
+            profile, custom = await extractor.extract_with_custom(
+                tmp_path, primary_phone=primary_phone_number, fields=fields
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
+        shaped = _shape(profile, custom, fields, layout)
+        sql_res = await asyncio.to_thread(
+            _persist_or_preview_sql,
+            c,
+            profile,
+            custom,
+            schema_id=schema_id,
+            user_id=effective_user_id,
+            do_save=do_save,
+            sandbox=sandbox,
+            include_sql_preview=include_sql_preview,
+        )
+        if sql_res is not None:
+            shaped["_sql"] = sql_res.model_dump(mode="json")
+        return JSONResponse(shaped)
+
+    async def events() -> AsyncIterator[str]:
+        stream_iter = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
+        try:
+            async for event in stream_iter:
                 if event.kind == "stage":
                     yield format_sse("stage", {"stage": event.stage})
+                elif event.kind == "partial":
+                    data = _shape(event.profile, event.custom, fields, layout, partial=True)
+                    yield format_sse("partial", data)
                 else:
-                    data = _shape(event.profile, event.custom, fields, layout, partial=event.kind == "partial")
-                    yield format_sse(event.kind, data)
+                    shaped = _shape(event.profile, event.custom, fields, layout)
+                    if do_save or sandbox or include_sql_preview:
+                        if do_save or sandbox:
+                            yield format_sse("stage", {"stage": "saving"})
+                        sql_res = await asyncio.to_thread(
+                            _persist_or_preview_sql,
+                            c,
+                            event.profile,
+                            event.custom,
+                            schema_id=schema_id,
+                            user_id=effective_user_id,
+                            do_save=do_save,
+                            sandbox=sandbox,
+                            include_sql_preview=include_sql_preview,
+                        )
+                        if sql_res is not None:
+                            shaped["_sql"] = sql_res.model_dump(mode="json")
+                    yield format_sse("result", shaped)
         except LegalBotError as exc:
             yield format_sse("error", {**exc.to_dict(), "status": exc.status_code})
         except Exception:
             logger.exception("Resume extraction stream failed")
             yield format_sse("error", {"code": "INTERNAL_ERROR", "message": "Unexpected error while reading the resume.", "status": 500})
         finally:
-            await stream.aclose()
+            await stream_iter.aclose()
             tmp_path.unlink(missing_ok=True)
 
     return EventStreamResponse(events(), headers=_SSE_HEADERS)
@@ -641,7 +747,7 @@ async def save_field_config(
     "/admin/profile-fields/reset",
     tags=[_ADMIN_TAG],
     summary="Reset the field layout",
-    description="Back to the built-in layout: all fields on, original tabs, keys and labels, no hints, no custom fields.",
+    description="Back to the built-in layout (the profile page's tabs, keys, labels and on/off settings), with no hints and no custom fields.",
     response_model=ProfileFieldConfig,
 )
 async def reset_field_config(request: Request, c: Container = Depends(get_container)) -> ProfileFieldConfig:
@@ -666,4 +772,141 @@ async def preview_field_prompt(body: ProfileFieldConfigUpdate) -> PromptPreview:
         system=PROFILE_SYSTEM_PROMPT,
         user=build_profile_prompt("<the resume text goes here>", config),
         output_schema=profile_output_schema(config),
+    )
+
+
+# --- SQL Gateway & Sandbox (admin) ------------------------------------------------------------
+_SQL_TAG = "Admin: SQL Gateway & Sandbox"
+
+
+class SqlSchemasListResponse(BaseModel):
+    active_schema_id: str
+    db_configured: bool
+    schemas: list[SqlSchemaSpec]
+
+
+class SqlSchemaImportResponse(BaseModel):
+    active_schema_id: str
+    schema_spec: SqlSchemaSpec = Field(alias="schema")
+    added_custom_fields: list[str] = Field(default_factory=list)
+
+    model_config = {"populate_by_name": True}
+
+
+class SqlPreviewRequest(BaseModel):
+    schema_id: str | None = None
+    user_id: str | None = None
+    profile: dict[str, Any] = Field(default_factory=dict)
+    custom: dict[str, Any] = Field(default_factory=dict)
+    execute_sandbox: bool = False
+    reset_sandbox: bool = False
+
+
+@router.get(
+    "/admin/sql-schemas",
+    tags=[_SQL_TAG],
+    summary="List target SQL schemas",
+    description="Lists the built-in BONC SQL Server preset (`bonc_mssql`) plus any custom uploaded SQL schemas, and reports whether direct DB persistence (`LEGAL_PROFILE_DB_URL`) is configured.",
+    response_model=SqlSchemasListResponse,
+)
+async def list_sql_schemas(c: Container = Depends(get_container)) -> SqlSchemasListResponse:
+    data = _sql_store(c).list_all()
+    return SqlSchemasListResponse(
+        active_schema_id=data.active_schema_id,
+        db_configured=_db_writer(c).is_configured,
+        schemas=data.schemas,
+    )
+
+
+@router.post(
+    "/admin/sql-schemas/import",
+    tags=[_SQL_TAG],
+    summary="Import a target SQL schema (DDL, CSV, or JSON)",
+    description=(
+        "Parses SQL `CREATE TABLE` DDL, a SQL Server `sys.columns` CSV export, or a JSON schema specification, "
+        "auto-maps columns to `BONCProfileExtraction` fields, and sets it as the active schema. "
+        "When `sync_custom_fields=true`, unmapped SQL columns are added as custom autofill fields automatically."
+    ),
+    response_model=SqlSchemaImportResponse,
+    responses={422: _err("Invalid SQL schema (`INVALID_SQL_SCHEMA`).")},
+)
+async def import_sql_schema(
+    body: SqlSchemaImportRequest, request: Request, c: Container = Depends(get_container)
+) -> dict[str, Any]:
+    spec, added = _sql_store(c).import_schema(body, actor=_actor(request), field_store=_field_store(c))
+    data = _sql_store(c).list_all()
+    return {
+        "active_schema_id": data.active_schema_id,
+        "schema": spec.model_dump(mode="json"),
+        "added_custom_fields": added,
+    }
+
+
+@router.post(
+    "/admin/sql-schemas/{schema_id}/activate",
+    tags=[_SQL_TAG],
+    summary="Activate a target SQL schema",
+    response_model=SqlSchemasListResponse,
+    responses={404: _err("SQL schema not found (`SQL_SCHEMA_NOT_FOUND`).")},
+)
+async def activate_sql_schema(schema_id: str, c: Container = Depends(get_container)) -> SqlSchemasListResponse:
+    data = _sql_store(c).set_active(schema_id)
+    return SqlSchemasListResponse(
+        active_schema_id=data.active_schema_id,
+        db_configured=_db_writer(c).is_configured,
+        schemas=data.schemas,
+    )
+
+
+@router.delete(
+    "/admin/sql-schemas/{schema_id}",
+    tags=[_SQL_TAG],
+    summary="Delete a custom SQL schema",
+    response_model=SqlSchemasListResponse,
+    responses={
+        400: _err("Cannot delete the built-in preset (`CANNOT_DELETE_PRESET`)."),
+        404: _err("SQL schema not found (`SQL_SCHEMA_NOT_FOUND`)."),
+    },
+)
+async def delete_sql_schema(schema_id: str, c: Container = Depends(get_container)) -> SqlSchemasListResponse:
+    data = _sql_store(c).delete(schema_id)
+    return SqlSchemasListResponse(
+        active_schema_id=data.active_schema_id,
+        db_configured=_db_writer(c).is_configured,
+        schemas=data.schemas,
+    )
+
+
+@router.post(
+    "/admin/sql-schemas/preview",
+    tags=[_SQL_TAG],
+    summary="Preview SQL mapping or run in isolated SQLite sandbox",
+    description="Maps a canonical `BONCProfileExtraction` payload onto `schema_id` and returns table rows + parameterized SQL statements. Set `execute_sandbox=true` to write to the local SQLite sandbox DB and read rows back.",
+    response_model=SqlExecutionResult,
+    responses={404: _err("SQL schema not found (`SQL_SCHEMA_NOT_FOUND`).")},
+)
+async def preview_sql_mapping(body: SqlPreviewRequest, c: Container = Depends(get_container)) -> SqlExecutionResult:
+    spec = _sql_store(c).get(body.schema_id)
+    uid = (body.user_id or "00000000-0000-0000-0000-000000000001").strip()
+    if body.execute_sandbox:
+        return await asyncio.to_thread(
+            _sandbox_runner(c).execute,
+            body.profile,
+            body.custom,
+            spec,
+            user_id=uid,
+            reset_tables=body.reset_sandbox,
+        )
+    summaries, statements, warnings = map_profile_to_tables(body.profile, body.custom, spec, user_id=uid)
+    return SqlExecutionResult(
+        schema_id=spec.id,
+        schema_name=spec.name,
+        dialect=spec.dialect,
+        target="preview_only",
+        saved=False,
+        user_id=uid,
+        tables=summaries,
+        statements=statements,
+        unmapped_profile_fields=spec.unmapped_profile_fields,
+        warnings=warnings,
     )

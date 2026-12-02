@@ -9,14 +9,15 @@ How it fits the extraction pipeline:
 * The model and the grounding code always work in the canonical shape (``BONCProfileExtraction``).
   Renaming or moving a field never touches the model: the result is re-shaped afterwards by
   ``apply_layout``. A field that is turned off is left out of the result; the model still reads the
-  resume the same way, so fields derived from it (e.g. Job Profile from Experience) stay correct.
+  resume the same way, so fields derived from it (e.g. the current company from Experience) stay correct.
 * Admin hints and custom fields are added to the model's prompt (``prompt_additions``) and to the
   JSON schema the model is held to (``custom_output_schema``). With no hints and no custom fields
   the prompt is exactly the default one, so the tuned behaviour is unchanged.
 * Built-in fields are read from ``BONCProfileExtraction`` itself, so a field added to the schema in
-  code appears here automatically (enabled, in its section's tab).
-
-With the default config, ``apply_layout`` returns exactly ``BONCProfileExtraction.model_dump()``.
+  code appears here automatically (enabled, at the end of its section's tab).
+* The default layout follows the BONC profile page: Basic Details, Networking, Work & Details
+  (Education & Experience plus Job Profile) and Career Preferences. ``?layout=canonical`` on the
+  extract endpoints returns the fixed ``BONCProfileExtraction`` shape instead.
 """
 
 from __future__ import annotations
@@ -58,13 +59,108 @@ _SLUG_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 _KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,59}(?:\.[a-z][a-z0-9_]{0,59}){0,3}$")
 _RESERVED_TAB_IDS = {"profile_image"}
 
-SECTION_LABELS = {
-    "basic_details": "Basic Details",
-    "networking": "Networking",
-    "education_and_experience": "Education & Experience",
-    "job_profile": "Job Profile",
-    "career_preferences": "Career Preferences",
+# Default tabs, as on the BONC profile page. Education & Experience and Job Profile share the
+# "Work & Details" tab.
+DEFAULT_TABS = (
+    ("basic_details", "Basic Details"),
+    ("networking", "Networking"),
+    ("work_details", "Work & Details"),
+    ("career_preferences", "Career Preferences"),
+)
+SECTION_TAB = {
+    "basic_details": "basic_details",
+    "networking": "networking",
+    "education_and_experience": "work_details",
+    "job_profile": "work_details",
+    "career_preferences": "career_preferences",
 }
+
+# Default key and label of each built-in field, in display order (the BONC page's order). A field
+# that is not listed (added to the schema later) goes at the end of its section's tab.
+_EE, _JP = "education_and_experience.", "job_profile."
+_DEFAULT_FIELDS: tuple[tuple[str, str, str], ...] = (
+    # (field ID, key in its tab, label)
+    ("basic_details.first_name", "first_name", "First Name"),
+    ("basic_details.middle_name", "middle_name", "Middle Name"),
+    ("basic_details.last_name", "last_name", "Last Name"),
+    ("basic_details.alternate_phone_number", "alternate_phone_number", "Alternate Phone Number"),
+    ("basic_details.gender", "gender", "Gender"),
+    ("basic_details.primary_address.house_flat_building", "primary_address.house_flat_building", "Primary Address · House / Flat / Building"),
+    ("basic_details.primary_address.street_area_locality", "primary_address.street_area_locality", "Primary Address · Street / Area / Locality"),
+    ("basic_details.primary_address.landmark", "primary_address.landmark", "Primary Address · Landmark"),
+    ("basic_details.primary_address.country", "primary_address.country", "Primary Address · Country"),
+    ("basic_details.primary_address.state", "primary_address.state", "Primary Address · State"),
+    ("basic_details.primary_address.city", "primary_address.city", "Primary Address · City"),
+    ("basic_details.primary_address.pincode", "primary_address.pincode", "Primary Address · Pincode"),
+    ("basic_details.additional_addresses", "additional_addresses", "Additional Addresses"),
+    ("networking.profession", "profession", "Profession"),
+    ("networking.location", "location", "Location"),
+    ("networking.date_of_birth", "date_of_birth", "Date of Birth"),
+    ("networking.tag_line", "tag_line", "Tag Line"),
+    ("networking.about", "about", "About"),
+    ("networking.social_links", "social_links", "Social Links"),
+    ("networking.visibility.about", "visibility.about", "Profile Visibility · About / Description"),
+    ("networking.visibility.location", "visibility.location", "Profile Visibility · Location"),
+    ("networking.visibility.profession", "visibility.profession", "Profile Visibility · Profession"),
+    ("networking.visibility.social_links", "visibility.social_links", "Profile Visibility · Social Links"),
+    ("networking.visibility.education", "visibility.education", "Profile Visibility · Education"),
+    ("networking.visibility.experience", "visibility.experience", "Profile Visibility · Experience"),
+    ("networking.visibility.contact_number", "visibility.contact_number", "Profile Visibility · Contact Number"),
+    ("networking.visibility.email", "visibility.email", "Profile Visibility · Email"),
+    ("networking.visibility.date_of_birth", "visibility.date_of_birth", "Profile Visibility · Date of Birth"),
+    # Work & Details, in the order of its side menu.
+    (_JP + "resume_file_name", "resume_file_name", "Resume"),
+    (_EE + "experience", "experience", "Experience"),
+    (_EE + "education", "education", "Education"),
+    (_EE + "skills.primary", "skills.primary", "Primary skills"),
+    (_EE + "skills.secondary", "skills.secondary", "Secondary skills"),
+    (_JP + "target_roles", "target_roles", "Roles & focus · Target roles"),
+    (_EE + "tools", "tools", "Roles & focus · Tools & platforms"),
+    (_JP + "preferred_locations", "preferred_locations", "Roles & focus · Preferred locations"),
+    (_EE + "sub_domains", "sub_domains", "Roles & focus · Sub-domains"),
+    (_EE + "industry_clusters", "industry_clusters", "Roles & focus · Industry clusters"),
+    (_JP + "work_modes", "work_modes", "Roles & focus · Work modes"),
+    (_JP + "country", "country", "Availability · Country"),
+    (_JP + "state", "state", "Availability · State"),
+    (_JP + "city", "city", "Availability · City"),
+    (_JP + "open_to_relocation", "open_to_relocation", "Availability · Open to relocation"),
+    (_JP + "join_immediately", "join_immediately", "Availability · I can join immediately"),
+    (_JP + "serving_notice_period", "serving_notice_period", "Availability · Serving notice period"),
+    (_JP + "notice_period_value", "notice_period_value", "Availability · Notice period"),
+    (_JP + "notice_period_unit", "notice_period_unit", "Availability · Notice period unit"),
+    (_JP + "is_fresher", "is_fresher", "Availability · I'm a fresher"),
+    (_JP + "current_salary_amount", "current_salary_amount", "Availability · Current salary"),
+    (_JP + "current_salary_unit", "current_salary_unit", "Availability · Current salary unit"),
+    (_JP + "expected_salary_amount", "expected_salary_amount", "Availability · Expected salary"),
+    (_JP + "expected_salary_unit", "expected_salary_unit", "Availability · Expected salary unit"),
+    (_JP + "key_outcomes", "key_outcomes", "Key outcomes"),
+    (_EE + "languages", "languages", "Languages"),
+    (_EE + "certifications", "certifications", "Certifications"),
+    (_JP + "open_to_work", "open_to_work", "Visibility · Open to work"),
+    (_JP + "show_job_profile_on_public_profile", "show_job_profile_on_public_profile", "Visibility · Show job profile on my public profile"),
+    (_JP + "let_signed_in_members_open_resume", "let_signed_in_members_open_resume", "Visibility · Let signed-in members open my resume"),
+    (_JP + "share_resume_with_verified_businesses", "share_resume_with_verified_businesses", "Visibility · Share my resume with verified businesses"),
+    # Not on the page (it shows them from Experience and Networking) but still returned.
+    (_JP + "total_experience_years", "total_experience_years", "Total experience (years), from Experience"),
+    (_JP + "current_company", "current_company", "Current company, from Experience"),
+    (_JP + "current_designation", "current_designation", "Current designation, from Experience"),
+    (_JP + "linkedin_url", "linkedin_url", "LinkedIn URL, from Networking"),
+    ("career_preferences.mode", "mode", "I am"),
+    ("career_preferences.job_category", "job_category", "Job Category"),
+    ("career_preferences.employment_type", "employment_type", "Employment Type"),
+    ("career_preferences.work_mode", "work_mode", "Work Mode"),
+    ("career_preferences.preferred_country", "preferred_country", "Preferred Country"),
+    ("career_preferences.preferred_state", "preferred_state", "Preferred State"),
+    ("career_preferences.preferred_city", "preferred_city", "Preferred City"),
+    ("career_preferences.experience_years_min", "experience_years_min", "Min Experience (years)"),
+    ("career_preferences.experience_years_max", "experience_years_max", "Max Experience (years)"),
+    ("career_preferences.salary_inr_per_year_min", "salary_inr_per_year_min", "Min Salary (INR / year)"),
+    ("career_preferences.salary_inr_per_year_max", "salary_inr_per_year_max", "Max Salary (INR / year)"),
+    ("career_preferences.target_roles", "target_roles", "Target Roles"),
+    ("career_preferences.work_modes", "work_modes", "Work Modes"),
+    ("career_preferences.preferred_locations", "preferred_locations", "Preferred Locations"),
+    ("career_preferences.open_to_relocation", "open_to_relocation", "Open to Relocation"),
+)
 _WORDS = {"url": "URL", "inr": "INR", "linkedin": "LinkedIn", "id": "ID", "lpa": "LPA"}
 
 
@@ -219,30 +315,53 @@ def model_path(field_id: str, paths: set[str] | None = None) -> str | None:
 
 
 def builtin_fields() -> list[FieldDef]:
+    """Every built-in field with its default place: the tabs, keys, labels and order of the BONC
+    profile page. Job Profile copies of Education & Experience lists (skills, tools, languages, …)
+    are kept under ``job_profile.<key>`` and turned off, so each value appears once."""
     paths = _model_paths()
-    out: list[FieldDef] = []
+    found: dict[str, FieldDef] = {}
     for section, f in BONCProfileExtraction.model_fields.items():
         ann = _unwrap(f.annotation)
         if not _is_model(ann):
             continue  # profile_image is always returned at the top level
         for rel, field_ann in _walk(ann):
             ftype, options, subs = _describe(field_ann)
-            parts = rel.split(".")
-            label = " · ".join(_humanize(p) for p in parts)
             fid = f"{section}.{rel}"
-            out.append(FieldDef(
-                id=fid, key=rel, label=label, tab=section, builtin=True, type=ftype,
+            found[fid] = FieldDef(
+                id=fid, key=rel, label=" · ".join(_humanize(p) for p in rel.split(".")),
+                tab=SECTION_TAB.get(section, section), builtin=True, type=ftype,
                 options=options, subfields=subs, model_filled=model_path(fid, paths) is not None,
-            ))
+            )
+
+    out: list[FieldDef] = []
+    used: dict[str, set[str]] = {}
+    for fid, key, label in _DEFAULT_FIELDS:
+        if fid in found:
+            field = found.pop(fid).model_copy(update={"key": key, "label": label})
+            used.setdefault(field.tab, set()).add(key)
+            out.append(field)
+    for field in found.values():  # not placed above: a duplicate, or new in the schema
+        section, rel = field.id.split(".", 1)
+        if rel in used.setdefault(field.tab, set()):
+            field = field.model_copy(update={
+                "key": f"{section}.{rel}", "label": f"{_COPY_LABELS.get(rel, field.label)} ({SECTION_LABEL_COPY.get(section, section)} copy)",
+                "enabled": False,
+            })
+        used[field.tab].add(field.key)
+        out.append(field)
     return out
 
 
+SECTION_LABEL_COPY = {"job_profile": "Job Profile", "education_and_experience": "Education & Experience"}
+_COPY_LABELS = {
+    "skills.primary": "Primary skills", "skills.secondary": "Secondary skills", "tools": "Tools & platforms",
+    "sub_domains": "Sub-domains", "industry_clusters": "Industry clusters", "languages": "Languages",
+    "certifications": "Certifications",
+}
+
+
 def default_tabs() -> list[TabDef]:
-    return [
-        TabDef(id=section, label=SECTION_LABELS.get(section, _humanize(section)))
-        for section, f in BONCProfileExtraction.model_fields.items()
-        if _is_model(_unwrap(f.annotation))
-    ]
+    return [TabDef(id=tab_id, label=label) for tab_id, label in DEFAULT_TABS]
 
 
 def default_config() -> ProfileFieldConfig:

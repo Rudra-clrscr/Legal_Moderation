@@ -153,7 +153,7 @@ The tests use stub LLM and vector-store implementations, so they don't need the 
 
 ### API reference
 
-Every endpoint, with what to send, what comes back and when to use it: [docs/api/](docs/api/README.md). Live Swagger: https://boncaistageapi.boncnetwork.com/svm/docs.
+Every endpoint, with what to send, what comes back and when to use it: [docs/api/](docs/api/README.md). Live Swagger: https://boncaistageapi.boncnetwork.com/svm/docs. Resume autofill, including the admin field controls, on one page: [docs/resume-autofill.md](docs/resume-autofill.md).
 
 ### Deploy on a server
 

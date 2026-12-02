@@ -367,6 +367,28 @@ class SocialLink(BaseModel):
         return cleaned
 
 
+class NetworkingVisibility(BaseModel):
+    """Networking tab, Profile Visibility: what other members can see. Set by the user, never by
+    autofill. Defaults match the BONC profile page."""
+
+    about: bool = True
+    location: bool = True
+    profession: bool = True
+    social_links: bool = True
+    education: bool = True
+    experience: bool = True
+    contact_number: bool = False
+    email: bool = False
+    date_of_birth: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _bools_only(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(v, bool)}
+
+
 class Networking(BaseModel):
     profession: str | None = None
     location: str | None = None
@@ -374,6 +396,7 @@ class Networking(BaseModel):
     tag_line: str | None = None
     about: str | None = None
     social_links: list[SocialLink] = Field(default_factory=list)
+    visibility: NetworkingVisibility = Field(default_factory=NetworkingVisibility)
 
     @field_validator("profession", "location", "date_of_birth", "tag_line", "about", mode="before")
     @classmethod
