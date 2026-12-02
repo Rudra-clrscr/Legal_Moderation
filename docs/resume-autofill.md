@@ -556,7 +556,7 @@ A dropdown needs `options`:
 - Each custom field and instruction adds a little time to every resume. The limit is 30 custom fields.
 - Instructions and custom fields are added to the model's prompt. With none, the prompt is exactly the built-in, tested one.
 - Use `prompt-preview` before saving a big change.
-- The local demo page (`http://localhost:8080/profile.html?tab=admin`, not deployed) has an **Admin** tab built on these endpoints. It has a Tabs panel, field editing, a prompt preview and a **Test with a resume** button. Its **SQL Sandbox** tab is built on the [SQL gateway endpoints](#7-sql-gateway-endpoints-new).
+- The demo page (`https://boncaistageapi.boncnetwork.com/svm/profile.html?tab=admin`, or `http://localhost:8080/profile.html?tab=admin` locally) has an **Admin** tab built on these endpoints. It has a Tabs panel, field editing, a prompt preview and a **Test with a resume** button. Its **SQL Sandbox** tab is built on the [SQL gateway endpoints](#7-sql-gateway-endpoints-new).
 
 ---
 

@@ -32,7 +32,7 @@ services:
         condition: service_healthy
     env_file: .env
     environment:
-      LEGAL_SERVE_UI: "false"           # API + Swagger (/docs) only, no web pages
+      LEGAL_SERVE_UI: ${SERVE_UI:-true}  # web pages (profile / demo) + API + Swagger; SERVE_UI=false = API + Swagger only
       LEGAL_LLM_PROVIDER: ollama
       LEGAL_OLLAMA_BASE_URL: http://ollama:11434
       LEGAL_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
