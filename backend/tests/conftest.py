@@ -13,6 +13,13 @@ from app.services.llm_generator import ChatMessage, GenerationOptions
 from app.services.vector_store import RetrievedChunk
 
 
+@pytest.fixture(autouse=True)
+def _no_real_profile_database(monkeypatch):
+    """Settings also read backend/.env. A developer's LEGAL_PROFILE_DB_URL there must never let a
+    test connect to (or write to) a real database; tests that need one set their own SQLite URL."""
+    monkeypatch.setenv("LEGAL_PROFILE_DB_URL", "")
+
+
 def make_text_pdf(pages: Sequence[Sequence[str]]) -> bytes:
     """Build a small valid PDF with a real text layer (Helvetica, one line per entry)."""
     n = len(pages)
