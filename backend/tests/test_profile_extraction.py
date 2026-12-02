@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import zipfile
 
 import pytest
@@ -679,7 +680,16 @@ def test_profile_html_served_and_linked(env):
 
     res_index = client.get("/")
     assert res_index.status_code == 200
-    assert "/profile.html" in res_index.text
+    assert 'href="profile.html"' in res_index.text
+
+    # On the server the pages live under a path (/svm/...): links stay relative, and auth.js
+    # rewrites "/api/..." calls relative to the page and adds the sign-in token.
+    auth_js = client.get("/auth.js")
+    assert auth_js.status_code == 200 and "svm_auth_token" in auth_js.text
+    for page in ("/", "/profile.html", "/demo.html"):
+        html = client.get(page).text
+        assert '<script src="auth.js"></script>' in html, page
+        assert not re.search(r'(?:href|src)="/(?!/)', html), f"{page} has a root-absolute link"
 
 
 class ShortOcrStrategy(SpyOcrStrategy):

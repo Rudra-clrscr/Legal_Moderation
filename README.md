@@ -157,7 +157,7 @@ Every endpoint, with what to send, what comes back and when to use it: [docs/api
 
 ### Deploy on a server
 
-[deploy/README.md](deploy/README.md) sets the API up on an Ubuntu server with Docker, Ollama (CPU), nginx and HTTPS: `sudo bash deploy/setup.sh`. The server serves the API and its Swagger docs (`/docs`) only. `LEGAL_SERVE_UI=false` turns off the web pages, and `/` then redirects to `/docs`.
+[deploy/README.md](deploy/README.md) sets the API up on an Ubuntu server with Docker, Ollama (CPU), nginx and HTTPS: `sudo bash deploy/setup.sh`. The server serves the API, its Swagger docs (`/docs`) and the web pages (`/profile.html`, `/`), which ask for a BONC Admin AuthToken. `SERVE_UI=false` in `deploy/.env` turns the pages off, and `/` then redirects to `/docs`.
 
 ### Sign-in
 

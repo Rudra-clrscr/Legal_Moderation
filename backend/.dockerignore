@@ -1,4 +1,4 @@
-# Only the API code and the requirements files go into the image (no web pages: the server is API-only).
+# Only the app code (API + web pages in app/static) and the requirements files go into the image.
 .venv/
 **/__pycache__/
 *.pyc
@@ -7,4 +7,3 @@
 data/
 models/
 tests/
-app/static/
