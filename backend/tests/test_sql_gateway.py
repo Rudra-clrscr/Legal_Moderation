@@ -9,9 +9,14 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.main import create_app
-from app.services.sql_gateway import coerce_sql_date, parse_mssql_csv, parse_sql_ddl
+from app.services.sql_gateway import _parse_mssql_url, coerce_sql_date, parse_mssql_csv, parse_sql_ddl
 from tests.conftest import StubLLM, make_text_pdf
 from tests.test_profile_extraction import RESUME_PAGES, SAMPLE_LLM_JSON, build_test_container
+
+
+def test_parse_mssql_url_handles_special_chars_in_password():
+    host, port, user, password, db = _parse_mssql_url("mssql://sa:p@ss#123!@10.0.0.5:1433/MyDb")
+    assert (host, port, user, password, db) == ("10.0.0.5", 1433, "sa", "p@ss#123!", "MyDb")
 
 
 def test_date_coercion_handles_resume_formats():
@@ -277,3 +282,139 @@ def test_save_true_without_db_url_returns_503(tmp_path):
         )
         assert res.status_code == 503
         assert res.json()["error"]["code"] == "DB_NOT_CONFIGURED"
+
+
+def _full_canonical_profile() -> dict:
+    from app.profile_schemas import BONCProfileExtraction
+    from app.profile_schemas import sync_job_profile
+
+    profile = BONCProfileExtraction.model_validate(SAMPLE_LLM_JSON)
+    sync_job_profile(profile)
+    data = profile.model_dump(mode="json", exclude={"profile_image"})
+    data["networking"]["social_links"] = [{"platform": "LinkedIn", "url": "https://linkedin.com/in/aarav"}]
+    data["education_and_experience"]["skills"]["primary"] = [{"name": "Python", "proficiency": None, "years": None}]
+    data["education_and_experience"]["languages"] = [{"language": "English", "proficiency": None}]
+    data["education_and_experience"]["certifications"] = [{"name": "AWS SA", "issuer": None, "issue_date": "2023"}]
+    return data
+
+
+def test_every_required_column_gets_a_value():
+    """Regression: `$now` went through the resume-date parser and came out NULL, so SQL Server
+    rejected UserAddresses.CreatedOn (NOT NULL)."""
+    from app.services.sql_gateway import build_bonc_mssql_preset, map_profile_to_tables
+
+    spec = build_bonc_mssql_preset()
+    summaries, _, _ = map_profile_to_tables(_full_canonical_profile(), {}, spec, user_id="11111111-2222-3333-4444-555555555555")
+    by_table = {s.table: s for s in summaries}
+    checked = 0
+    for table in spec.tables:
+        summary = by_table[f"dbo.{table.table_name}"]
+        for row in summary.rows:
+            for col in table.columns:
+                if not col.nullable:
+                    assert row[col.name] is not None, f"{table.table_name}.{col.name} would be NULL"
+                    checked += 1
+    assert by_table["dbo.UserAddresses"].rows, "the sample has an address"
+    created = by_table["dbo.UserAddresses"].rows[0]["CreatedOn"]
+    assert len(created) == 19 and created[4] == "-" and created[10] == " "  # 'YYYY-MM-DD hh:mm:ss'
+    assert by_table["dbo.BoncUser"].rows[0]["UpdatedOn"] is not None
+    assert checked > 50
+
+
+class _FakeCursor:
+    def __init__(self, conn):
+        self.conn = conn
+        self._result = []
+
+    def execute(self, sql, params=()):
+        self.conn.executed.append((sql, tuple(params)))
+        if sql.startswith("SELECT s.name"):
+            self._result = [{"sname": "dbo", "tname": t.table_name} for t in self.conn.spec.tables]
+        elif sql.startswith("SELECT TOP 1"):
+            self._result = [{"found": 1}] if self.conn.user_exists else []
+        else:
+            self._result = []
+
+    def fetchall(self):
+        return self._result
+
+    def fetchone(self):
+        return self._result[0] if self._result else None
+
+
+class _FakeConn:
+    def __init__(self, spec, user_exists):
+        self.spec, self.user_exists = spec, user_exists
+        self.executed, self.committed, self.rolled_back = [], False, False
+
+    def cursor(self, as_dict=False):
+        return _FakeCursor(self)
+
+    def commit(self):
+        self.committed = True
+
+    def rollback(self):
+        self.rolled_back = True
+
+    def close(self):
+        pass
+
+
+def _mssql_writer(tmp_path, monkeypatch, user_exists):
+    from app.config import Settings
+    from app.services.sql_gateway import ProfileDbWriter, build_bonc_mssql_preset
+
+    spec = build_bonc_mssql_preset()
+    writer = ProfileDbWriter(Settings(data_dir=tmp_path, profile_db_url="mssql://USER:PASSWORD@db.invalid:1433/DATABASE"))
+    conn = _FakeConn(spec, user_exists)
+    monkeypatch.setattr(writer, "_connect_mssql", lambda url: conn)
+    return writer, spec, conn
+
+
+def test_mssql_write_sends_real_datetimes(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from app.services.sql_gateway import SqlGatewayError  # noqa: F401
+
+    writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=True)
+    res = writer.write(_full_canonical_profile(), {}, spec, user_id="11111111-2222-3333-4444-555555555555")
+    assert res.saved is True and conn.committed
+    address_inserts = [(sql, p) for sql, p in conn.executed if sql.startswith("INSERT INTO [dbo].[UserAddresses]")]
+    assert address_inserts
+    sql, params = address_inserts[0]
+    cols = sql.split("(", 1)[1].split(")", 1)[0].replace("[", "").replace("]", "").split(", ")
+    created = params[cols.index("CreatedOn")]
+    assert isinstance(created, datetime)  # not a string SQL Server reads by DATEFORMAT
+    assert all(p is not None for c, p in zip(cols, params) if c in {"CreatedOn", "UpdatedOn", "AddressId", "UserId"})
+
+
+def test_mssql_write_sends_one_insert_per_table(tmp_path, monkeypatch):
+    """Each statement is a round trip to the database, so child rows go in one multi-row INSERT."""
+    writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=True)
+    profile = _full_canonical_profile()
+    profile["education_and_experience"]["skills"]["primary"] = [{"name": f"Skill {i}", "proficiency": None, "years": None} for i in range(5)]
+    profile["education_and_experience"]["skills"]["secondary"] = [{"name": f"Other {i}", "proficiency": None, "years": None} for i in range(6)]
+    writer.write(profile, {}, spec, user_id="11111111-2222-3333-4444-555555555555")
+
+    inserts = [(sql, p) for sql, p in conn.executed if sql.startswith("INSERT")]
+    tables = [sql.split(" (", 1)[0] for sql, _ in inserts]
+    assert len(tables) == len(set(tables)), tables  # at most one INSERT per table
+    skills_sql, skills_params = next((s, p) for s, p in inserts if "[CandidateSkills]" in s)
+    n_cols = len(skills_sql.split(" (", 1)[1].split(")", 1)[0].split(", "))
+    assert skills_sql.count("(%s") == 11 and len(skills_params) == 11 * n_cols
+    names = [skills_params[i * n_cols + 3] for i in range(11)]  # Id, UserId, Kind, Name, ...
+    assert names[:2] == ["Skill 0", "Skill 1"] and names[-1] == "Other 5"
+
+
+def test_mssql_write_stops_when_the_user_does_not_exist(tmp_path, monkeypatch):
+    from app.services.sql_gateway import SqlGatewayError
+
+    writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=False)
+    try:
+        writer.write(_full_canonical_profile(), {}, spec, user_id="11111111-2222-3333-4444-555555555555")
+    except SqlGatewayError as exc:
+        assert exc.code == "USER_NOT_FOUND" and exc.status_code == 404
+    else:
+        raise AssertionError("expected USER_NOT_FOUND")
+    assert conn.rolled_back and not conn.committed
+    assert not any(sql.startswith(("INSERT", "UPDATE", "DELETE")) for sql, _ in conn.executed)

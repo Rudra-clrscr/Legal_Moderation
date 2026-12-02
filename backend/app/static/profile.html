@@ -706,6 +706,9 @@
 /* ======================================================================
    Config — endpoints are owned by the backend team.
    ====================================================================== */
+const IS_LOCAL_DEMO = ['localhost', '127.0.0.1', '::1', ''].includes(location.hostname);
+const LOCAL_DEMO_USER_ID = '204B29B3-F12C-4DE8-A4F7-09DCFAB5A81C';
+
 const CONFIG = {
   extractUrl: '/api/profile/extract-resume?layout=canonical', // single unified endpoint (warmup + extract + optional save)
   extractStreamUrl: '/api/profile/extract-resume?layout=canonical&stream=true', // streams stages & partials; null → one-shot JSON
@@ -717,6 +720,11 @@ const CONFIG = {
   // The signed-in user's registered number, set by the host app (or ?primary_phone= for testing).
   // Autofill leaves Alternate Phone Number empty when the resume's number is this one.
   primaryPhone: new URLSearchParams(location.search).get('primary_phone') || null,
+  userId: new URLSearchParams(location.search).get('user_id') || (IS_LOCAL_DEMO ? LOCAL_DEMO_USER_ID : null),
+  saveToDb: (() => {
+    const q = new URLSearchParams(location.search).get('save');
+    return q === 'true' ? true : q === 'false' ? false : null; // null = backend auto-saves when user_id + DB URL are present
+  })(),
 };
 const MOCK = new URLSearchParams(location.search).has('mock');
 
@@ -2720,6 +2728,8 @@ function sendResume(file, url) {
   const fd = new FormData();
   fd.append('file', file, file.name);
   if (CONFIG.primaryPhone) fd.append('primary_phone_number', CONFIG.primaryPhone);
+  if (CONFIG.userId) fd.append('user_id', CONFIG.userId);
+  if (CONFIG.saveToDb !== null) fd.append('save', CONFIG.saveToDb ? 'true' : 'false');
   req.send(fd);
 }
 
@@ -2779,12 +2789,15 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
   if (!streamed) switchTab(perTab[0]?.[0] || 'basic');
   const parts = perTab.map(([t, n]) => `${document.getElementById('tab-' + t).firstChild.textContent.trim()} (${n})`);
   if (res.photoFilled) parts.push('Profile Photo');
+  const sqlNote = data?._sql?.saved
+    ? ` Saved to ${data._sql.target === 'database' ? 'SQL database' : 'SQLite sandbox'} (${data._sql.schema_id}).`
+    : '';
   renderResult({
     kind: 'ok',
     title: `Filled ${res.filled} field${res.filled === 1 ? '' : 's'} from ${fileName}`,
     body: `${parts.join(', ')}. Fields marked “✦ From resume” are highlighted. Review them, then click Save Changes.` +
-      (res.kept ? ` ${res.kept} field${res.kept === 1 ? '' : 's'} kept your existing value.` : ''),
-    warnings: res.warnings,
+      (res.kept ? ` ${res.kept} field${res.kept === 1 ? '' : 's'} kept your existing value.` : '') + sqlNote,
+    warnings: [...(res.warnings || []), ...(data?._sql?.warnings || [])],
     undo: true,
   });
 }
@@ -3384,7 +3397,7 @@ const sb = {
   importDialect: 'mssql',
   importContent: '',
   syncCustom: true,
-  userId: '11111111-1111-1111-1111-111111111111',
+  userId: new URLSearchParams(location.search).get('user_id') || (IS_LOCAL_DEMO ? LOCAL_DEMO_USER_ID : '11111111-1111-1111-1111-111111111111'),
   running: false,
   stage: '',
   result: null,
@@ -3485,14 +3498,15 @@ async function sbPreviewForm(executeSandbox) {
   }
 }
 
-async function sbRunResume() {
+async function sbRunResume(directDb = false) {
   const file = document.getElementById('sb-resume-file')?.files?.[0];
   if (!file) { toast('Choose a resume file first.', true); return; }
   const spec = sbSelected();
   sb.running = true; sb.stage = 'Uploading resume…'; sb.error = null; sb.result = null; renderSandbox();
   const fd = new FormData();
   fd.append('file', file);
-  fd.append('sandbox', 'true');
+  if (directDb) fd.append('save', 'true');
+  else fd.append('sandbox', 'true');
   if (spec) fd.append('schema_id', spec.id);
   if (sb.userId.trim()) fd.append('user_id', sb.userId.trim());
   try {
@@ -3520,7 +3534,7 @@ async function sbRunResume() {
         renderSandbox();
       }
     }
-    toast('Resume extracted and saved to SQLite sandbox.');
+    toast(directDb ? 'Resume extracted and saved directly to database.' : 'Resume extracted and saved to SQLite sandbox.');
   } catch (e) {
     sb.error = e.message;
   } finally {
@@ -3583,6 +3597,7 @@ function renderSandbox() {
     <div class="adm-toolbar">
       <input type="file" id="sb-resume-file" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" aria-label="Resume for sandbox">
       <button type="button" class="btn btn-primary btn-sm" data-sb="run-resume"${sb.running ? ' disabled' : ''}>${sb.running ? 'Working…' : 'Extract Resume → Sandbox SQL'}</button>
+      ${sb.data.db_configured ? `<button type="button" class="btn btn-primary btn-sm" data-sb="run-resume-db"${sb.running ? ' disabled' : ''}>${sb.running ? 'Working…' : 'Extract Resume → Save to Staging DB'}</button>` : ''}
       <button type="button" class="btn btn-outline btn-sm" data-sb="run-form"${sb.running ? ' disabled' : ''}>Write Current Form → Sandbox SQL</button>
       <button type="button" class="btn btn-outline btn-sm" data-sb="preview-form"${sb.running ? ' disabled' : ''}>Preview SQL Only</button>
     </div>
@@ -3639,7 +3654,8 @@ function renderSandbox() {
       case 'activate': if (sbSelected()) sbActivate(sbSelected().id); break;
       case 'delete': if (sbSelected()) sbDelete(sbSelected().id); break;
       case 'import': sbImport(); break;
-      case 'run-resume': sbRunResume(); break;
+      case 'run-resume': sbRunResume(false); break;
+      case 'run-resume-db': sbRunResume(true); break;
       case 'run-form': sbPreviewForm(true); break;
       case 'preview-form': sbPreviewForm(false); break;
     }

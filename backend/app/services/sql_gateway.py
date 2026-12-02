@@ -1098,6 +1098,14 @@ def coerce_sql_date(value: Any) -> str | None:
     return None
 
 
+_TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+
+
+def _is_date_type(data_type: str) -> bool:
+    dt = data_type.lower()
+    return "date" in dt or "time" in dt
+
+
 def _coerce_sql_value(value: Any, col: SqlColumnSpec) -> Any:
     if value is None:
         return None
@@ -1118,9 +1126,11 @@ def _coerce_sql_value(value: Any, col: SqlColumnSpec) -> Any:
             return float(value)
         except (TypeError, ValueError):
             return None
-    if "date" in dt or "time" in dt:
-        if isinstance(value, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}T.*", value):
-            return value[:19].replace("T", " ")
+    if _is_date_type(dt):
+        if isinstance(value, datetime):
+            return value.strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(value, str) and _TIMESTAMP_RE.match(value.strip()):
+            return value.strip()[:19].replace("T", " ")
         return coerce_sql_date(value)
     text = ("\n" if col.name == "KeyOutcomes" else ", ").join(str(x) for x in value) if isinstance(value, list) else str(value)
     if col.max_chars and len(text) > col.max_chars:
@@ -1214,6 +1224,8 @@ def _resolve_col_value(
     coerced = _coerce_sql_value(raw, col)
     if coerced is None and not col.nullable and col.default_value is not None:
         coerced = _coerce_sql_value(col.default_value, col)
+    if coerced is None and not col.nullable and _is_date_type(col.data_type):
+        coerced = now_iso  # e.g. CreatedOn / CreatedAt: NOT NULL with no value from the resume
     return coerced
 
 
@@ -1351,6 +1363,21 @@ def map_profile_to_tables(
     return summaries, statements, warnings
 
 
+_MSSQL_ROWS_PER_INSERT = 100  # well under SQL Server's 1000 rows / 2100 parameters per statement
+
+
+def _mssql_param(value: Any, data_type: str) -> Any:
+    """Send dates to SQL Server as datetime objects: a 'YYYY-MM-DD hh:mm:ss' string in a `datetime`
+    column is read according to the session's DATEFORMAT, which can swap day and month."""
+    if isinstance(value, str) and _is_date_type(data_type):
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(value, fmt)
+            except ValueError:
+                pass
+    return value
+
+
 def _quote_ident(name: str, dialect: Dialect) -> str:
     _check_ident(name)
     return f"[{name}]" if dialect == "mssql" else f'"{name}"'
@@ -1414,7 +1441,8 @@ class SqliteSandboxRunner:
                         _check_ident(col.name)
                         cq = _quote_ident(col.name, "sqlite")
                         pk_part = " PRIMARY KEY" if col.is_primary_key else ""
-                        col_defs.append(f"{cq} {_sqlite_type(col.data_type)}{pk_part}")
+                        null_part = " NOT NULL" if not col.nullable and not col.is_primary_key else ""
+                        col_defs.append(f"{cq} {_sqlite_type(col.data_type)}{pk_part}{null_part}")
                     cur.execute(f"CREATE TABLE IF NOT EXISTS {tq} ({', '.join(col_defs)});")
 
                 # Execute statements inside a transaction; for upsert_user, insert if row does not exist yet.
@@ -1493,6 +1521,30 @@ class SqliteSandboxRunner:
 # ---------------------------------------------------------------------------
 # Direct Database Writer (MSSQL via pymssql + SQLite via sqlite3)
 # ---------------------------------------------------------------------------
+def _parse_mssql_url(url: str) -> tuple[str, int, str, str, str]:
+    """Parse mssql://user:password@host:port/db tolerating unescaped @ or # in passwords."""
+    _, rest = url.split("://", 1)
+    if "@" not in rest:
+        raise SqlGatewayError("LEGAL_PROFILE_DB_URL must include credentials and host.", "INVALID_DB_URL", 500)
+    userinfo, host_db = rest.rsplit("@", 1)
+    if ":" in userinfo:
+        raw_user, raw_pass = userinfo.split(":", 1)
+    else:
+        raw_user, raw_pass = userinfo, ""
+    if "/" not in host_db:
+        raise SqlGatewayError("LEGAL_PROFILE_DB_URL must include a database name.", "INVALID_DB_URL", 500)
+    host_port, db_part = host_db.split("/", 1)
+    database = db_part.split("?", 1)[0].strip()
+    if not database:
+        raise SqlGatewayError("LEGAL_PROFILE_DB_URL must include a database name.", "INVALID_DB_URL", 500)
+    if ":" in host_port:
+        host, port_str = host_port.rsplit(":", 1)
+        port = int(port_str)
+    else:
+        host, port = host_port, 1433
+    return host, port, unquote(raw_user), unquote(raw_pass), database
+
+
 class ProfileDbWriter:
     """Writes mapped profile rows directly to the configured MSSQL or SQLite database."""
 
@@ -1540,14 +1592,7 @@ class ProfileDbWriter:
         except ImportError as exc:
             raise SqlGatewayError("pymssql is required for MSSQL database writes.", "DB_DRIVER_MISSING", 500) from exc
 
-        parsed = urlparse(url)
-        host = parsed.hostname or "localhost"
-        port = parsed.port or 1433
-        user = unquote(parsed.username or "")
-        password = unquote(parsed.password or "")
-        database = parsed.path.lstrip("/")
-        if not database:
-            raise SqlGatewayError("LEGAL_PROFILE_DB_URL must include a database name.", "INVALID_DB_URL", 500)
+        host, port, user, password, database = _parse_mssql_url(url)
         return pymssql.connect(
             server=host,
             port=port,
@@ -1589,6 +1634,11 @@ class ProfileDbWriter:
                 if not summary or summary.operation == "skipped_empty":
                     continue
                 qt = _quote_table(table, "mssql")
+                col_types = {c.name: c.data_type for c in table.columns}
+
+                def params(row: dict[str, Any]) -> tuple[Any, ...]:
+                    return tuple(_mssql_param(v, col_types.get(k, "")) for k, v in row.items())
+
                 if table.mode == "replace_children":
                     if table.user_fk_column and summary.rows:
                         fk_q = _quote_ident(table.user_fk_column, "mssql")
@@ -1597,10 +1647,18 @@ class ProfileDbWriter:
                             cur.execute(f"UPDATE {qt} SET {sd_q} = 1 WHERE {fk_q} = %s AND {sd_q} = 0", (user_id,))
                         else:
                             cur.execute(f"DELETE FROM {qt} WHERE {fk_q} = %s", (user_id,))
-                    for row in summary.rows:
-                        cols_sql = ", ".join(_quote_ident(k, "mssql") for k in row)
-                        phs = ", ".join("%s" for _ in row)
-                        cur.execute(f"INSERT INTO {qt} ({cols_sql}) VALUES ({phs})", tuple(row.values()))
+                    # One multi-row INSERT per table instead of one per row: each statement is a network
+                    # round trip (~50 ms to staging), and a resume has ~25 child rows. Every row of a table
+                    # has the same columns. SQL Server allows 1000 rows per VALUES list.
+                    rows = summary.rows
+                    for start in range(0, len(rows), _MSSQL_ROWS_PER_INSERT):
+                        chunk = rows[start : start + _MSSQL_ROWS_PER_INSERT]
+                        cols_sql = ", ".join(_quote_ident(k, "mssql") for k in chunk[0])
+                        one = "(" + ", ".join("%s" for _ in chunk[0]) + ")"
+                        cur.execute(
+                            f"INSERT INTO {qt} ({cols_sql}) VALUES {', '.join([one] * len(chunk))}",
+                            tuple(v for row in chunk for v in params(row)),
+                        )
                 else:
                     row = summary.rows[0]
                     where_col = table.user_fk_column or table.primary_key
@@ -1615,13 +1673,17 @@ class ProfileDbWriter:
                         }
                         if upd:
                             set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)
-                            cur.execute(f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s", (*upd.values(), user_id))
+                            cur.execute(f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s", (*params(upd), user_id))
                     elif table.table_name != "BoncUser":
                         cols_sql = ", ".join(_quote_ident(k, "mssql") for k in row)
                         phs = ", ".join("%s" for _ in row)
-                        cur.execute(f"INSERT INTO {qt} ({cols_sql}) VALUES ({phs})", tuple(row.values()))
+                        cur.execute(f"INSERT INTO {qt} ({cols_sql}) VALUES ({phs})", params(row))
                     else:
-                        warnings.append(f"BoncUser row {user_id!r} does not exist yet; skipped insert to preserve account constraints.")
+                        # The account (email, phone, ...) is created by BONC sign-up, never here. Writing addresses or
+                        # experience for a user that doesn't exist would leave orphan rows, so stop before anything is written.
+                        raise SqlGatewayError(
+                            f"No BONC user with UserRowId {user_id!r}. Nothing was written.", "USER_NOT_FOUND", 404
+                        )
             conn.commit()
         except SqlGatewayError:
             conn.rollback()
