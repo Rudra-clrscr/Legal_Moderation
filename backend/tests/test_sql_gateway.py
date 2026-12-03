@@ -418,3 +418,36 @@ def test_mssql_write_stops_when_the_user_does_not_exist(tmp_path, monkeypatch):
         raise AssertionError("expected USER_NOT_FOUND")
     assert conn.rolled_back and not conn.committed
     assert not any(sql.startswith(("INSERT", "UPDATE", "DELETE")) for sql, _ in conn.executed)
+
+
+def test_unreachable_database_gives_a_clear_error(tmp_path, monkeypatch):
+    from app.services.sql_gateway import SqlGatewayError
+
+    writer, spec, _ = _mssql_writer(tmp_path, monkeypatch, user_exists=True)
+
+    def refuse(url):
+        raise OSError("Unable to connect: Adaptive Server is unavailable or does not exist (db.invalid)")
+
+    monkeypatch.setattr(writer, "_connect_mssql", refuse)
+    try:
+        writer.write(_full_canonical_profile(), {}, spec, user_id="11111111-2222-3333-4444-555555555555")
+    except SqlGatewayError as exc:
+        assert exc.code == "DB_UNREACHABLE" and exc.status_code == 503
+        assert "db.invalid" not in exc.message  # the page may be public: no host details
+    else:
+        raise AssertionError("expected DB_UNREACHABLE")
+
+
+def test_sandbox_errors_are_reported_not_hidden(tmp_path):
+    from app.services.sql_gateway import SqlGatewayError, SqliteSandboxRunner, build_bonc_mssql_preset
+
+    db = tmp_path / "sb.db"
+    conn = sqlite3.connect(db)
+    conn.execute('CREATE TABLE "BoncUser" ("UserRowId" TEXT PRIMARY KEY)')  # an older table without the new columns
+    conn.commit(); conn.close()
+    try:
+        SqliteSandboxRunner(db).execute(_full_canonical_profile(), {}, build_bonc_mssql_preset(), user_id="u-1")
+    except SqlGatewayError as exc:
+        assert exc.code == "SANDBOX_WRITE_FAILED" and "FirstName" in exc.message
+    else:
+        raise AssertionError("expected SANDBOX_WRITE_FAILED")

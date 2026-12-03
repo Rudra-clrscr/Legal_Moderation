@@ -1497,6 +1497,10 @@ class SqliteSandboxRunner:
                         cur.execute(f"SELECT * FROM {tq} WHERE {wq} = ?;", (user_id,))
                     queried_back[f"{table.schema_name}.{table.table_name}"] = [dict(r) for r in cur.fetchall()]
                 conn.commit()
+            except sqlite3.Error as exc:  # e.g. a schema column the sandbox table lacks, or a NOT NULL value
+                conn.rollback()
+                logger.warning("Sandbox write failed: %s", exc)
+                raise SqlGatewayError(f"Sandbox write failed: {exc}. Nothing was written.", "SANDBOX_WRITE_FAILED", 422) from exc
             except Exception:
                 conn.rollback()
                 raise
@@ -1619,7 +1623,18 @@ class ProfileDbWriter:
         )
         summary_by_name = {s.table: s for s in summaries}
 
-        conn = self._connect_mssql(url)
+        try:
+            conn = self._connect_mssql(url)
+        except SqlGatewayError:
+            raise
+        except Exception as exc:  # network, firewall, login, TLS: say so instead of "unexpected error"
+            logger.warning("Could not connect to the profile database: %s", exc)  # host details: log only
+            raise SqlGatewayError(
+                "Could not connect to the database. Check LEGAL_PROFILE_DB_URL and that this server can reach "
+                "it on its port (usually 1433). Nothing was written.",
+                "DB_UNREACHABLE",
+                503,
+            ) from exc
         try:
             cur = conn.cursor(as_dict=True)
             cur.execute("SELECT s.name AS sname, t.name AS tname FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id")

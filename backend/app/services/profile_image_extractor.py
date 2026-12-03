@@ -32,13 +32,15 @@ def _load_cascades():
     try:
         import cv2
         import numpy as np  # noqa: F401
-    except ImportError:
-        return None
 
-    default_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
-    alt2_path = cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml"
-    default_cls = cv2.CascadeClassifier(default_path)
-    alt2_cls = cv2.CascadeClassifier(alt2_path)
+        default_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"
+        alt2_path = cv2.data.haarcascades + "haarcascade_frontalface_alt2.xml"
+        default_cls = cv2.CascadeClassifier(default_path)
+        alt2_cls = cv2.CascadeClassifier(alt2_path)
+    except Exception as exc:  # not installed, or a broken install (e.g. two OpenCV wheels in one cv2/)
+        logger.warning("OpenCV face detection unavailable (%s: %s); skipping profile image detection.",
+                       type(exc).__name__, exc)
+        return None
     if default_cls.empty() or alt2_cls.empty():
         logger.warning("OpenCV Haar cascades failed to load; skipping profile image detection.")
         return None

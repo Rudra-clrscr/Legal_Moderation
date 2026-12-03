@@ -23,6 +23,14 @@ RUN pip install torch --index-url https://download.pytorch.org/whl/cpu \
 COPY requirements.txt requirements-ocr.txt ./
 RUN pip install -c /tmp/torch-constraint.txt -r requirements.txt -r requirements-ocr.txt
 
+# Dependencies ask for OpenCV under different names (opencv-python, -headless, -contrib). They all
+# install into the same cv2/ folder, and two of them together can leave it broken ("module 'cv2' has
+# no attribute 'CascadeClassifier'", seen on the server). Keep only the headless build, reinstall it
+# cleanly, and fail the build if the face detector used for resume photos can't load.
+RUN pip uninstall -y opencv-python opencv-contrib-python opencv-contrib-python-headless \
+    && pip install --no-deps --force-reinstall "$(pip freeze | grep -i '^opencv-python-headless==')" \
+    && python -c "import cv2; assert not cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml').empty(), 'OpenCV face detector missing'"
+
 RUN useradd --create-home --uid 1000 app \
     && mkdir -p /app/data /home/app/.cache \
     && chown -R app:app /app/data /home/app/.cache
