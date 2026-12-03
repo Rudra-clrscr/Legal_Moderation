@@ -1012,3 +1012,42 @@ def test_job_profile_fields_and_sync():
         }
     }).job_profile.certifications[0]
     assert cert.issue_date == "March 2024"
+
+
+def test_a_broken_photo_detector_never_fails_the_profile(tmp_path, monkeypatch):
+    """Seen on the server: a broken OpenCV install (`module 'cv2' has no attribute
+    'CascadeClassifier'`) failed the whole autofill at the very end. The photo is optional."""
+    import sys
+    import types
+
+    from fastapi.testclient import TestClient
+
+    import app.services.profile_extractor as pe
+    import app.services.profile_image_extractor as pie
+    from app.main import create_app
+
+    # 1. The detector itself: a cv2 without CascadeClassifier means "no photo", not an exception.
+    broken_cv2 = types.ModuleType("cv2")
+    broken_cv2.data = types.SimpleNamespace(haarcascades="/nowhere/")
+    monkeypatch.setitem(sys.modules, "cv2", broken_cv2)
+    pie._load_cascades.cache_clear()
+    try:
+        assert pie._load_cascades() is None
+    finally:
+        pie._load_cascades.cache_clear()
+
+    # 2. Anything else the photo step raises: the profile still comes back, without a photo.
+    def explode(*args, **kwargs):
+        raise AttributeError("module 'cv2' has no attribute 'CascadeClassifier'")
+
+    monkeypatch.setattr(pe, "extract_profile_image", explode)
+    container = build_test_container(tmp_path, llm=StubLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2)))
+    with TestClient(create_app(container=container)) as client:
+        pdf = make_text_pdf(RESUME_PAGES)
+        res = client.post("/api/profile/extract-resume?layout=canonical", files={"file": ("cv.pdf", pdf, "application/pdf")})
+        assert res.status_code == 200, res.text
+        assert res.json()["basic_details"]["first_name"] == "Aarav" and res.json()["profile_image"] is None
+
+        streamed = client.post("/api/profile/extract-resume?layout=canonical&stream=true",
+                               files={"file": ("cv.pdf", pdf, "application/pdf")}).text
+        assert "event: result" in streamed and "event: error" not in streamed

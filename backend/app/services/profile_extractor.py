@@ -916,7 +916,11 @@ class ProfileExtractionService:
                     if dumped != last_sent:
                         last_emit, last_sent = time.monotonic(), dumped
                         yield ExtractionEvent("partial", profile=partial_profile, custom=partial_custom)
-                profile_image = await img_task
+                try:
+                    profile_image = await img_task
+                except Exception:  # the photo is optional: never fail the whole profile over it
+                    logger.warning("Profile photo detection failed; returning the profile without a photo.", exc_info=True)
+                    profile_image = None
             except BaseException:
                 if not img_task.done():
                     img_task.cancel()
