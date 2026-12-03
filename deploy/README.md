@@ -1,6 +1,6 @@
 # Deploying SVM Astra AI on a Linux server
 
-This sets up the SVM Astra AI **API** on one Ubuntu server (written for Ubuntu 24.04, CPU only, no GPU needed) behind HTTPS, with BONC admin sign-in. The server serves the API endpoints, their Swagger docs (`/docs`), and the web pages: the profile page with resume autofill (`/profile.html`, with its Admin and SQL Sandbox tabs) and the document demo (`/`). The pages ask for a BONC Admin AuthToken, keep it for that browser tab only, and send it with every API call. `SERVE_UI=false` in `deploy/.env` turns the pages off; `/` then redirects to `/docs`.
+This sets up the SVM Astra AI **API** on one Ubuntu server (written for Ubuntu 24.04, CPU only, no GPU needed) behind HTTPS, with BONC admin sign-in. The server serves the API endpoints, their Swagger docs (`/docs`), and the web pages: the profile page with resume autofill (`/profile.html`, with its Admin and SQL Sandbox tabs) and the document demo (`/`). The pages ask for a BONC Admin AuthToken, keep it for that browser tab only, and send it with every API call. `DEMO_OPEN=true` lets the pages work without signing in (only requests made from the pages; Swagger and other callers still need a token, but anyone imitating the pages gets the same access). `SERVE_UI=false` in `deploy/.env` turns the pages off, which also ends `DEMO_OPEN`; `/` then redirects to `/docs`.
 
 ```
 internet ──HTTPS──▶ nginx (:443, Let's Encrypt) ──▶ app container (127.0.0.1:8600) ──▶ ollama container (internal only)

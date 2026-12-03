@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     # The demo / profile pages in app/static. The server deploy turns them off: it serves only the
     # API and its Swagger docs (/docs), and "/" redirects to /docs.
     serve_ui: bool = True
+    # Let API calls made by those pages skip sign-in (server demo). Only requests whose Referer is one
+    # of the pages on this same host qualify; Swagger, scripts and other apps still need a token. A
+    # page can't keep a secret, so anyone imitating the pages gets the same access. Needs serve_ui.
+    demo_pages_open: bool = False
 
     # --- Sign-in (BONC admin tokens, verified by the BONC .NET backend; see app/auth.py) ---
     # Unset = sign-in off (local development). Set it on any server reachable from outside.

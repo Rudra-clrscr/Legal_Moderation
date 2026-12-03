@@ -26,6 +26,7 @@ import json
 import logging
 import re
 import time
+from urllib.parse import urlsplit
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol
 
@@ -39,6 +40,8 @@ logger = logging.getLogger(__name__)
 
 # Paths that never need a token: the uptime / container health check.
 PUBLIC_API_PATHS = frozenset({"/api/health"})
+# The web pages whose API calls may skip sign-in when LEGAL_DEMO_PAGES_OPEN is on (not /docs).
+DEMO_PAGES = frozenset({"/", "/index.html", "/profile.html", "/demo.html"})
 
 # Declares the Bearer scheme in the OpenAPI schema, so Swagger UI (/docs) shows an "Authorize"
 # button and sends the token with "Try it out". The token itself is checked below.
@@ -217,6 +220,29 @@ def build_admin_verifier(settings: Settings) -> AdminVerifier | None:
     return CachedVerifier(verifier, ttl) if ttl > 0 else verifier
 
 
+def _from_open_demo_page(request: Request, prefix: str) -> bool:
+    """True for a call made by one of the served demo pages on this host, when the server allows
+    those without sign-in (LEGAL_DEMO_PAGES_OPEN + LEGAL_SERVE_UI). Browsers set Referer (and Origin
+    on POST) themselves, so other websites can't claim it; a script can, which is the accepted cost."""
+    container = getattr(request.app.state, "container", None)
+    settings = getattr(container, "settings", None)
+    if not (settings and settings.demo_pages_open and settings.serve_ui):
+        return False
+    referer = urlsplit(request.headers.get("referer") or "")
+    own = request.base_url  # scheme and host as the browser saw them (uvicorn --proxy-headers)
+    if (referer.scheme, referer.netloc.lower()) != (own.scheme, own.netloc.lower()):
+        return False
+    origin = request.headers.get("origin")
+    if origin and origin.rstrip("/").lower() != f"{own.scheme}://{own.netloc}".lower():
+        return False
+    page = referer.path or "/"
+    if prefix:  # served under a path of a shared domain: only this app's pages, not the other app's
+        if page != prefix and not page.startswith(prefix + "/"):
+            return False
+        page = page[len(prefix):] or "/"
+    return page in DEMO_PAGES
+
+
 async def require_admin(
     request: Request,
     _: HTTPAuthorizationCredentials | None = Security(_bearer_scheme),
@@ -227,6 +253,8 @@ async def require_admin(
     if prefix and path.startswith(prefix + "/"):  # served under a path prefix (uvicorn --root-path)
         path = path[len(prefix):]
     if verifier is None or path in PUBLIC_API_PATHS:
+        return None
+    if _from_open_demo_page(request, prefix):
         return None
     from bonc_auth.fastapi import FastAPIAdminGuard
 

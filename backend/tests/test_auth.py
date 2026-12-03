@@ -255,3 +255,41 @@ def test_api_under_a_path_prefix(env):  # noqa: F811
         assert client.get("/openapi.json").json()["servers"] == [{"url": "/svm"}]   # "Try it out" -> /svm/api/...
         assert client.get("/", follow_redirects=False).headers["location"] == "/svm/docs"
     assert verifier.tokens == ["admin-token"]
+
+
+def _demo_client(env, *, open_pages=True, serve_ui=True, root_path=""):  # noqa: F811
+    _, container = env
+    container.settings.serve_ui = serve_ui
+    container.settings.demo_pages_open = open_pages
+    return TestClient(create_app(container=container, admin_verifier=FakeVerifier()), root_path=root_path)
+
+
+def test_demo_pages_can_skip_sign_in_when_allowed(env):  # noqa: F811
+    with _demo_client(env) as client:
+        page = {"Referer": "http://testserver/profile.html"}
+        assert client.get("/api/profile/fields", headers=page).status_code == 200
+        assert client.get("/api/admin/sql-schemas", headers={**page, "Origin": "http://testserver"}).status_code == 200
+        assert client.get("/api/documents", headers={"Referer": "http://testserver/"}).status_code == 200
+        # Not from a demo page: still needs a token.
+        assert client.get("/api/profile/fields").status_code == 401                                   # no Referer
+        assert client.get("/api/profile/fields", headers={"Referer": "http://testserver/docs"}).status_code == 401  # Swagger
+        assert client.get("/api/profile/fields", headers={"Referer": "https://evil.example/profile.html"}).status_code == 401
+        assert client.get("/api/profile/fields", headers={**page, "Origin": "https://evil.example"}).status_code == 401
+        assert client.get("/api/profile/fields", headers=bearer("admin-token")).status_code == 200    # tokens still work
+
+
+def test_demo_pages_under_a_prefix_only_count_for_this_app(env):  # noqa: F811
+    with _demo_client(env, root_path="/svm") as client:
+        assert client.get("/svm/api/profile/fields", headers={"Referer": "http://testserver/svm/profile.html"}).status_code == 200
+        # Another app on the same domain (e.g. the moderation API's own pages) doesn't qualify.
+        assert client.get("/svm/api/profile/fields", headers={"Referer": "http://testserver/profile.html"}).status_code == 401
+        assert client.get("/svm/api/profile/fields", headers={"Referer": "http://testserver/svm/docs"}).status_code == 401
+
+
+def test_demo_pages_need_sign_in_by_default_and_without_pages(env):  # noqa: F811
+    page = {"Referer": "http://testserver/profile.html"}
+    with _demo_client(env, open_pages=False) as client:
+        assert client.get("/api/profile/fields", headers=page).status_code == 401
+    with _demo_client(env, serve_ui=False) as client:  # pages dropped from the server: access closes too
+        assert client.get("/api/profile/fields", headers=page).status_code == 401
+    assert Settings().demo_pages_open is False
