@@ -8,7 +8,8 @@ pydantic-settings>=2.3
 # Document handling (pypdf text layer + password-protected PDFs; crypto extra = AES support)
 pypdf[crypto]>=5.0
 pillow>=10.4
-opencv-python-headless>=4.9
+# <5: OpenCV 5 moved the Haar face detector (CascadeClassifier, used for resume photos) out of the main package.
+opencv-python-headless>=4.9,<5
 
 # Retrieval
 chromadb>=0.5.20
