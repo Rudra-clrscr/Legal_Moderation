@@ -618,7 +618,7 @@ def _join_pages(pages: list[ParsedPage]) -> str:
     return "\n\n".join(p.markdown for p in pages if p.markdown.strip()).strip()
 
 
-_PARTIAL_INTERVAL_S = 0.8
+_PARTIAL_INTERVAL_S = 2.0
 
 
 @dataclass
@@ -657,6 +657,7 @@ class ProfileExtractionService:
         self._llm = llm
         self._settings = settings
         self._warmed_key: tuple[str | None, int | None] | None = None
+        self._warm_lock: asyncio.Lock | None = None
 
     def _options(self, fields: ProfileFieldConfig | None = None) -> GenerationOptions:
         return GenerationOptions(
@@ -675,15 +676,18 @@ class ProfileExtractionService:
         """Load the model and have it read the fixed part of the prompt (instructions and the JSON
         shape, everything before the resume text). Ollama keeps that in its prompt cache, so the
         next upload only reads the resume: on CPU the fixed part alone takes ~15 s."""
-        if hasattr(self._llm, "warm_up"):
-            await self._llm.warm_up()
-        else:
+        if self._warm_lock is None:
+            self._warm_lock = asyncio.Lock()
+        async with self._warm_lock:
             await self._llm.ensure_ready()
-        provider = self._llm.status.get("provider")
-        key = (provider, fields.version if fields else None)
-        if provider == "ollama" and self._warmed_key != key:  # the ONNX worker keeps no prompt cache
-            await self._generate(_profile_messages("", fields), replace(self._options(fields), max_new_tokens=1))
-        self._warmed_key = key
+            provider = self._llm.status.get("provider")
+            key = (provider, fields.version if fields else None)
+            if provider == "ollama":
+                if self._warmed_key != key:  # /api/chat warms both the model and the prompt prefix cache in one call
+                    await self._generate(_profile_messages("", fields), replace(self._options(fields), max_new_tokens=1))
+            elif hasattr(self._llm, "warm_up"):
+                await self._llm.warm_up()
+            self._warmed_key = key
 
     async def _generate_stream(
         self, messages: list[ChatMessage], options: GenerationOptions
@@ -908,7 +912,7 @@ class ProfileExtractionService:
                     # Each finished line holds a finished value (see _partial_profile).
                     if not partials or "\n" not in piece or time.monotonic() - last_emit < _PARTIAL_INTERVAL_S:
                         continue
-                    partial = _partial_profile(raw_output, resume_text, primary_phone, fields)
+                    partial = await asyncio.to_thread(_partial_profile, raw_output, resume_text, primary_phone, fields)
                     if partial is None:
                         continue
                     partial_profile, partial_custom = partial

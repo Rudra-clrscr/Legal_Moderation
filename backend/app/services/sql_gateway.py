@@ -22,6 +22,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1081,6 +1082,12 @@ def coerce_sql_date(value: Any) -> str | None:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
         if 1 <= mo <= 12 and 1 <= d <= 31:
             return f"{y:04d}-{mo:02d}-{d:02d}"
+    if m := re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-]((?:19|20)\d{2})", s):
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if 1 <= mo <= 12 and 1 <= d <= 31:
+            return f"{y:04d}-{mo:02d}-{d:02d}"
+        if 1 <= d <= 12 and 1 <= mo <= 31:
+            return f"{y:04d}-{d:02d}-{mo:02d}"
     if m := re.fullmatch(r"((?:19|20)\d{2})-(\d{1,2})", s):
         y, mo = int(m.group(1)), int(m.group(2))
         if 1 <= mo <= 12:
@@ -1405,6 +1412,121 @@ def _sqlite_type(dtype: str) -> str:
     return "TEXT"
 
 
+def _execute_sqlite(
+    db_path: Path,
+    lock: threading.Lock,
+    canonical_profile: dict[str, Any],
+    custom_values: dict[str, Any] | None,
+    spec: SqlSchemaSpec,
+    *,
+    user_id: str,
+    target: Literal["sandbox_sqlite", "database"] = "sandbox_sqlite",
+    reset_tables: bool = False,
+) -> SqlExecutionResult:
+    """Create missing SQLite tables and execute mapped profile writes in a single transaction."""
+    sqlite_spec = spec.model_copy(update={"dialect": "sqlite"})
+    summaries, statements, warnings = map_profile_to_tables(
+        canonical_profile, custom_values, sqlite_spec, user_id=user_id
+    )
+
+    with lock:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            cur = conn.cursor()
+            for table in sqlite_spec.tables:
+                tq = _quote_ident(table.table_name, "sqlite")
+                if reset_tables:
+                    cur.execute(f"DROP TABLE IF EXISTS {tq};")
+                col_defs: list[str] = []
+                for col in table.columns:
+                    _check_ident(col.name)
+                    cq = _quote_ident(col.name, "sqlite")
+                    pk_part = " PRIMARY KEY" if col.is_primary_key else ""
+                    null_part = " NOT NULL" if not col.nullable and not col.is_primary_key else ""
+                    col_defs.append(f"{cq} {_sqlite_type(col.data_type)}{pk_part}{null_part}")
+                cur.execute(f"CREATE TABLE IF NOT EXISTS {tq} ({', '.join(col_defs)});")
+
+            summary_by_name = {s.table: s for s in summaries}
+            for table in sqlite_spec.tables:
+                full_name = f"{table.schema_name}.{table.table_name}"
+                summary = summary_by_name.get(full_name)
+                if not summary or summary.operation == "skipped_empty":
+                    continue
+                tq = _quote_ident(table.table_name, "sqlite")
+                if table.mode == "replace_children":
+                    if table.user_fk_column and summary.rows:
+                        fk_q = _quote_ident(table.user_fk_column, "sqlite")
+                        if table.replace_strategy == "soft_delete" and table.soft_delete_column:
+                            sd_q = _quote_ident(table.soft_delete_column, "sqlite")
+                            cur.execute(f"UPDATE {tq} SET {sd_q} = 1 WHERE {fk_q} = ? AND {sd_q} = 0;", (user_id,))
+                        else:
+                            cur.execute(f"DELETE FROM {tq} WHERE {fk_q} = ?;", (user_id,))
+                    for row in summary.rows:
+                        cols_sql = ", ".join(_quote_ident(k, "sqlite") for k in row)
+                        phs = ", ".join("?" for _ in row)
+                        cur.execute(f"INSERT INTO {tq} ({cols_sql}) VALUES ({phs});", list(row.values()))
+                else:
+                    row = summary.rows[0]
+                    where_col = table.user_fk_column or table.primary_key
+                    wq = _quote_ident(where_col, "sqlite")
+                    cur.execute(f"SELECT 1 FROM {tq} WHERE {wq} = ? LIMIT 1;", (user_id,))
+                    exists = cur.fetchone() is not None
+                    if exists:
+                        upd = {
+                            k: v
+                            for k, v in row.items()
+                            if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
+                        }
+                        if upd:
+                            set_sql = ", ".join(f"{_quote_ident(k, 'sqlite')} = ?" for k in upd)
+                            cur.execute(f"UPDATE {tq} SET {set_sql} WHERE {wq} = ?;", [*upd.values(), user_id])
+                    else:
+                        cols_sql = ", ".join(_quote_ident(k, "sqlite") for k in row)
+                        phs = ", ".join("?" for _ in row)
+                        cur.execute(f"INSERT INTO {tq} ({cols_sql}) VALUES ({phs});", list(row.values()))
+
+            queried_back: dict[str, list[dict[str, Any]]] = {}
+            if target == "sandbox_sqlite":
+                for table in sqlite_spec.tables:
+                    tq = _quote_ident(table.table_name, "sqlite")
+                    where_col = table.user_fk_column or table.primary_key
+                    wq = _quote_ident(where_col, "sqlite")
+                    if table.soft_delete_column:
+                        sd_q = _quote_ident(table.soft_delete_column, "sqlite")
+                        cur.execute(f"SELECT * FROM {tq} WHERE {wq} = ? AND {sd_q} = 0;", (user_id,))
+                    else:
+                        cur.execute(f"SELECT * FROM {tq} WHERE {wq} = ?;", (user_id,))
+                    queried_back[f"{table.schema_name}.{table.table_name}"] = [dict(r) for r in cur.fetchall()]
+            conn.commit()
+        except sqlite3.Error as exc:  # e.g. a schema column the table lacks, or a NOT NULL value
+            conn.rollback()
+            code = "SANDBOX_WRITE_FAILED" if target == "sandbox_sqlite" else "DB_WRITE_FAILED"
+            label = "Sandbox" if target == "sandbox_sqlite" else "Database"
+            logger.warning("%s SQLite write failed: %s", label, exc)
+            raise SqlGatewayError(f"{label} write failed: {exc}. Nothing was written.", code, 422) from exc
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    return SqlExecutionResult(
+        schema_id=spec.id,
+        schema_name=spec.name,
+        dialect="sqlite",
+        target=target,
+        saved=True,
+        user_id=user_id,
+        tables=summaries,
+        statements=statements,
+        unmapped_profile_fields=spec.unmapped_profile_fields,
+        warnings=warnings,
+        queried_back=queried_back,
+    )
+
+
 class SqliteSandboxRunner:
     """Isolated local SQLite database for testing schema mappings and SQL writes without touching Prod."""
 
@@ -1421,104 +1543,15 @@ class SqliteSandboxRunner:
         user_id: str,
         reset_tables: bool = False,
     ) -> SqlExecutionResult:
-        sqlite_spec = spec.model_copy(update={"dialect": "sqlite"})
-        summaries, statements, warnings = map_profile_to_tables(
-            canonical_profile, custom_values, sqlite_spec, user_id=user_id
-        )
-
-        with self._lock:
-            self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            conn = sqlite3.connect(self._db_path)
-            conn.row_factory = sqlite3.Row
-            try:
-                cur = conn.cursor()
-                for table in sqlite_spec.tables:
-                    tq = _quote_ident(table.table_name, "sqlite")
-                    if reset_tables:
-                        cur.execute(f"DROP TABLE IF EXISTS {tq};")
-                    col_defs: list[str] = []
-                    for col in table.columns:
-                        _check_ident(col.name)
-                        cq = _quote_ident(col.name, "sqlite")
-                        pk_part = " PRIMARY KEY" if col.is_primary_key else ""
-                        null_part = " NOT NULL" if not col.nullable and not col.is_primary_key else ""
-                        col_defs.append(f"{cq} {_sqlite_type(col.data_type)}{pk_part}{null_part}")
-                    cur.execute(f"CREATE TABLE IF NOT EXISTS {tq} ({', '.join(col_defs)});")
-
-                # Execute statements inside a transaction; for upsert_user, insert if row does not exist yet.
-                summary_by_name = {s.table: s for s in summaries}
-                for table in sqlite_spec.tables:
-                    full_name = f"{table.schema_name}.{table.table_name}"
-                    summary = summary_by_name.get(full_name)
-                    if not summary or summary.operation == "skipped_empty":
-                        continue
-                    tq = _quote_ident(table.table_name, "sqlite")
-                    if table.mode == "replace_children":
-                        if table.user_fk_column and summary.rows:
-                            fk_q = _quote_ident(table.user_fk_column, "sqlite")
-                            if table.replace_strategy == "soft_delete" and table.soft_delete_column:
-                                sd_q = _quote_ident(table.soft_delete_column, "sqlite")
-                                cur.execute(f"UPDATE {tq} SET {sd_q} = 1 WHERE {fk_q} = ? AND {sd_q} = 0;", (user_id,))
-                            else:
-                                cur.execute(f"DELETE FROM {tq} WHERE {fk_q} = ?;", (user_id,))
-                        for row in summary.rows:
-                            cols_sql = ", ".join(_quote_ident(k, "sqlite") for k in row)
-                            phs = ", ".join("?" for _ in row)
-                            cur.execute(f"INSERT INTO {tq} ({cols_sql}) VALUES ({phs});", list(row.values()))
-                    else:
-                        row = summary.rows[0]
-                        where_col = table.user_fk_column or table.primary_key
-                        wq = _quote_ident(where_col, "sqlite")
-                        cur.execute(f"SELECT 1 FROM {tq} WHERE {wq} = ? LIMIT 1;", (user_id,))
-                        exists = cur.fetchone() is not None
-                        if exists:
-                            upd = {
-                                k: v
-                                for k, v in row.items()
-                                if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
-                            }
-                            if upd:
-                                set_sql = ", ".join(f"{_quote_ident(k, 'sqlite')} = ?" for k in upd)
-                                cur.execute(f"UPDATE {tq} SET {set_sql} WHERE {wq} = ?;", [*upd.values(), user_id])
-                        else:
-                            cols_sql = ", ".join(_quote_ident(k, "sqlite") for k in row)
-                            phs = ", ".join("?" for _ in row)
-                            cur.execute(f"INSERT INTO {tq} ({cols_sql}) VALUES ({phs});", list(row.values()))
-
-                queried_back: dict[str, list[dict[str, Any]]] = {}
-                for table in sqlite_spec.tables:
-                    tq = _quote_ident(table.table_name, "sqlite")
-                    where_col = table.user_fk_column or table.primary_key
-                    wq = _quote_ident(where_col, "sqlite")
-                    if table.soft_delete_column:
-                        sd_q = _quote_ident(table.soft_delete_column, "sqlite")
-                        cur.execute(f"SELECT * FROM {tq} WHERE {wq} = ? AND {sd_q} = 0;", (user_id,))
-                    else:
-                        cur.execute(f"SELECT * FROM {tq} WHERE {wq} = ?;", (user_id,))
-                    queried_back[f"{table.schema_name}.{table.table_name}"] = [dict(r) for r in cur.fetchall()]
-                conn.commit()
-            except sqlite3.Error as exc:  # e.g. a schema column the sandbox table lacks, or a NOT NULL value
-                conn.rollback()
-                logger.warning("Sandbox write failed: %s", exc)
-                raise SqlGatewayError(f"Sandbox write failed: {exc}. Nothing was written.", "SANDBOX_WRITE_FAILED", 422) from exc
-            except Exception:
-                conn.rollback()
-                raise
-            finally:
-                conn.close()
-
-        return SqlExecutionResult(
-            schema_id=spec.id,
-            schema_name=spec.name,
-            dialect="sqlite",
-            target="sandbox_sqlite",
-            saved=True,
+        return _execute_sqlite(
+            self._db_path,
+            self._lock,
+            canonical_profile,
+            custom_values,
+            spec,
             user_id=user_id,
-            tables=summaries,
-            statements=statements,
-            unmapped_profile_fields=spec.unmapped_profile_fields,
-            warnings=warnings,
-            queried_back=queried_back,
+            target="sandbox_sqlite",
+            reset_tables=reset_tables,
         )
 
 
@@ -1552,12 +1585,88 @@ def _parse_mssql_url(url: str) -> tuple[str, int, str, str, str]:
 class ProfileDbWriter:
     """Writes mapped profile rows directly to the configured MSSQL or SQLite database."""
 
+    _TABLE_CACHE_TTL_S = 300.0
+
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
+        self._sqlite_lock = threading.Lock()
+        self._table_cache_lock = threading.Lock()
+        self._table_cache: dict[str, tuple[float, set[tuple[str, str]]]] = {}
 
     @property
     def is_configured(self) -> bool:
         return bool(self._settings.profile_db_url and self._settings.profile_db_url.strip())
+
+    def _validate_mssql_user_id(self, spec: SqlSchemaSpec, user_id: str) -> str:
+        bonc_tbl = next((t for t in spec.tables if t.table_name == "BoncUser"), None)
+        if bonc_tbl is not None:
+            uid_col = next((c for c in bonc_tbl.columns if c.name == (bonc_tbl.user_fk_column or bonc_tbl.primary_key)), None)
+            if uid_col and "uniqueidentifier" in uid_col.data_type.lower():
+                try:
+                    return str(uuid.UUID(user_id)).upper()
+                except ValueError as exc:
+                    raise SqlGatewayError(
+                        "Invalid `user_id`: expected a UUID (UserRowId).", "INVALID_USER_ID", 422
+                    ) from exc
+        return user_id
+
+    def _get_existing_tables(self, cur, url: str) -> set[tuple[str, str]]:
+        now = time.monotonic()
+        with self._table_cache_lock:
+            hit = self._table_cache.get(url)
+            if hit and hit[0] > now:
+                return hit[1]
+        cur.execute("SELECT s.name AS sname, t.name AS tname FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id")
+        tables = {(r["sname"].lower(), r["tname"].lower()) for r in cur.fetchall()}
+        with self._table_cache_lock:
+            self._table_cache[url] = (now + self._TABLE_CACHE_TTL_S, tables)
+        return tables
+
+    def _invalidate_table_cache(self, url: str) -> None:
+        with self._table_cache_lock:
+            self._table_cache.pop(url, None)
+
+    def _open_mssql(self, url: str):
+        try:
+            return self._connect_mssql(url)
+        except SqlGatewayError:
+            raise
+        except Exception as exc:  # network, firewall, login, TLS: say so instead of "unexpected error"
+            logger.warning("Could not connect to the profile database: %s", exc)  # host details: log only
+            raise SqlGatewayError(
+                "Could not connect to the database. Check LEGAL_PROFILE_DB_URL and that this server can reach "
+                "it on its port (usually 1433). Nothing was written.",
+                "DB_UNREACHABLE",
+                503,
+            ) from exc
+
+    def preflight(self, spec: SqlSchemaSpec, *, user_id: str) -> None:
+        """Fail fast before running OCR/LLM extraction when DB is unreachable or user_id is missing."""
+        if not self.is_configured:
+            raise SqlGatewayError(
+                "Direct database persistence is not configured (set LEGAL_PROFILE_DB_URL).",
+                "DB_NOT_CONFIGURED",
+                503,
+            )
+        url = self._settings.profile_db_url.strip()
+        if not url.startswith(("mssql://", "mssql+pymssql://")):
+            return
+        uid = self._validate_mssql_user_id(spec, user_id)
+        bonc_tbl = next((t for t in spec.tables if t.table_name == "BoncUser"), None)
+        conn = self._open_mssql(url)
+        try:
+            cur = conn.cursor(as_dict=True)
+            existing_tables = self._get_existing_tables(cur, url)
+            if bonc_tbl is not None and (bonc_tbl.schema_name.lower(), bonc_tbl.table_name.lower()) in existing_tables:
+                bonc_qt = _quote_table(bonc_tbl, "mssql")
+                bonc_wq = _quote_ident(bonc_tbl.user_fk_column or bonc_tbl.primary_key, "mssql")
+                cur.execute(f"SELECT TOP 1 1 AS found FROM {bonc_qt} WHERE {bonc_wq} = %s", (uid,))
+                if cur.fetchone() is None:
+                    raise SqlGatewayError(
+                        f"No BONC user with UserRowId {uid!r}. Nothing was written.", "USER_NOT_FOUND", 404
+                    )
+        finally:
+            conn.close()
 
     def write(
         self,
@@ -1576,10 +1685,15 @@ class ProfileDbWriter:
         url = self._settings.profile_db_url.strip()
         if url.startswith("sqlite:///"):
             db_file = Path(url[len("sqlite:///") :])
-            runner = SqliteSandboxRunner(db_file)
-            res = runner.execute(canonical_profile, custom_values, spec, user_id=user_id)
-            res.target = "database"
-            return res
+            return _execute_sqlite(
+                db_file,
+                self._sqlite_lock,
+                canonical_profile,
+                custom_values,
+                spec,
+                user_id=user_id,
+                target="database",
+            )
 
         if url.startswith(("mssql://", "mssql+pymssql://")):
             return self._write_mssql(url, canonical_profile, custom_values, spec, user_id=user_id)
@@ -1617,28 +1731,34 @@ class ProfileDbWriter:
         *,
         user_id: str,
     ) -> SqlExecutionResult:
+        t_start = time.perf_counter()
         mssql_spec = spec.model_copy(update={"dialect": "mssql"})
+        user_id = self._validate_mssql_user_id(mssql_spec, user_id)
+        bonc_tbl = next((t for t in mssql_spec.tables if t.table_name == "BoncUser"), None)
+
         summaries, statements, warnings = map_profile_to_tables(
             canonical_profile, custom_values, mssql_spec, user_id=user_id
         )
         summary_by_name = {s.table: s for s in summaries}
 
-        try:
-            conn = self._connect_mssql(url)
-        except SqlGatewayError:
-            raise
-        except Exception as exc:  # network, firewall, login, TLS: say so instead of "unexpected error"
-            logger.warning("Could not connect to the profile database: %s", exc)  # host details: log only
-            raise SqlGatewayError(
-                "Could not connect to the database. Check LEGAL_PROFILE_DB_URL and that this server can reach "
-                "it on its port (usually 1433). Nothing was written.",
-                "DB_UNREACHABLE",
-                503,
-            ) from exc
+        conn = self._open_mssql(url)
         try:
             cur = conn.cursor(as_dict=True)
-            cur.execute("SELECT s.name AS sname, t.name AS tname FROM sys.tables t JOIN sys.schemas s ON t.schema_id = s.schema_id")
-            existing_tables = {(r["sname"].lower(), r["tname"].lower()) for r in cur.fetchall()}
+            existing_tables = self._get_existing_tables(cur, url)
+
+            # Always verify BoncUser exists before touching child tables, even if BoncUser itself has no updates.
+            bonc_verified = False
+            if bonc_tbl is not None and (bonc_tbl.schema_name.lower(), bonc_tbl.table_name.lower()) in existing_tables:
+                bonc_qt = _quote_table(bonc_tbl, "mssql")
+                bonc_wq = _quote_ident(bonc_tbl.user_fk_column or bonc_tbl.primary_key, "mssql")
+                cur.execute(f"SELECT TOP 1 1 AS found FROM {bonc_qt} WHERE {bonc_wq} = %s", (user_id,))
+                if cur.fetchone() is None:
+                    # The account (email, phone, ...) is created by BONC sign-up, never here. Writing addresses or
+                    # experience for a user that doesn't exist would leave orphan rows, so stop before anything is written.
+                    raise SqlGatewayError(
+                        f"No BONC user with UserRowId {user_id!r}. Nothing was written.", "USER_NOT_FOUND", 404
+                    )
+                bonc_verified = True
 
             for table in mssql_spec.tables:
                 full_name = f"{table.schema_name}.{table.table_name}"
@@ -1678,33 +1798,53 @@ class ProfileDbWriter:
                     row = summary.rows[0]
                     where_col = table.user_fk_column or table.primary_key
                     wq = _quote_ident(where_col, "mssql")
-                    cur.execute(f"SELECT TOP 1 1 AS found FROM {qt} WHERE {wq} = %s", (user_id,))
-                    exists = cur.fetchone() is not None
-                    if exists:
-                        upd = {
-                            k: v
-                            for k, v in row.items()
-                            if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
-                        }
+                    upd = {
+                        k: v
+                        for k, v in row.items()
+                        if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
+                    }
+                    if bonc_verified and table.table_name == "BoncUser":
                         if upd:
                             set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)
                             cur.execute(f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s", (*params(upd), user_id))
-                    elif table.table_name != "BoncUser":
+                    elif upd and table.table_name != "BoncUser":
+                        # Atomic single-round-trip upsert: avoids a separate SELECT TOP 1 RTT per table.
+                        set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)
                         cols_sql = ", ".join(_quote_ident(k, "mssql") for k in row)
                         phs = ", ".join("%s" for _ in row)
-                        cur.execute(f"INSERT INTO {qt} ({cols_sql}) VALUES ({phs})", params(row))
-                    else:
-                        # The account (email, phone, ...) is created by BONC sign-up, never here. Writing addresses or
-                        # experience for a user that doesn't exist would leave orphan rows, so stop before anything is written.
-                        raise SqlGatewayError(
-                            f"No BONC user with UserRowId {user_id!r}. Nothing was written.", "USER_NOT_FOUND", 404
+                        cur.execute(
+                            f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s; "
+                            f"IF @@ROWCOUNT = 0 INSERT INTO {qt} ({cols_sql}) VALUES ({phs});",
+                            (*params(upd), user_id, *params(row)),
                         )
+                    else:
+                        cur.execute(f"SELECT TOP 1 1 AS found FROM {qt} WHERE {wq} = %s", (user_id,))
+                        exists = cur.fetchone() is not None
+                        if exists:
+                            if upd:
+                                set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)
+                                cur.execute(f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s", (*params(upd), user_id))
+                        elif table.table_name != "BoncUser":
+                            cols_sql = ", ".join(_quote_ident(k, "mssql") for k in row)
+                            phs = ", ".join("%s" for _ in row)
+                            cur.execute(f"INSERT INTO {qt} ({cols_sql}) VALUES ({phs})", params(row))
+                        else:
+                            raise SqlGatewayError(
+                                f"No BONC user with UserRowId {user_id!r}. Nothing was written.", "USER_NOT_FOUND", 404
+                            )
             conn.commit()
+            logger.info(
+                "MSSQL direct DB write finished in %.3fs (schema=%s, tables=%d)",
+                time.perf_counter() - t_start,
+                spec.id,
+                sum(1 for s in summaries if s.operation != "skipped_empty"),
+            )
         except SqlGatewayError:
             conn.rollback()
             raise
         except Exception as exc:
             conn.rollback()
+            self._invalidate_table_cache(url)
             logger.exception("MSSQL profile write failed")
             raise SqlGatewayError(f"Database write failed: {exc}", "DB_WRITE_FAILED", 502) from exc
         finally:

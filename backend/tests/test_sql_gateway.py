@@ -451,3 +451,103 @@ def test_sandbox_errors_are_reported_not_hidden(tmp_path):
         assert exc.code == "SANDBOX_WRITE_FAILED" and "FirstName" in exc.message
     else:
         raise AssertionError("expected SANDBOX_WRITE_FAILED")
+
+
+def test_date_coercion_handles_dmy_formats():
+    assert coerce_sql_date("15/03/1998") == "1998-03-15"
+    assert coerce_sql_date("14-08-1995") == "1995-08-14"
+
+
+def test_direct_db_write_persists_resume_filename_without_sandbox(tmp_path):
+    db_file = tmp_path / "bonc_direct.db"
+    container = build_test_container(tmp_path, llm=StubLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2)))
+    container.settings.profile_db_url = f"sqlite:///{db_file.as_posix()}"
+    uid = "11111111-2222-3333-4444-555555555555"
+
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(
+            "/api/profile/extract-resume?layout=canonical",
+            files={"file": ("aarav_cv.pdf", make_text_pdf(RESUME_PAGES), "application/pdf")},
+            data={"save": "true", "user_id": uid},
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["job_profile"]["resume_file_name"] == "aarav_cv.pdf"
+        assert body["_sql"]["saved"] is True
+        assert body["_sql"]["target"] == "database"
+
+    assert not container.settings.sandbox_db_file.exists()
+    conn = sqlite3.connect(db_file)
+    resume_name = conn.execute("SELECT ResumeFileName FROM CandidateProfiles WHERE UserId = ?", (uid,)).fetchone()
+    conn.close()
+    assert resume_name == ("aarav_cv.pdf",)
+
+
+def test_mssql_write_validates_uuid_and_checks_bonc_user_when_empty(tmp_path, monkeypatch):
+    from app.services.sql_gateway import SqlGatewayError
+
+    writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=False)
+    try:
+        writer.write(_full_canonical_profile(), {}, spec, user_id="not-a-uuid")
+    except SqlGatewayError as exc:
+        assert exc.code == "INVALID_USER_ID" and exc.status_code == 422
+    else:
+        raise AssertionError("expected INVALID_USER_ID")
+
+    # Profile with no BoncUser columns still verifies BoncUser exists before touching child tables.
+    only_skills = {"education_and_experience": {"skills": {"primary": [{"name": "Python"}]}}}
+    try:
+        writer.write(only_skills, {}, spec, user_id="11111111-2222-3333-4444-555555555555")
+    except SqlGatewayError as exc:
+        assert exc.code == "USER_NOT_FOUND" and exc.status_code == 404
+    else:
+        raise AssertionError("expected USER_NOT_FOUND")
+    assert conn.rolled_back and not conn.committed
+
+
+def test_profile_html_wires_upload_button_for_direct_db_write():
+    html = Path(__file__).resolve().parents[1].joinpath("app/static/profile.html").read_text(encoding="utf-8")
+    assert 'id="saveDirectDb"' in html
+    assert 'id="afUserId"' in html
+    assert "extractUrl: '/api/profile/extract-resume?layout=canonical'" in html
+    assert "if (wantsDbWrite) fd.append('save', 'true');" in html
+
+
+def test_mssql_write_caches_tables_and_uses_atomic_upserts(tmp_path, monkeypatch):
+    writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=True)
+    uid = "11111111-2222-3333-4444-555555555555"
+
+    writer.write(_full_canonical_profile(), {}, spec, user_id=uid)
+    first_selects = [sql for sql, _ in conn.executed if sql.startswith("SELECT")]
+    assert len(first_selects) == 2  # sys.tables + single BoncUser check (no duplicate or per-table SELECTs)
+    upserts = [sql for sql, _ in conn.executed if "IF @@ROWCOUNT = 0 INSERT INTO" in sql]
+    assert any("[CandidateProfiles]" in s for s in upserts)
+    assert any("[CareerPreferences]" in s for s in upserts)
+
+    # Second write reuses cached sys.tables (only 1 SELECT for BoncUser check)
+    conn.executed.clear()
+    writer.write(_full_canonical_profile(), {}, spec, user_id=uid)
+    second_selects = [sql for sql, _ in conn.executed if sql.startswith("SELECT")]
+    assert len(second_selects) == 1 and "BoncUser" in second_selects[0]
+
+
+def test_extract_resume_preflights_mssql_before_running_llm(tmp_path, monkeypatch):
+    llm = StubLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2))
+    container = build_test_container(tmp_path, llm=llm)
+    container.settings.profile_db_url = "mssql://USER:PASSWORD@db.invalid:1433/DATABASE"
+
+    from app.services.sql_gateway import ProfileDbWriter, build_bonc_mssql_preset
+
+    container.profile_db_writer = ProfileDbWriter(container.settings)
+    conn = _FakeConn(build_bonc_mssql_preset(), user_exists=False)
+    monkeypatch.setattr(container.profile_db_writer, "_connect_mssql", lambda url: conn)
+
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(
+            "/api/profile/extract-resume?layout=canonical",
+            files={"file": ("aarav.pdf", make_text_pdf(RESUME_PAGES), "application/pdf")},
+            data={"save": "true", "user_id": "11111111-2222-3333-4444-555555555555"},
+        )
+        assert res.status_code == 404
+        assert res.json()["error"]["code"] == "USER_NOT_FOUND"
+        assert llm.calls == []  # failed fast before touching OCR/LLM
