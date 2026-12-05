@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 import uuid
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
@@ -483,12 +484,22 @@ def _actor(request: Request) -> str | None:
     return str(admin.get("adminId")) if isinstance(admin, dict) and admin.get("adminId") else None
 
 
+def _attach_resume_filename(profile: BONCProfileExtraction, filename: str | None) -> None:
+    """Record the uploaded resume file name so direct SQL writes persist CandidateProfiles.ResumeFileName."""
+    clean = Path(filename).name.strip() if filename else ""
+    if not clean:
+        return
+    if not profile.job_profile.resume_file_name:
+        profile.job_profile.resume_file_name = clean[:260]
+
+
 def _persist_or_preview_sql(
     c: Container,
     profile: BONCProfileExtraction,
     custom: dict[str, Any] | None,
     *,
     schema_id: str | None,
+    spec: SqlSchemaSpec | None = None,
     user_id: str | None,
     do_save: bool,
     sandbox: bool,
@@ -496,24 +507,24 @@ def _persist_or_preview_sql(
 ) -> SqlExecutionResult | None:
     if not (do_save or sandbox or include_sql_preview):
         return None
-    spec = _sql_store(c).get(schema_id)
+    resolved_spec = spec or _sql_store(c).get(schema_id)
     canonical = profile.model_dump(mode="json", exclude={"profile_image"})
     uid = user_id or "00000000-0000-0000-0000-000000000001"
     if do_save:
-        return _db_writer(c).write(canonical, custom, spec, user_id=uid)
+        return _db_writer(c).write(canonical, custom, resolved_spec, user_id=uid)
     if sandbox:
-        return _sandbox_runner(c).execute(canonical, custom, spec, user_id=uid)
-    summaries, statements, warnings = map_profile_to_tables(canonical, custom, spec, user_id=uid)
+        return _sandbox_runner(c).execute(canonical, custom, resolved_spec, user_id=uid)
+    summaries, statements, warnings = map_profile_to_tables(canonical, custom, resolved_spec, user_id=uid)
     return SqlExecutionResult(
-        schema_id=spec.id,
-        schema_name=spec.name,
-        dialect=spec.dialect,
+        schema_id=resolved_spec.id,
+        schema_name=resolved_spec.name,
+        dialect=resolved_spec.dialect,
         target="preview_only",
         saved=False,
         user_id=user_id,
         tables=summaries,
         statements=statements,
-        unmapped_profile_fields=spec.unmapped_profile_fields,
+        unmapped_profile_fields=resolved_spec.unmapped_profile_fields,
         warnings=warnings,
     )
 
@@ -619,37 +630,59 @@ async def extract_resume(
                 "DB_NOT_CONFIGURED",
                 503,
             )
+    t_req_start = time.perf_counter()
+    sql_spec: SqlSchemaSpec | None = None
     if do_save or sandbox or include_sql_preview:
-        _sql_store(c).get(schema_id)
+        sql_spec = _sql_store(c).get(schema_id)
+    preflight_s = 0.0
+    if do_save and sql_spec is not None and effective_user_id is not None:
+        t_pre = time.perf_counter()
+        await asyncio.to_thread(writer.preflight, sql_spec, user_id=effective_user_id)
+        preflight_s = time.perf_counter() - t_pre
 
     tmp_path = await _save_resume_upload(file, c)
     extractor = _profile_extractor(c)
     fields = _field_store(c).get()
 
     if not wants_stream:
+        t_ext = time.perf_counter()
         try:
             profile, custom = await extractor.extract_with_custom(
                 tmp_path, primary_phone=primary_phone_number, fields=fields
             )
         finally:
             tmp_path.unlink(missing_ok=True)
+        extract_s = time.perf_counter() - t_ext
+        _attach_resume_filename(profile, file.filename)
         shaped = _shape(profile, custom, fields, layout)
+        t_sql = time.perf_counter()
         sql_res = await asyncio.to_thread(
             _persist_or_preview_sql,
             c,
             profile,
             custom,
             schema_id=schema_id,
+            spec=sql_spec,
             user_id=effective_user_id,
             do_save=do_save,
             sandbox=sandbox,
             include_sql_preview=include_sql_preview,
         )
+        sql_s = time.perf_counter() - t_sql
         if sql_res is not None:
             shaped["_sql"] = sql_res.model_dump(mode="json")
+        logger.info(
+            "extract_resume(json) completed in %.2fs (preflight=%.3fs extract=%.2fs sql=%.3fs save=%s)",
+            time.perf_counter() - t_req_start,
+            preflight_s,
+            extract_s,
+            sql_s,
+            do_save,
+        )
         return JSONResponse(shaped)
 
     async def events() -> AsyncIterator[str]:
+        t_ext = time.perf_counter()
         stream_iter = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
         try:
             async for event in stream_iter:
@@ -659,23 +692,37 @@ async def extract_resume(
                     data = _shape(event.profile, event.custom, fields, layout, partial=True)
                     yield format_sse("partial", data)
                 else:
+                    extract_s = time.perf_counter() - t_ext
+                    _attach_resume_filename(event.profile, file.filename)
                     shaped = _shape(event.profile, event.custom, fields, layout)
+                    sql_s = 0.0
                     if do_save or sandbox or include_sql_preview:
                         if do_save or sandbox:
                             yield format_sse("stage", {"stage": "saving"})
+                        t_sql = time.perf_counter()
                         sql_res = await asyncio.to_thread(
                             _persist_or_preview_sql,
                             c,
                             event.profile,
                             event.custom,
                             schema_id=schema_id,
+                            spec=sql_spec,
                             user_id=effective_user_id,
                             do_save=do_save,
                             sandbox=sandbox,
                             include_sql_preview=include_sql_preview,
                         )
+                        sql_s = time.perf_counter() - t_sql
                         if sql_res is not None:
                             shaped["_sql"] = sql_res.model_dump(mode="json")
+                    logger.info(
+                        "extract_resume(sse) completed in %.2fs (preflight=%.3fs extract=%.2fs sql=%.3fs save=%s)",
+                        time.perf_counter() - t_req_start,
+                        preflight_s,
+                        extract_s,
+                        sql_s,
+                        do_save,
+                    )
                     yield format_sse("result", shaped)
         except LegalBotError as exc:
             yield format_sse("error", {**exc.to_dict(), "status": exc.status_code})

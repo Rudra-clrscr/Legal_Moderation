@@ -1051,3 +1051,56 @@ def test_a_broken_photo_detector_never_fails_the_profile(tmp_path, monkeypatch):
         streamed = client.post("/api/profile/extract-resume?layout=canonical&stream=true",
                                files={"file": ("cv.pdf", pdf, "application/pdf")}).text
         assert "event: result" in streamed and "event: error" not in streamed
+
+
+def test_warm_up_deduplicates_concurrent_calls_for_ollama(tmp_path):
+    import asyncio
+
+    class OllamaStubLLM(StubLLM):
+        status = {"state": "ready", "error": None, "provider": "ollama", "model_path": "stub"}
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.warm_calls = 0
+
+        async def warm_up(self) -> None:
+            self.warm_calls += 1
+
+        async def stream(self, messages, options=None):
+            await asyncio.sleep(0.05)
+            async for piece in super().stream(messages, options):
+                yield piece
+
+    llm = OllamaStubLLM(reply="{}")
+    settings = Settings(data_dir=tmp_path, llm_load_on_startup=False)
+    service = ProfileExtractionService(DocumentParser([PyPdfTextStrategy()]), llm, settings)
+
+    async def run_both():
+        await asyncio.gather(service.warm_up(), service.warm_up())
+
+    asyncio.run(run_both())
+    assert llm.warm_calls == 0  # skipped redundant /api/generate when Ollama /api/chat warms prefix
+    assert len(llm.calls) == 1  # concurrent callers share a single prefix warmup
+
+
+def test_svm_internal_type_error_skips_duplicate_svm_enhanced(tmp_path):
+    class FailingSvm:
+        name = "svm"
+        def is_available(self): return True
+        def extract(self, pdf_path): raise TypeError("'NoneType' object is not iterable")
+
+    class FailingSvmEnhanced:
+        name = "svm_enhanced"
+        calls = 0
+        def is_available(self): return True
+        def extract(self, pdf_path):
+            self.calls += 1
+            raise TypeError("'NoneType' object is not iterable")
+
+    enh = FailingSvmEnhanced()
+    parser = DocumentParser([FailingSvm(), enh, PyPdfTextStrategy()])
+    pdf_path = tmp_path / "resume.pdf"
+    pdf_path.write_bytes(make_text_pdf(RESUME_PAGES))
+    parsed = parser.parse(parser.prepare(pdf_path, tmp_path))
+    assert enh.calls == 0
+    assert parsed.parser_used == "pypdf"

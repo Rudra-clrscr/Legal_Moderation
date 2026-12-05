@@ -600,15 +600,20 @@ class DocumentParser:
         warnings = list(prepared.warnings)
         failures: list[str] = []
         best: ParsedDocument | None = None
+        skip_svm_enhanced = False
 
         for strategy in self._strategies:
             if not strategy.is_available():
+                continue
+            if strategy.name == "svm_enhanced" and skip_svm_enhanced:
                 continue
             try:
                 pages = strategy.extract(prepared.path)
             except Exception as exc:
                 logger.warning("Extraction strategy %s failed: %s", strategy.name, exc, exc_info=True)
                 failures.append(f"{self.public_name(strategy.name)}: {type(exc).__name__}")
+                if strategy.name == "svm" and isinstance(exc, TypeError):
+                    skip_svm_enhanced = True
                 continue
 
             pages = [ParsedPage(p.number, clean_markdown(p.markdown)) for p in pages]

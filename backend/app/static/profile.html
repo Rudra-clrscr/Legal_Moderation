@@ -152,6 +152,11 @@
   .drop-text small { display: block; color: var(--sub); font-size: 12px; margin-top: 2px; }
   .replace-opt { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--muted); margin-top: 10px; cursor: pointer; width: fit-content; }
   .replace-opt input { accent-color: var(--brand); width: 15px; height: 15px; }
+  .af-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 10px; }
+  .af-options .replace-opt { margin-top: 0; }
+  .af-db-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex: 1 1 320px; }
+  .af-db-uid { display: flex; align-items: center; gap: 6px; flex: 1 1 240px; max-width: 410px; }
+  .af-db-uid .input { min-height: 32px; padding: 5px 9px; font-size: 12.5px; }
 
   .progress { border: 1px solid var(--line); border-radius: var(--r-md); padding: 14px; }
   .progress-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
@@ -602,6 +607,7 @@
         <h2 id="afTitle">BONC Astra AI · Autofill from resume <span class="new-pill">Astra AI</span></h2>
         <p>Upload your resume and BONC Astra AI will read it and fill in your profile. Review every ✦ field before saving.</p>
       </div>
+      <span class="adm-badge" id="afDbBadge" hidden></span>
     </div>
 
     <div id="afIdle">
@@ -615,10 +621,22 @@
         </span>
       </label>
       <input type="file" id="resumeInput" class="sr-only" accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/png,image/jpeg,image/tiff,image/webp,image/bmp">
-      <label class="replace-opt">
-        <input type="checkbox" id="replaceExisting">
-        Replace fields I've already filled
-      </label>
+      <div class="af-options">
+        <label class="replace-opt">
+          <input type="checkbox" id="replaceExisting">
+          Replace fields I've already filled
+        </label>
+        <div class="af-db-bar" id="afDbBar" hidden>
+          <label class="replace-opt" title="Write extracted profile directly to the SQL database via POST /api/profile/extract-resume">
+            <input type="checkbox" id="saveDirectDb">
+            Save directly to SQL database
+          </label>
+          <div class="af-db-uid" id="afDbUidWrap">
+            <input type="text" class="input adm-mono" id="afUserId" placeholder="Target UserRowId (UUID)" aria-label="Target UserRowId (UUID)" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn btn-outline btn-sm" id="afUseTokenUid" hidden title="Use the UserRowId from your signed-in BONC token">Use my ID</button>
+          </div>
+        </div>
+      </div>
     </div>
 
     <div id="afBusy" class="progress" hidden>
@@ -933,7 +951,7 @@ let xhr = null;
 /* ======================================================================
    Utilities
    ====================================================================== */
-function clone(o) { return JSON.parse(JSON.stringify(o)); }
+function clone(o) { return typeof structuredClone === 'function' ? structuredClone(o) : JSON.parse(JSON.stringify(o)); }
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
@@ -1915,10 +1933,14 @@ const RENDERERS = {
   career: renderCareer,
 };
 let rendering = false; // Chrome fires focusout on the focused element when innerHTML removes it
-function renderForms() {
+function renderForms(onlyTab = null) {
   rendering = true;
   try {
-    for (const [tab, fn] of Object.entries(RENDERERS)) document.getElementById('panel-' + tab).innerHTML = fn();
+    if (onlyTab && RENDERERS[onlyTab]) {
+      document.getElementById('panel-' + onlyTab).innerHTML = RENDERERS[onlyTab]();
+    } else {
+      for (const [tab, fn] of Object.entries(RENDERERS)) document.getElementById('panel-' + tab).innerHTML = fn();
+    }
   } finally {
     rendering = false;
   }
@@ -2002,7 +2024,10 @@ function switchTab(tab, { focus = false } = {}) {
     if (typeof openAdmin === 'function') openAdmin(); else window.__openAdminPending = true;
   } else if (isSandbox) {
     if (typeof openSandbox === 'function') openSandbox(); else window.__openSandboxPending = true;
-  } else activeTab = tab;
+  } else {
+    activeTab = tab;
+    if (typeof streamBase !== 'undefined' && streamBase) renderForms(tab);
+  }
   for (const t of Object.keys(TABS)) {
     const btn = document.getElementById('tab-' + t);
     const on = t === tab && !isToolTab;
@@ -2548,8 +2573,85 @@ const els = {
   busyBar: document.getElementById('busyBar'),
   busyText: document.getElementById('busyText'),
   replace: document.getElementById('replaceExisting'),
+  dbBadge: document.getElementById('afDbBadge'),
+  dbBar: document.getElementById('afDbBar'),
+  saveDirectDb: document.getElementById('saveDirectDb'),
+  dbUidWrap: document.getElementById('afDbUidWrap'),
+  userId: document.getElementById('afUserId'),
+  useTokenUid: document.getElementById('afUseTokenUid'),
 };
 document.getElementById('dropHint').textContent = `PDF, DOC, DOCX or image (PNG, JPG, TIFF, WEBP) · up to ${CONFIG.maxResumeMb} MB`;
+
+const AF_UID_KEY = 'bonc.profile.userId.v1';
+let dbConfigured = false;
+let activeSqlSchema = null;
+
+function tokenUserId() {
+  try {
+    const tok = sessionStorage.getItem('svm_auth_token') || '';
+    const parts = tok.split('.');
+    if (parts.length !== 3) return '';
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const json = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)));
+    return String(json?.UserRowId || '').trim();
+  } catch { return ''; }
+}
+function syncAfUidVisibility() {
+  if (!els.dbUidWrap) return;
+  const show = Boolean(els.saveDirectDb?.checked || els.userId?.value.trim());
+  els.dbUidWrap.hidden = !show;
+}
+function applyDbStatus(configured, schemaId) {
+  dbConfigured = Boolean(configured);
+  activeSqlSchema = schemaId || null;
+  if (els.dbBadge) {
+    els.dbBadge.hidden = !dbConfigured && CONFIG.saveToDb !== true;
+    els.dbBadge.className = 'adm-badge ' + (dbConfigured ? 'hinted' : 'custom');
+    els.dbBadge.textContent = dbConfigured
+      ? `Direct DB Ready${activeSqlSchema ? ' · ' + activeSqlSchema : ''}`
+      : 'Autofill Only';
+  }
+  const showBar = dbConfigured || CONFIG.saveToDb === true || Boolean(CONFIG.userId);
+  if (els.dbBar) els.dbBar.hidden = !showBar;
+  if (els.saveDirectDb) {
+    if (CONFIG.saveToDb !== null) els.saveDirectDb.checked = CONFIG.saveToDb;
+    else els.saveDirectDb.checked = dbConfigured;
+    els.saveDirectDb.disabled = !dbConfigured && CONFIG.saveToDb !== true;
+  }
+  syncAfUidVisibility();
+}
+(function initAutofillDbControls() {
+  let savedUid = '';
+  try { savedUid = sessionStorage.getItem(AF_UID_KEY) || ''; } catch { /* ignore */ }
+  const initialUid = (CONFIG.userId || savedUid || '').trim();
+  if (els.userId && initialUid) els.userId.value = initialUid;
+  const tokUid = tokenUserId();
+  if (els.useTokenUid && tokUid) {
+    els.useTokenUid.hidden = false;
+    els.useTokenUid.addEventListener('click', () => {
+      if (!els.userId) return;
+      els.userId.value = tokUid;
+      try { sessionStorage.setItem(AF_UID_KEY, tokUid); } catch { /* ignore */ }
+      if (els.saveDirectDb && dbConfigured) els.saveDirectDb.checked = true;
+      syncAfUidVisibility();
+    });
+  }
+  els.saveDirectDb?.addEventListener('change', syncAfUidVisibility);
+  els.userId?.addEventListener('input', () => {
+    const v = els.userId.value.trim();
+    try {
+      if (v) sessionStorage.setItem(AF_UID_KEY, v);
+      else sessionStorage.removeItem(AF_UID_KEY);
+    } catch { /* ignore */ }
+  });
+  if (CONFIG.saveToDb === true || CONFIG.userId) applyDbStatus(false, null);
+  if (!MOCK) {
+    fetch('/api/admin/sql-schemas')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (d) applyDbStatus(Boolean(d.db_configured), d.active_schema_id); })
+      .catch(() => {});
+  }
+})();
 
 els.input.addEventListener('change', () => { if (els.input.files[0]) startExtraction(els.input.files[0]); els.input.value = ''; });
 els.drop.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); els.input.click(); } });
@@ -2597,7 +2699,7 @@ const STAGE_TEXT = {
   warming: 'Warming up BONC Astra AI…',
   reading: 'BONC Astra AI is reading your resume…',
   extracting: 'BONC Astra AI is filling in your details…',
-  saving: 'Saving extracted details to SQL…',
+  saving: 'Saving extracted details directly to SQL database…',
 };
 
 /* ---------- Streaming autofill: fields fill in while the model is still writing ----------
@@ -2623,7 +2725,7 @@ function applyPartial(raw) {
   }
   restoreStreamBase();
   const res = applyExtraction(raw, { replace: els.replace.checked });
-  renderForms();
+  renderForms(TABS[activeTab] ? activeTab : null);
   busyNote = res.filled ? `${res.filled} field${res.filled === 1 ? '' : 's'} filled so far` : '';
 }
 function endStream() {   // back to the profile before the upload (the final result is applied after)
@@ -2663,6 +2765,17 @@ function startExtraction(file) {
   }
   if (file.size === 0) {
     renderResult({ kind: 'err', title: 'File is empty', body: 'Please choose a different resume file.' });
+    return;
+  }
+  const targetUid = (els.userId?.value || CONFIG.userId || '').trim();
+  const wantsDbWrite = els.saveDirectDb ? els.saveDirectDb.checked : (CONFIG.saveToDb === true);
+  if (!MOCK && wantsDbWrite && !targetUid) {
+    renderResult({
+      kind: 'err',
+      title: 'Target UserRowId required for direct DB write',
+      body: 'Enter the target UserRowId (UUID) to write directly to the SQL database, or uncheck “Save directly to SQL database” for form autofill only.',
+    });
+    els.userId?.focus();
     return;
   }
   setBusy(true, file);
@@ -2729,8 +2842,11 @@ function sendResume(file, url) {
   const fd = new FormData();
   fd.append('file', file, file.name);
   if (CONFIG.primaryPhone) fd.append('primary_phone_number', CONFIG.primaryPhone);
-  if (CONFIG.userId) fd.append('user_id', CONFIG.userId);
-  if (CONFIG.saveToDb !== null) fd.append('save', CONFIG.saveToDb ? 'true' : 'false');
+  const targetUid = (els.userId?.value || CONFIG.userId || '').trim();
+  const wantsDbWrite = els.saveDirectDb ? els.saveDirectDb.checked : (CONFIG.saveToDb === true);
+  if (targetUid) fd.append('user_id', targetUid);
+  if (wantsDbWrite) fd.append('save', 'true');
+  else if (dbConfigured || CONFIG.saveToDb === false) fd.append('save', 'false');
   req.send(fd);
 }
 
@@ -2773,7 +2889,23 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
     if (!state.job_profile.resume_file_name) state.job_profile.resume_file_name = fileName;
     if (!state.career_preferences.resume_file_name) state.career_preferences.resume_file_name = fileName;
   }
+  const sqlSaved = Boolean(data?._sql?.saved);
+  const sqlTarget = data?._sql?.target === 'database' ? 'SQL database' : 'SQLite sandbox';
+  const writtenTables = (data?._sql?.tables || []).filter(t => t.rows_affected > 0).map(t => `${t.table.replace(/^dbo\./, '')} (${t.rows_affected})`);
+  const sqlNote = sqlSaved
+    ? ` Saved directly to ${sqlTarget} (${data._sql.schema_id})${data._sql.user_id ? ` for UserRowId ${data._sql.user_id}` : ''}` +
+      (writtenTables.length ? `: ${writtenTables.join(', ')}.` : '.')
+    : '';
   if (res.filled === 0) {
+    if (sqlSaved) {
+      renderResult({
+        kind: 'ok',
+        title: `Saved ${fileName} directly to ${sqlTarget}`,
+        body: (res.kept ? `Form already had values for ${res.kept} field${res.kept === 1 ? '' : 's'}.` : 'Extraction complete.') + sqlNote,
+        warnings: [...(res.warnings || []), ...(data?._sql?.warnings || [])],
+      });
+      return;
+    }
     renderResult({
       kind: 'info',
       title: 'Nothing new to fill',
@@ -2783,21 +2915,23 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
     return;
   }
   undoSnapshot = snapshot;
-  dirty = true;
+  dirty = !sqlSaved;
   renderForms();
   // After a streamed fill the user may be watching another tab: leave them there.
   const perTab = Object.entries(TABS).map(([t, ss]) => [t, ss.reduce((n, s) => n + (res.perSection[s] || 0), 0)]).filter(([, n]) => n);
   if (!streamed) switchTab(perTab[0]?.[0] || 'basic');
   const parts = perTab.map(([t, n]) => `${document.getElementById('tab-' + t).firstChild.textContent.trim()} (${n})`);
   if (res.photoFilled) parts.push('Profile Photo');
-  const sqlNote = data?._sql?.saved
-    ? ` Saved to ${data._sql.target === 'database' ? 'SQL database' : 'SQLite sandbox'} (${data._sql.schema_id}).`
-    : '';
   renderResult({
     kind: 'ok',
-    title: `Filled ${res.filled} field${res.filled === 1 ? '' : 's'} from ${fileName}`,
-    body: `${parts.join(', ')}. Fields marked “✦ From resume” are highlighted. Review them, then click Save Changes.` +
-      (res.kept ? ` ${res.kept} field${res.kept === 1 ? '' : 's'} kept your existing value.` : '') + sqlNote,
+    title: sqlSaved
+      ? `Filled ${res.filled} field${res.filled === 1 ? '' : 's'} & saved directly to ${sqlTarget}`
+      : `Filled ${res.filled} field${res.filled === 1 ? '' : 's'} from ${fileName}`,
+    body: `${parts.join(', ')}. ` +
+      (sqlSaved
+        ? `Fields marked “✦ From resume” are highlighted.${sqlNote}`
+        : `Fields marked “✦ From resume” are highlighted. Review them, then click Save Changes.`) +
+      (res.kept ? ` ${res.kept} field${res.kept === 1 ? '' : 's'} kept your existing value.` : ''),
     warnings: [...(res.warnings || []), ...(data?._sql?.warnings || [])],
     undo: true,
   });
@@ -3416,6 +3550,7 @@ async function sbLoad() {
   try {
     sb.data = await admFetch(SANDBOX.listUrl);
     if (!sb.selectedId) sb.selectedId = sb.data.active_schema_id;
+    if (typeof applyDbStatus === 'function') applyDbStatus(Boolean(sb.data.db_configured), sb.data.active_schema_id);
   } catch (e) {
     sb.error = `Could not load SQL schemas: ${e.message}`;
   } finally {

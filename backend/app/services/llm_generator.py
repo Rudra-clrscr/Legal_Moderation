@@ -158,6 +158,8 @@ class LLMGenerator:
         self._state: Literal["not_loaded", "loading", "ready", "error"] = "not_loaded"
         self._load_error: str | None = None
         self._active_provider: str = provider
+        self._ollama_client: Any = None
+        self._ollama_client_loop: asyncio.AbstractEventLoop | None = None
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "LLMGenerator":
@@ -266,6 +268,14 @@ class LLMGenerator:
     def close(self) -> None:
         conn, process = self._conn, self._process
         self._state = "not_loaded"
+        client, loop = self._ollama_client, self._ollama_client_loop
+        self._ollama_client = None
+        self._ollama_client_loop = None
+        if client is not None and loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(lambda: asyncio.create_task(client.aclose()))
+            except RuntimeError:
+                pass
         if conn is not None:
             try:
                 self._send(("shutdown", None, None))
@@ -314,6 +324,18 @@ class LLMGenerator:
             return estimate_tokens(text)
         return len(self._tokenizer.encode(text, add_special_tokens=False).ids)
 
+    def _get_ollama_client(self):
+        import httpx
+
+        loop = asyncio.get_running_loop()
+        if self._ollama_client is None or self._ollama_client_loop is not loop or self._ollama_client.is_closed:
+            self._ollama_client = httpx.AsyncClient(
+                base_url=self.ollama_base_url.rstrip("/"),
+                timeout=httpx.Timeout(120.0, connect=5.0),
+            )
+            self._ollama_client_loop = loop
+        return self._ollama_client
+
     # -- Generation ------------------------------------------------------------------
     async def warm_up(self) -> None:
         """Load the model before the first request needs it (a cold load costs ~5 s).
@@ -324,12 +346,10 @@ class LLMGenerator:
         await self.ensure_ready()
         if getattr(self, "_active_provider", None) != "ollama":
             return
-        import httpx
 
         body = {"model": self.ollama_model, "prompt": "", "keep_alive": _OLLAMA_KEEP_ALIVE,
                 "options": {"num_ctx": self.context_window}}
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as client:
-            await client.post(f"{self.ollama_base_url.rstrip('/')}/api/generate", json=body)
+        await self._get_ollama_client().post("/api/generate", json=body)
 
     async def _stream_ollama(
         self, messages: Sequence[ChatMessage], options: GenerationOptions
@@ -337,8 +357,6 @@ class LLMGenerator:
         # Ollama's native /api/chat: its OpenAI-compatible /v1 endpoint ignores "options", which
         # left every request on the default 4096-token context (long resumes were cut off) and
         # reloaded the model whenever a native call used a different context.
-        import httpx
-
         # Always the full window: a num_ctx that varies per request forces a model reload.
         ollama_opts: dict[str, Any] = {
             "num_ctx": self.context_window,
@@ -365,9 +383,7 @@ class LLMGenerator:
         try:
             # Leaving this block (also when a consumer stops early) closes the HTTP stream, so
             # Ollama stops generating.
-            async with httpx.AsyncClient(
-                base_url=self.ollama_base_url.rstrip("/"), timeout=httpx.Timeout(120.0, connect=5.0)
-            ) as client, client.stream("POST", "/api/chat", json=body) as resp:
+            async with self._get_ollama_client().stream("POST", "/api/chat", json=body) as resp:
                 if resp.status_code != 200:
                     detail = (await resp.aread()).decode("utf-8", "replace")[:300]
                     raise LLMGenerationError(f"Ollama returned HTTP {resp.status_code}: {detail}")
