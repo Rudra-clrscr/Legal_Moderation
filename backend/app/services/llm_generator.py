@@ -19,6 +19,7 @@ import itertools
 import json
 import logging
 import multiprocessing
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,8 +34,14 @@ from app.services.llm_worker import MIN_NEW_TOKENS, worker_main
 logger = logging.getLogger(__name__)
 
 _SPECIAL_TOKENS = ("<|im_end|>", "<|endoftext|>", "<|im_start|>", "</s>")
-# Keep the model loaded between uploads: a cold load adds ~5 s to the next request.
-_OLLAMA_KEEP_ALIVE = "30m"
+
+
+def _ollama_keep_alive(value: str) -> str | int:
+    """Ollama takes a duration ("30m") or seconds; a negative number keeps the model loaded forever."""
+    value = (value or "").strip() or "30m"
+    return int(value) if re.fullmatch(r"-?\d+", value) else value
+
+
 _LOAD_TIMEOUT_S = 900
 
 
@@ -127,6 +134,7 @@ class LLMGenerator:
         provider: Literal["auto", "ollama", "onnx"] = "onnx",
         ollama_base_url: str = "http://127.0.0.1:11434",
         ollama_model: str = "qwen2.5:3b",
+        ollama_keep_alive: str = "30m",
         template: str = "chatml",
         execution_provider: str | None = None,
         context_window: int = 8192,
@@ -140,6 +148,7 @@ class LLMGenerator:
         self.provider = provider
         self.ollama_base_url = ollama_base_url
         self.ollama_model = ollama_model
+        self.ollama_keep_alive = _ollama_keep_alive(ollama_keep_alive)
         self.execution_provider = execution_provider
         self.context_window = context_window
         self.defaults = defaults
@@ -168,6 +177,7 @@ class LLMGenerator:
             provider=settings.llm_provider,
             ollama_base_url=settings.ollama_base_url,
             ollama_model=settings.ollama_model,
+            ollama_keep_alive=settings.ollama_keep_alive,
             template=settings.llm_prompt_template,
             execution_provider=settings.llm_execution_provider,
             context_window=settings.llm_context_window,
@@ -347,7 +357,7 @@ class LLMGenerator:
         if getattr(self, "_active_provider", None) != "ollama":
             return
 
-        body = {"model": self.ollama_model, "prompt": "", "keep_alive": _OLLAMA_KEEP_ALIVE,
+        body = {"model": self.ollama_model, "prompt": "", "keep_alive": self.ollama_keep_alive,
                 "options": {"num_ctx": self.context_window}}
         await self._get_ollama_client().post("/api/generate", json=body)
 
@@ -374,7 +384,7 @@ class LLMGenerator:
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": True,
             "options": ollama_opts,
-            "keep_alive": _OLLAMA_KEEP_ALIVE,
+            "keep_alive": self.ollama_keep_alive,
         }
         if options.json_schema is not None:
             body["format"] = options.json_schema
