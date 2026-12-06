@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     llm_provider: Literal["auto", "ollama", "onnx"] = "auto"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:3b"
+    # How long Ollama keeps the model in memory after a request ("30m", "2h"; -1 = always). An unload
+    # costs the next upload a model reload plus re-reading the fixed prompt (~30 s+ on a CPU server).
+    ollama_keep_alive: str = "30m"
 
     # DirectML int4 model utilizes the GPU for fast token streaming; fallback to CPU folder if absent.
     llm_model_path: Path = (

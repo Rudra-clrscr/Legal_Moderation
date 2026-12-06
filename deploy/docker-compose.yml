@@ -16,7 +16,7 @@ services:
       OLLAMA_MAX_LOADED_MODELS: "1"
       OLLAMA_FLASH_ATTENTION: "1"
       OLLAMA_KV_CACHE_TYPE: "q8_0"
-      OLLAMA_KEEP_ALIVE: "30m"
+      OLLAMA_KEEP_ALIVE: "${OLLAMA_KEEP_ALIVE:--1}"
     volumes:
       - ollama:/root/.ollama
     healthcheck:
@@ -40,6 +40,8 @@ services:
       LEGAL_LLM_PROVIDER: ollama
       LEGAL_OLLAMA_BASE_URL: http://ollama:11434
       LEGAL_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      # -1 = keep the model loaded (an unload costs the next upload ~30 s+ on CPU); e.g. 30m to free RAM when idle
+      LEGAL_OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
       LEGAL_AUTH_VERIFY_URL: ${LEGAL_AUTH_VERIFY_URL:?Set LEGAL_AUTH_VERIFY_URL in deploy/.env (the BONC .NET verify-admin endpoint)}
       # URL_PREFIX (e.g. /svm) when served under a path of a shared domain; nginx strips it, uvicorn adds it back.
       UVICORN_ROOT_PATH: ${URL_PREFIX:-}

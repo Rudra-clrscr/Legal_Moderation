@@ -799,6 +799,22 @@ def test_ollama_native_chat_sends_context_penalty_and_json_mode(monkeypatch):
     body = seen["body"]
     assert body["format"] == "json" and body["stream"] is True
     assert body["options"] == {"num_ctx": 8192, "num_predict": 100, "temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.05}
+    assert body["keep_alive"] == "30m"
+
+
+def test_ollama_keep_alive_is_configurable():
+    # The server keeps the model loaded (-1): an unload costs the next upload a reload plus
+    # re-reading the fixed prompt. Ollama wants a negative *number* for "forever", not the string "-1".
+    from pathlib import Path
+
+    from app.config import Settings
+    from app.services import llm_generator as lg
+
+    assert lg.LLMGenerator(Path("unused"), ollama_keep_alive="-1").ollama_keep_alive == -1
+    assert lg.LLMGenerator(Path("unused"), ollama_keep_alive="2h").ollama_keep_alive == "2h"
+    assert lg.LLMGenerator(Path("unused"), ollama_keep_alive=" ").ollama_keep_alive == "30m"
+    settings = Settings(ollama_keep_alive="-1", _env_file=None)
+    assert lg.LLMGenerator.from_settings(settings).ollama_keep_alive == -1
 
 
 def _sse_events(text: str) -> list[tuple[str, dict]]:
