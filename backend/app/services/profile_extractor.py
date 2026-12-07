@@ -191,7 +191,7 @@ Field notes (BONC Astra AI filling rules):
 - Use only the keys shown above. Do not add other sections (no projects, personal_details or hobbies).
 - basic_details: split full name cleanly into first/middle/last; copy primary_address only when explicitly written.
 - networking.social_links: include LinkedIn, GitHub, and portfolio URLs written in the resume.
-- education: one entry for every qualification listed, including school (10th, 12th, SSC, HSC); to_date is the passing year.
+- education: one entry for every qualification listed (degree, diploma, certificate programme, school: 10th, 12th, SSC, HSC), each on its own even when several are written on one line; institute_name is the college, university or school, never the degree; to_date is the passing year.
 - experience: only the 2 latest jobs, newest first (the current job first); just 1 when the resume lists only one job. Only real employers: never a course, certificate, project or school. Write to_date as "Present" for ongoing roles. Include any project/client name so Astra AI can attribute key outcomes to where each contribution applied.
 - skills: skill names exactly as written in the resume, most important first (at most 11; top 5 fill Primary skills). Name each skill or tool once; never repeat an item.
 - tools: software, frameworks, platforms and methodologies named in the resume (at most 10), e.g. .NET Core, jQuery, React, Git, SQL Server, Excel, SAP, Jira.

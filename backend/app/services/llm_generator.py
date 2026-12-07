@@ -395,6 +395,9 @@ class LLMGenerator:
             "model": self.ollama_model,
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "stream": True,
+            # Models that can reason first (Qwen3.5) would write hidden thinking tokens before
+            # the answer, which costs minutes on CPU; models without it ignore the flag.
+            "think": False,
             "options": ollama_opts,
             "keep_alive": self.ollama_keep_alive,
         }

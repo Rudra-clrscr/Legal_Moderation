@@ -1447,22 +1447,89 @@ def _has_month(value: str | None) -> bool:
     return first is not None and first == _parse_ym(value, default_month=7)
 
 
+_MONTH_YEAR = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(?:19|20)\d{2}"
+_DATE_TOKEN = rf"(?:{_MONTH_YEAR}|\d{{1,2}}[/.-](?:19|20)\d{{2}}|(?:19|20)\d{{2}}[/.-]\d{{1,2}}|(?:19|20)\d{{2}})"
+# The start of a date range: "Nov 2019 – Mar 2021", "03/2018 - Present", and "Aug 2019 - Nov" whose
+# end year went to the next line (or the next table row) when the PDF was read.
+_RANGE_START_RE = re.compile(
+    rf"(?<![\w/.-])({_DATE_TOKEN})\s*(?:-|–|—|\bto\b|\btill\b|\buntil\b)"
+    rf"(?=\s*(?:$|\||{_DATE_TOKEN}|present|current|now|today|till|to\s+date|ongoing|"
+    rf"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b))",
+    re.IGNORECASE,
+)
+_EXP_HEAD_RE = re.compile(
+    r"^(?:(?:professional|work|relevant)\s+)?(?:experience|employment(?:\s+history)?|work\s+history|career\s+history)$",
+    re.IGNORECASE,
+)
+# Sections whose own dates are not jobs. Other headings (skills, languages, preferences) do not
+# end the job list: in two-column resumes the side column's headings sit between the jobs.
+_DATED_HEAD_RE = re.compile(
+    r"^(?:education|academics?|qualifications?|(?:academic\s+|personal\s+|key\s+)?projects?|"
+    r"certifications?|certificates?|courses|trainings?|awards|achievements|publications|volunteering)$",
+    re.IGNORECASE,
+)
+
+
+_INTERN_LINE_RE = re.compile(r"\b(?:intern(?:ship)?s?|trainee|apprentice(?:ship)?)\b", re.IGNORECASE)
+
+
+def _heading_cells(line: str) -> list[tuple[int | None, str]]:
+    """A line's possible heading text with its column: (None, text) for a plain line
+    ("## EXPERIENCE"), (index, text) for each cell of a table row ("| EXPERIENCE | | SKILLS |",
+    how two-column resumes come out of the PDF reader)."""
+    s = line.strip()
+    clean = lambda c: c.strip().lstrip("#* ").rstrip(": ").strip()  # noqa: E731
+    if not s.startswith("|"):
+        return [(None, clean(s))] if 0 < len(s) <= 40 else []
+    return [(i, clean(c)) for i, c in enumerate(s.strip("|").split("|")) if 0 < len(c.strip()) <= 40]
+
+
+def _experience_section_starts(text: str) -> list[str]:
+    """Start dates of the date ranges in the resume's Experience section: from an Experience
+    heading to the next heading of a section with dates of its own (Education, Projects,
+    Certifications). In a two-column layout only a heading in the Experience heading's own
+    column (or a full-width one) ends it: the side column's "Certificates" sits between the jobs.
+    Read from the text itself, so total experience doesn't depend on the model listing the older
+    roles' dates (smaller models skip that list). Without an Experience heading nothing is read:
+    education and project dates must not count as jobs."""
+    starts: list[str] = []
+    in_exp, exp_col = False, None
+    for line in text.splitlines():
+        cells = _heading_cells(line)
+        if head := next(((i, w) for i, w in cells if _EXP_HEAD_RE.match(w)), None):
+            in_exp, exp_col = True, head[0]
+            continue
+        if any(_DATED_HEAD_RE.match(w) and (i is None or exp_col is None or i == exp_col) for i, w in cells):
+            in_exp = False
+        if in_exp and not _INTERN_LINE_RE.search(line):  # internships are not work experience
+            starts += [m.group(1) for m in _RANGE_START_RE.finditer(line)]
+    return starts
+
+
 def _career_years(experiences: list, earlier_starts: list[str] | None, text: str) -> float | None:
     """Total experience when autofill keeps only the latest roles: from the start of the oldest
-    role (``earlier_starts``: the older roles' start dates) until today. Only dates that are real
-    (see ``_years_since``) and older than the roles kept count; otherwise the kept roles are added up.
+    role until today. The older roles' start dates come from the model (``earlier_starts``) and from
+    the resume's Experience section (``_experience_section_starts``: smaller models skip the list).
+    Only dates that are real (see ``_years_since``) and not newer than the roles kept count;
+    otherwise the kept roles are added up. The section's dates count only when it lists jobs
+    besides the ones kept: with just those, "until today" would stretch a job that ended long ago.
     When the kept roles' dates name a month, a bare year ("2017", "2017 - 2019") is ignored: in
     testing those were the education years of candidates with no older role."""
     from_roles = _estimate_experience_years(experiences)
     kept = [m for m in (_parse_ym(e.from_date, default_month=1) for e in experiences) if m is not None]
     need_month = any(_has_month(e.from_date) for e in experiences)
-    older = [
-        (m, d)
-        for d in earlier_starts or []
-        if (m := _parse_ym(d, default_month=1)) is not None
-        and (not kept or m <= min(kept))
-        and (_has_month(d) or not need_month)
-    ]
+
+    def usable(d: str) -> int | None:
+        m = _parse_ym(d, default_month=1)
+        ok = m is not None and (not kept or m <= min(kept)) and (_has_month(d) or not need_month)
+        return m if ok else None
+
+    from_text: list[str] = []
+    if kept and from_roles:  # no (non-intern) role kept: nothing to extend
+        section = [d for d in _experience_section_starts(text) if _has_month(d) or not need_month]
+        if {_parse_ym(d, default_month=1) for d in section} - {None, *kept}:  # other jobs listed
+            from_text = section
+    older = [(m, d) for d in [*(earlier_starts or []), *from_text] if (m := usable(d)) is not None]
     for _, d in sorted(older):  # the oldest real one
         since = _years_since(d, text)
         if since is not None:
