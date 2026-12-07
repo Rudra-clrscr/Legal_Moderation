@@ -225,7 +225,16 @@ _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _PROGRAMMING_LANGUAGES = {
     "python", "java", "javascript", "typescript", "c", "c++", "c#", "go", "golang", "rust", "ruby", "php",
     "kotlin", "swift", "scala", "sql", "r", "perl", "dart", "html", "css", "bash", "matlab",
+    "vb", "vba", "visual basic", "assembly", "cobol", "fortran", "lua", "haskell", "elixir", "erlang",
+    "objective-c", "powershell", "groovy", "julia", "solidity", "plsql", "pl/sql", "tsql", "t-sql",
 }
+
+
+def _is_spoken_language(name: str) -> bool:
+    """Spoken language names are words: "VB.NET", "HTML5", "C#" and "C++" are programming
+    languages, which a resume's "Languages:" line often lists."""
+    s = name.strip().lower()
+    return bool(s) and s not in _PROGRAMMING_LANGUAGES and re.fullmatch(r"[^\W\d_]+(?:[\s'()-]+[^\W\d_]+)*\)?", s) is not None
 
 
 def _squash(text: str) -> str:
@@ -274,8 +283,18 @@ def _is_wrapped_list_line(text: str, pos: int) -> bool:
     return ", " in line and not line.endswith(",") and len(line) >= _WRAPPED_LINE_MIN_CHARS
 
 
+def _first_of_squeezed_list(name: str) -> str:
+    """At the list's item cap a small model writes the rest of the list into the last item
+    ('Entity Framework","Dapper","LINQ'): keep the first name only."""
+    return re.split(r'"\s*,\s*"|",|,"', name)[0].strip(' "') if '"' in name else name
+
+
 def _merge_split_skills(profile: BONCProfileExtraction, text_lower: str) -> None:
     skills = profile.education_and_experience.skills
+    for s in [*skills.primary, *skills.secondary]:
+        s.name = _first_of_squeezed_list(s.name)
+    ee = profile.education_and_experience
+    ee.tools = [_first_of_squeezed_list(t) for t in ee.tools]
     tiers = [(s, "primary") for s in skills.primary] + [(s, "secondary") for s in skills.secondary]
     merged = _merge_split_names([s.name for s, _ in tiers], text_lower)
     if len(merged) == len(tiers):
@@ -361,7 +380,7 @@ def _ground_lists(profile: BONCProfileExtraction, text: str) -> None:
     ee.tools = [t for t in ee.tools if _mentioned(t, squashed)]
     ee.languages = [
         lang for lang in ee.languages
-        if lang.language.lower() not in _PROGRAMMING_LANGUAGES and _mentioned(lang.language, squashed)
+        if _is_spoken_language(lang.language) and _mentioned(lang.language, squashed)
         # a whole word: "German" is not in "Munich, Germany"
         and (len(lang.language) < 3 or re.search(rf"\b{re.escape(lang.language)}\b", text, re.IGNORECASE))
     ]
@@ -1869,6 +1888,18 @@ _INSTITUTE_PHRASE = (
 )
 
 
+_QUALIFICATION_RE = re.compile(
+    r"^(?:(?:professional|associate|advanced|graduate|postgraduate|foundation|higher\s+national)\s+)?"
+    r"(?:diploma|certificate|degree|associate)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_qualification(text: str) -> bool:
+    """A degree, diploma or certificate name ("BSc ...", "Bachelor of ...", "Professional Diploma ...")."""
+    return bool(text) and bool(_DEGREE_START_RE.match(text) or _QUALIFICATION_RE.match(text))
+
+
 def _clean_education_entries(profile: BONCProfileExtraction, text: str) -> None:
     """The same qualification written twice; "Institute, City, Country" (the location belongs
     to its own field, not the institute's name); the degree written as the institute ("BSc in
@@ -1887,6 +1918,21 @@ def _clean_education_entries(profile: BONCProfileExtraction, text: str) -> None:
         cut = _INSTITUTE_PLACE_RE.sub("", name)
         if cut != name and _INSTITUTE_WORD_RE.search(cut):
             edu.institute_name = name = cut
+        # "Bachelor of Science in Systems and Network Administration Riga College of Network
+        # Technology": the institute is what follows the field of study.
+        field = (edu.field_of_study or "").strip()
+        if name and field and _is_qualification(name) and field.lower() in name.lower():
+            cut = name.lower().index(field.lower())
+            rest = name[cut + len(field):].strip(" ,-–|")
+            if _INSTITUTE_WORD_RE.search(rest):
+                lead = re.sub(r"\s+(?:in|of)$", "", name[:cut].strip(), flags=re.IGNORECASE)
+                if lead and len(lead) > len(edu.degree or ""):
+                    edu.degree = lead
+                edu.institute_name = name = rest
+        # "Bachelor of Science in Computer Engineering" with no field: degree and field apart.
+        degree = (edu.degree or "").strip()
+        if not field and _is_qualification(degree) and (m := re.match(r"^(.+?)\s+in\s+(.+)$", degree)):
+            edu.degree, edu.field_of_study = m.group(1).strip(), m.group(2).strip()
         key = (_squash(name), _squash(edu.degree or ""), _squash(edu.field_of_study or ""))
         if any(key) and key in seen:
             continue
@@ -1919,6 +1965,53 @@ def _drop_fragment_certifications(profile: BONCProfileExtraction, text: str) -> 
 
 
 _YEAR_SPAN_RE = re.compile(r"\b((?:19|20)\d{2})\s*(?:-|–|—|to)\s*((?:19|20)\d{2}|present|current|pursuing)\b|\b((?:19|20)\d{2})\b", re.IGNORECASE)
+
+
+def _table_cells(line: str) -> list[str]:
+    s = line.strip()
+    return [c.strip() for c in s.strip("|").split("|")] if s.startswith("|") else []
+
+
+def _fix_two_column_education_pairs(profile: BONCProfileExtraction, text: str) -> None:
+    """Two-column education tables put each school *under* its degree, so a school's row also
+    holds the next degree: "| Bachelor in ... | 2015 - 2019 |" then "| Stuttgart University ... |
+    Diploma in ... |" then "| Rheinland Technical Academy |". The model pairs Stuttgart with the
+    Diploma on its row; Stuttgart belongs to the Bachelor above it. The two schools are swapped."""
+    ee = profile.education_and_experience
+    rows = [c for c in (_table_cells(ln) for ln in text.splitlines()) if c and not all(re.fullmatch(r"[-: ]*", x) for x in c)]
+    for k, cells in enumerate(rows):
+        for i, cell in enumerate(cells[:-1]):
+            if not _INSTITUTE_WORD_RE.search(cell) or not _is_qualification(cells[i + 1]):
+                continue
+            above = next((r[i] for r in reversed(rows[max(0, k - 2): k]) if len(r) > i and _is_qualification(r[i])), None)
+            if not above:
+                continue
+            school = _squash(cell.split(",")[0])
+            a = next((e for e in ee.education if e.institute_name and _squash(e.institute_name) in school), None)
+            b = next((e for e in ee.education if e is not a and e.degree and _squash(e.degree) and
+                      (_squash(e.degree) in _squash(above) or _squash(above) in _squash(e.degree))), None)
+            if a and b and a.degree and _squash(a.degree) in _squash(cells[i + 1]):
+                a.institute_name, b.institute_name = b.institute_name, a.institute_name
+
+
+def _degree_as_written(profile: BONCProfileExtraction, text: str) -> None:
+    """The model's own wording of a degree ("Bachelor's Degree" for the resume's "BSc in Software
+    Engineering"): when the degree is not in the text, the qualification written just before the
+    school's name on its line is used."""
+    for edu in profile.education_and_experience.education:
+        degree, school = (edu.degree or "").strip(), (edu.institute_name or "").strip()
+        if not degree or not school or degree.lower() in text.lower():
+            continue
+        m = re.search(r"([A-Z][\w.'’ ]{1,60}?)\s+" + re.escape(school), text)
+        lead = m.group(1).strip() if m else ""
+        lead = re.split(r"\s{2,}|[|,]", lead)[-1].strip()
+        if lead and _is_qualification(lead):
+            if (f := re.match(r"^(.+?)\s+in\s+(.+)$", lead)) and not edu.field_of_study:
+                edu.degree, edu.field_of_study = f.group(1).strip(), f.group(2).strip()
+            elif f:
+                edu.degree = f.group(1).strip()
+            else:
+                edu.degree = lead
 
 
 def _fill_education_years(profile: BONCProfileExtraction, text: str) -> None:
@@ -1972,6 +2065,8 @@ def ground_profile(
     _ground_lists(profile, resume_text)
     _fill_missing_education(profile, resume_text)
     _clean_education_entries(profile, resume_text)
+    _fix_two_column_education_pairs(profile, resume_text)
+    _degree_as_written(profile, resume_text)
     _fill_education_years(profile, resume_text)
     _ground_type_as_title(profile)
     _ground_spelling(profile, resume_text)

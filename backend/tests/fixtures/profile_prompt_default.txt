@@ -14,7 +14,7 @@ Field notes (BONC Astra AI filling rules):
 - tools: software, frameworks, platforms and methodologies named in the resume (at most 10), e.g. .NET Core, jQuery, React, Git, SQL Server, Excel, SAP, Jira.
 - industry_clusters: 1 to 3 sectors from the allowed list below that the candidate's employers work in (a software company is Technology & Software).
 - sub_domains: specific niches the resume names, such as Payments, Piping design, Quick Commerce or B2B SaaS (at most 3).
-- languages: spoken languages only, never programming languages.
+- languages: spoken languages only (English, Hindi, ...). A "Languages:" line listing C#, SQL, JavaScript and the like is programming languages: leave those out.
 - certifications: include name, issuing organisation, and issue date when written.
 - earlier_job_start_dates: the from_date of each older job, once each, as written, newest first ([] when the resume has 2 jobs or fewer).
 
