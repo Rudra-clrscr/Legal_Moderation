@@ -135,6 +135,7 @@ class LLMGenerator:
         ollama_base_url: str = "http://127.0.0.1:11434",
         ollama_model: str = "qwen2.5:3b",
         ollama_keep_alive: str = "30m",
+        ollama_num_thread: int = 0,
         template: str = "chatml",
         execution_provider: str | None = None,
         context_window: int = 8192,
@@ -149,6 +150,7 @@ class LLMGenerator:
         self.ollama_base_url = ollama_base_url
         self.ollama_model = ollama_model
         self.ollama_keep_alive = _ollama_keep_alive(ollama_keep_alive)
+        self.ollama_num_thread = max(0, int(ollama_num_thread or 0))
         self.execution_provider = execution_provider
         self.context_window = context_window
         self.defaults = defaults
@@ -178,6 +180,7 @@ class LLMGenerator:
             ollama_base_url=settings.ollama_base_url,
             ollama_model=settings.ollama_model,
             ollama_keep_alive=settings.ollama_keep_alive,
+            ollama_num_thread=settings.ollama_num_thread,
             template=settings.llm_prompt_template,
             execution_provider=settings.llm_execution_provider,
             context_window=settings.llm_context_window,
@@ -358,8 +361,17 @@ class LLMGenerator:
             return
 
         body = {"model": self.ollama_model, "prompt": "", "keep_alive": self.ollama_keep_alive,
-                "options": {"num_ctx": self.context_window}}
+                "options": self._ollama_load_options()}
         await self._get_ollama_client().post("/api/generate", json=body)
+
+    def _ollama_load_options(self) -> dict[str, Any]:
+        """Options that decide how Ollama loads the model. Every call sends the same ones: a
+        different context size or thread count makes Ollama reload the model (and forget the
+        cached prompt), so an upload after the warm-up would pay for both again."""
+        opts: dict[str, Any] = {"num_ctx": self.context_window}
+        if self.ollama_num_thread:
+            opts["num_thread"] = self.ollama_num_thread
+        return opts
 
     async def _stream_ollama(
         self, messages: Sequence[ChatMessage], options: GenerationOptions
@@ -369,7 +381,7 @@ class LLMGenerator:
         # reloaded the model whenever a native call used a different context.
         # Always the full window: a num_ctx that varies per request forces a model reload.
         ollama_opts: dict[str, Any] = {
-            "num_ctx": self.context_window,
+            **self._ollama_load_options(),
             "num_predict": options.max_new_tokens,
             "temperature": options.temperature,
             "top_p": options.top_p,

@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     # How long Ollama keeps the model in memory after a request ("30m", "2h"; -1 = always). An unload
     # costs the next upload a model reload plus re-reading the fixed prompt (~30 s+ on a CPU server).
     ollama_keep_alive: str = "30m"
+    # CPU threads Ollama uses (0 = Ollama's own choice: one per core). On a VPS whose memory is
+    # shared with other machines, fewer threads write faster: the measured server writes 7.5 tok/s
+    # on 6 threads against 4.4 on all 8. Every call sends the same value (a change reloads the model).
+    ollama_num_thread: int = 0
 
     # DirectML int4 model utilizes the GPU for fast token streaming; fallback to CPU folder if absent.
     llm_model_path: Path = (
