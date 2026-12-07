@@ -34,7 +34,7 @@ DOMAIN="$(env_get DOMAIN)"
 EMAIL="$(env_get CERTBOT_EMAIL)"
 VERIFY_URL="$(env_get LEGAL_AUTH_VERIFY_URL)"
 APP_PORT="$(env_get APP_PORT 8600)"
-MODEL="$(env_get OLLAMA_MODEL qwen2.5:3b)"
+MODEL="$(env_get OLLAMA_MODEL qwen3.5:2b-q4_K_M)"
 MAX_MB="$(env_get LEGAL_MAX_UPLOAD_MB 50)"
 PREFIX="$(env_get URL_PREFIX)"; PREFIX="${PREFIX%/}"
 

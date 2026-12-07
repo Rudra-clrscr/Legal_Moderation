@@ -798,6 +798,7 @@ def test_ollama_native_chat_sends_context_penalty_and_json_mode(monkeypatch):
     assert seen["path"] == "/api/chat"
     body = seen["body"]
     assert body["format"] == "json" and body["stream"] is True
+    assert body["think"] is False  # no hidden reasoning tokens before the answer
     assert body["options"] == {"num_ctx": 8192, "num_predict": 100, "temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.05}
     assert body["keep_alive"] == "30m"
 
