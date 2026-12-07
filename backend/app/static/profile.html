@@ -990,6 +990,17 @@ function normalizeDate(v) {
     const mi = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase());
     if (mi >= 0) return toDmy(+m[3], mi + 1, m[1] ? +m[1] : 1);
   }
+  // A day with the month in words, as resumes write it: "20thNovember 1994", "20 Nov, 1994",
+  // "Dec 05 2022", "June 29th, 2021".
+  const w = s.replace(/(\d)(?:st|nd|rd|th)(?=[a-z\s,.\-]|$)/i, '$1 ').replace(/\s+/g, ' ').trim();
+  if ((m = /^(\d{1,2})[\s\-./]*([a-z]{3,9})\.?[\s\-./,]*(\d{4})$/i.exec(w))) {
+    const mi = MONTHS.indexOf(m[2].slice(0, 3).toLowerCase());
+    if (mi >= 0) return toDmy(+m[3], mi + 1, +m[1]);
+  }
+  if ((m = /^([a-z]{3,9})\.?\s*(\d{1,2})\s*[,.]?\s+(\d{4})$/i.exec(w))) {
+    const mi = MONTHS.indexOf(m[1].slice(0, 3).toLowerCase());
+    if (mi >= 0) return toDmy(+m[3], mi + 1, +m[2]);
+  }
   return null;
 }
 function matchEnum(v, options) {

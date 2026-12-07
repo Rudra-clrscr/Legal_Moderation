@@ -24,7 +24,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import unquote, urlparse
@@ -1117,6 +1117,20 @@ def coerce_sql_date(value: Any) -> str | None:
         mo = _MONTHS.get(m.group(1).lower())
         if mo:
             return f"{int(m.group(2)):04d}-{mo:02d}-01"
+    # A day with the month in words, as resumes write it: "20thNovember 1994", "20 Nov, 1994",
+    # "Dec 05 2022", "June 29th, 2021".
+    words = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b|(?<=\d)(?:st|nd|rd|th)(?=[A-Za-z])", " ", s, flags=re.IGNORECASE)
+    words = re.sub(r"\s+", " ", words).strip()
+    day_first = re.fullmatch(r"(\d{1,2})[\s\-./]*([A-Za-z]+)[.,]?[\s\-./,]*((?:19|20)\d{2})", words)
+    month_first = re.fullmatch(r"([A-Za-z]+)[.,]?\s*(\d{1,2})\s*[,.]?\s+((?:19|20)\d{2})", words)
+    parts = [m.group(1, 2, 3) for m in (day_first,) if m] + [m.group(2, 1, 3) for m in (month_first,) if m]
+    for d_s, mo_s, y_s in parts:
+        mo = _MONTHS.get(mo_s.lower())
+        try:
+            if mo:
+                return date(int(y_s), mo, int(d_s)).isoformat()
+        except ValueError:
+            pass
     if m := re.fullmatch(r"(?:19|20)\d{2}", s):
         return f"{int(s):04d}-01-01"
     return None
