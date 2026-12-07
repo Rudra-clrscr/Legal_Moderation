@@ -16,12 +16,6 @@
       "null"
      ]
     },
-    "gender": {
-     "type": [
-      "string",
-      "null"
-     ]
-    },
     "last_name": {
      "type": [
       "string",
@@ -49,24 +43,6 @@
         "null"
        ]
       },
-      "house_flat_building": {
-       "type": [
-        "string",
-        "null"
-       ]
-      },
-      "landmark": {
-       "type": [
-        "string",
-        "null"
-       ]
-      },
-      "pincode": {
-       "type": [
-        "string",
-        "null"
-       ]
-      },
       "state": {
        "type": [
         "string",
@@ -81,13 +57,10 @@
       }
      },
      "required": [
-      "house_flat_building",
       "street_area_locality",
-      "landmark",
       "country",
       "state",
-      "city",
-      "pincode"
+      "city"
      ],
      "type": "object"
     }
@@ -97,7 +70,6 @@
     "middle_name",
     "last_name",
     "alternate_phone_number",
-    "gender",
     "primary_address"
    ],
    "type": "object"
@@ -138,17 +110,21 @@
      "maxItems": 20,
      "type": "array"
     },
+    "earlier_job_start_dates": {
+     "items": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "maxItems": 10,
+     "type": "array"
+    },
     "education": {
      "items": {
       "additionalProperties": false,
       "properties": {
        "degree": {
-        "type": [
-         "string",
-         "null"
-        ]
-       },
-       "description": {
         "type": [
          "string",
          "null"
@@ -160,19 +136,7 @@
          "null"
         ]
        },
-       "from_date": {
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "institute_name": {
-        "type": [
-         "string",
-         "null"
-        ]
-       },
-       "location": {
         "type": [
          "string",
          "null"
@@ -189,10 +153,7 @@
        "institute_name",
        "degree",
        "field_of_study",
-       "location",
-       "from_date",
-       "to_date",
-       "description"
+       "to_date"
       ],
       "type": "object"
      },
@@ -215,19 +176,7 @@
          "null"
         ]
        },
-       "employment_type": {
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "from_date": {
-        "type": [
-         "string",
-         "null"
-        ]
-       },
-       "location": {
         "type": [
          "string",
          "null"
@@ -243,14 +192,12 @@
       "required": [
        "company_name",
        "designation",
-       "employment_type",
-       "location",
        "from_date",
        "to_date"
       ],
       "type": "object"
      },
-     "maxItems": 15,
+     "maxItems": 2,
      "type": "array"
     },
     "industry_clusters": {
@@ -290,21 +237,21 @@
      "items": {
       "type": "string"
      },
-     "maxItems": 15,
+     "maxItems": 11,
      "type": "array"
     },
     "sub_domains": {
      "items": {
       "type": "string"
      },
-     "maxItems": 5,
+     "maxItems": 3,
      "type": "array"
     },
     "tools": {
      "items": {
       "type": "string"
      },
-     "maxItems": 20,
+     "maxItems": 10,
      "type": "array"
     }
    },
@@ -316,7 +263,8 @@
     "industry_clusters",
     "sub_domains",
     "languages",
-    "certifications"
+    "certifications",
+    "earlier_job_start_dates"
    ],
    "type": "object"
   },
