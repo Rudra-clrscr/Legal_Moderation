@@ -767,3 +767,137 @@ def test_job_profile_outcomes_include_where_each_contribution_applied():
         "At Brightsoft Pvt Ltd (Atlas): Reduced report load time by 40% by rewriting the SQL layer",
         "At Codeline Ltd (Northwind): Created and updated modules for tagging and hatching",
     ]
+
+
+# --- slips of smaller models on scrambled (two-column, scanned) resumes ---------------------
+
+AJAY_TEXT = """Ajay Kuiry
+Mobile: +91 9123838162/8768114913
+PROJECT EXPERIENCE
+HCL Tech Dec 05 2022
+Project 1: CVRP
+Client : HCL Tech Nov 23 to ...
+Chetu India Pvt Ltd June 29 2021
+Project 1: HOAst-REAL Jan 21 to Jun 21
+Client : CINC Systems
+Description:
+HOAst-REAL is the e-voting platform that is fully integrated into community association solution.
+Ajay Kuiry 1
+GLA University 29th Jan 2019
+Project 1: GLA University ERP System
+PERSONAL DETAILS
+Permanent Address: vill-Hensla,P.O-Karmadih,Dist-Purulia,Pin-723212 ,West Bengal
+"""
+
+
+def test_two_numbers_a_client_as_employer_and_a_state_as_country_are_corrected():
+    model = {
+        "basic_details": {"first_name": "Ajay", "last_name": "Kuiry", "alternate_phone_number": "+91 9123838162/8768114913",
+                          "primary_address": {"street_area_locality": "vill-Hensla", "country": "West Bengal",
+                                              "state": "Purulia", "city": "Karmadih"}},
+        "education_and_experience": {"experience": [
+            {"company_name": "HCL Technologies", "designation": "Senior Software Engineer", "from_date": "Dec 05 2022"},
+            {"company_name": "CINC Systems", "designation": "Client (HOAst-REAL Project)", "from_date": "Jan 21 2021"},
+        ]},
+    }
+    p = ground_profile(_profile(**model), AJAY_TEXT)
+    assert p.basic_details.alternate_phone_number == "8768114913"  # the second number of the two
+    # the registered number decides which one is the alternate
+    p2 = ground_profile(_profile(**model), AJAY_TEXT, primary_phone="8768114913")
+    assert p2.basic_details.alternate_phone_number == "+91 9123838162"
+    a = p.basic_details.primary_address
+    assert (a.country, a.state, a.city, a.street_area_locality) == ("India", "West Bengal", "Purulia", "vill-Hensla, Karmadih")
+    exp = p.education_and_experience.experience
+    assert [(e.company_name, e.designation, e.from_date) for e in exp][1] == ("Chetu India Pvt Ltd", None, "June 29 2021")
+    # the page footer ("Ajay Kuiry 1") and the next employer never become key outcomes
+    assert "GLA University" not in (exp[1].key_outcomes or "") + (exp[1].description or "")
+
+
+def test_scrambled_layout_slips_are_repaired():
+    text = "\n".join([
+        "## Tobiah Marsden",
+        "email: x@example.com · +1 555-o141 Dusseldorf, Germany",
+        "## EXPERIENCE",
+        "Software Test Engineer Wexford Quality May 2024 - Foundry Present Manchester, England",
+        "| Quality Assurance Engineer — Hollerbach | Dec 2024 - | • TypeScript | Quality Labs | Present |",
+        "| Cloud Platform Engineer \\ Halberstadt | | Dec 2023 - Jan |",
+        "|---|--|---|",
+        "| Datawerk | | 2025 |",
+        "| Cologne, Germany |",
+        "## LANGUAGES",
+        "English",
+    ])
+    model = {
+        "basic_details": {"first_name": "Tobia", "last_name": "Marsden", "alternate_phone_number": "+1 555-o141 Dusseldorf, Germany"},
+        "education_and_experience": {
+            "experience": [
+                {"company_name": "Foundry", "designation": "Software Test Engineer", "from_date": "May 2024"},
+                {"company_name": "Quality Assurance (QA) Engineer", "designation": "Quality Assurance Engineer", "from_date": "Dec 2024"},
+                {"company_name": "Cologne, Germany", "designation": "Cloud Platform Engineer", "from_date": "Dec 2023"},
+            ],
+            "languages": [{"language": "English"}, {"language": "German"}],  # "German" is only in "Germany"
+        },
+    }
+    p = ground_profile(_profile(**model), text)
+    assert p.basic_details.first_name == "Tobiah"  # cut short by the model
+    assert p.basic_details.alternate_phone_number == "+1 555-0141"
+    assert [e.company_name for e in p.education_and_experience.experience] == [
+        "Wexford Quality Foundry", "Hollerbach Quality Labs", "Halberstadt Datawerk",
+    ]
+    assert [lang.language for lang in p.education_and_experience.languages] == ["English"]
+
+
+def test_one_company_split_over_two_jobs_and_a_job_written_twice():
+    text = "\n".join([
+        "## EXPERIENCE",
+        "| Senior Integration Specialist — Brightford | Sep 2023 - |",
+        "| Conduit Systems | Present |",
+        "| Integration Engineer — Whitmore Lattice | Nov 2021 - Sep |",
+        "| Technologies | 2023 |",
+    ])
+    split = {"education_and_experience": {"experience": [
+        {"company_name": "Brightford", "designation": "Senior Integration Specialist", "from_date": "Sep 2023"},
+        {"company_name": "Conduit Systems", "designation": "Integration Engineer", "from_date": "Nov 2021"},
+    ]}}
+    exp = ground_profile(_profile(**split), text).education_and_experience.experience
+    assert [e.company_name for e in exp] == ["Brightford Conduit Systems", "Whitmore Lattice Technologies"]
+    twice = {"education_and_experience": {"experience": [
+        {"company_name": "Brightford", "designation": "Senior Integration Specialist", "from_date": "Sep 2023"},
+        {"company_name": "Brightford Conduit Systems"},
+    ]}}
+    exp = ground_profile(_profile(**twice), text).education_and_experience.experience
+    assert [(e.company_name, e.from_date) for e in exp] == [("Brightford Conduit Systems", "Sep 2023")]
+
+
+def test_education_entries_cleaned_and_lone_years_read():
+    text = "\n".join([
+        "## EDUCATION",
+        "BSc in Software Engineering Riga College of Software Quality, Riga, Latvia",
+        "Wexbridge Polytechnic Institute, Manchester, UK",
+        "2015 - 2018",
+        "M.Tech, BITS Pilani",
+    ])
+    model = {"education_and_experience": {"education": [
+        {"institute_name": "BSc in Software Engineering"},
+        {"institute_name": "Wexbridge Polytechnic Institute, Manchester, UK", "degree": "Diploma"},
+        {"institute_name": "Wexbridge Polytechnic Institute", "degree": "Diploma"},  # written twice
+        {"institute_name": "Fundamentals"},  # a stray piece of a wrapped line
+        {"institute_name": "BITS Pilani", "degree": "M.Tech"},  # no "University" in its name, still real
+    ]}}
+    edu = ground_profile(_profile(**model), text).education_and_experience.education
+    assert [(e.institute_name, e.degree, e.to_date) for e in edu] == [
+        ("Riga College of Software Quality", "BSc in Software Engineering", None),
+        ("Wexbridge Polytechnic Institute", "Diploma", "2018"),
+        ("BITS Pilani", "M.Tech", None),
+    ]
+
+
+def test_certificate_pieces_are_dropped_but_short_real_ones_stay():
+    text = "## EXPERIENCE\nSystems Integration Analyst — Marrowgate | Aug 2018 - Sep 2020\n## CERTIFICATES\nPMP\nCertified Data Quality\nPractitioner"
+    model = {"education_and_experience": {
+        "experience": [{"company_name": "Marrowgate Bridgeworks", "designation": "Systems Integration Analyst"}],
+        "certifications": [{"name": "PMP"}, {"name": "Practitioner"}, {"name": "Professional Marrowgate"},
+                           {"name": "Systems Integration Analyst"}, {"name": "Certified Data Quality"}],
+    }}
+    certs = ground_profile(_profile(**model), text + "\nProfessional Marrowgate").education_and_experience.certifications
+    assert [c.name for c in certs] == ["PMP", "Certified Data Quality"]

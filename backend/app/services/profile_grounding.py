@@ -362,6 +362,8 @@ def _ground_lists(profile: BONCProfileExtraction, text: str) -> None:
     ee.languages = [
         lang for lang in ee.languages
         if lang.language.lower() not in _PROGRAMMING_LANGUAGES and _mentioned(lang.language, squashed)
+        # a whole word: "German" is not in "Munich, Germany"
+        and (len(lang.language) < 3 or re.search(rf"\b{re.escape(lang.language)}\b", text, re.IGNORECASE))
     ]
     ee.certifications = [c for c in ee.certifications if _mentioned(c.name, squashed)]
     prefs = profile.career_preferences
@@ -940,9 +942,52 @@ def _outcome_score(item: str) -> int:
     return 2 * bool(_NUMBER_RE.search(dated)) + bool(_OUTCOME_VERB_RE.search(item) or _RESULT_LABEL_RE.match(item))
 
 
+# The next employer's header: a short line of capitalised words ending in a full date
+# ("GLA University 29th Jan 2019", "Chetu India Pvt Ltd June 29 2021").
+_EMPLOYER_HEADER_RE = re.compile(
+    r"^(?P<name>(?:[A-Z][\w&.'()-]*\s+){1,6})(?P<date>(?:\d{1,2}(?:st|nd|rd|th)?\s+)?"
+    r"(?i:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:\d{1,2},?\s+)?(?:19|20)\d{2})$"
+)
+_CLIENT_LABEL_RE = re.compile(r"\bclients?\s*[:\-–]", re.IGNORECASE)
+
+
+def _replace_clients_with_employers(profile: BONCProfileExtraction, text: str) -> None:
+    """A client written as the employer: the company appears in the resume only after a
+    "Client :" label ("Client : CINC Systems", under a project). The employer is the header
+    above it ("Chetu India Pvt Ltd June 29 2021"), from that date; without one the entry goes."""
+    ee = profile.education_and_experience
+    lines = text.splitlines()
+    kept = []
+    for exp in ee.experience:
+        name = (exp.company_name or "").lower()
+        hits = [i for i, ln in enumerate(lines) if name and name in ln.lower()]
+        if not hits or not all(_CLIENT_LABEL_RE.search(lines[i]) for i in hits):
+            kept.append(exp)
+            continue
+        header = next((m for ln in reversed(lines[: hits[0]]) if (m := _EMPLOYER_HEADER_RE.match(ln.strip()))), None)
+        employer = header.group("name").strip() if header else None
+        if not employer or any(_squash(employer) == _squash(e.company_name or "") for e in ee.experience):
+            continue  # no employer found, or it is already listed
+        exp.company_name, exp.from_date, exp.to_date = employer, header.group("date"), None
+        if exp.designation and re.match(r"\s*clients?\b", exp.designation, re.IGNORECASE):
+            exp.designation = None  # "Client (HOAst-REAL Project)" is not a job title
+        kept.append(exp)
+    ee.experience = kept
+
+
+def _page_footer_re(profile: BONCProfileExtraction) -> re.Pattern[str] | None:
+    """The candidate's name with a page number ("Ajay Kuiry 1"), printed at the foot of each page."""
+    b = profile.basic_details
+    parts = [p for p in (b.first_name, b.last_name) if p]
+    if not parts:
+        return None
+    return re.compile(r"^\s*" + r"\s+".join(map(re.escape, parts)) + r"\s*(?:\d{1,2}|page\s*\d+.*)?\s*$", re.IGNORECASE)
+
+
 def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[str]) -> None:
     ee = profile.education_and_experience
-    raw = text.splitlines()
+    footer = _page_footer_re(profile)
+    raw = [ln for ln in text.splitlines() if not (footer and footer.match(ln))]
     lines = [ln.lower() for ln in raw]
     names = [n.lower() for n in all_names]
     # Another role's title ends this role only where a line starts with it: titles like
@@ -965,6 +1010,8 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
             )
             if other or (line and _ends_section(_LIST_BULLET_RE.sub("", line).strip()) and not _DATE_LIKE_RE.search(line)):
                 break
+            if i > start + 1 and _EMPLOYER_HEADER_RE.match(line):
+                break  # the next employer starts (one the model left out)
             if exp.designation and low.strip(" •-*") == exp.designation.lower():
                 continue  # the title line under the company
             body.append(raw[i])
@@ -1071,21 +1118,36 @@ _ROLE_WORD_RE = re.compile(
 )
 
 
-def _ground_profession(profile: BONCProfileExtraction, text: str) -> None:
-    """The model often leaves ``profession`` empty. Take the title line under the name heading
-    ("Ilze Berzkalne / Software Tester"), else the current or most recent job title."""
-    networking = profile.networking
-    if networking.profession:
-        return
+def _headline_title(profile: BONCProfileExtraction, text: str) -> str | None:
+    """The title line under the name heading ("Ilze Berzkalne / Software Tester")."""
     first = (profile.basic_details.first_name or "").lower()
     lines = [ln.strip().lstrip("#*").strip() for ln in text.splitlines() if ln.strip()]
     for i, line in enumerate(lines[:_NAME_SCAN_LINES]):
         if first and line.lower().startswith(first):
             title = lines[i + 1] if i + 1 < len(lines) else ""
             if 1 <= len(title.split()) <= 6 and not re.search(r"[\d@|:,/]", title) and _ROLE_WORD_RE.search(title):
-                networking.profession = title
-                return
-            break
+                return title
+            return None
+    return None
+
+
+def _ground_profession(profile: BONCProfileExtraction, text: str) -> None:
+    """The model often leaves ``profession`` empty. Take the title line under the name heading
+    ("Ilze Berzkalne / Software Tester"), else the current or most recent job title."""
+    networking = profile.networking
+    title = _headline_title(profile, text)
+    if networking.profession:
+        # The resume's own wording: the headline under the name when the model's title is a
+        # near copy of it ("Systems Administrator" for "System Administrator"), else the
+        # closest spelling in the text.
+        if title and SequenceMatcher(None, networking.profession.lower(), title.lower()).ratio() >= 0.85:
+            networking.profession = title
+        elif networking.profession.lower() not in text.lower():
+            networking.profession = _closest_spelling(networking.profession, text) or networking.profession
+        return
+    if title:
+        networking.profession = title
+        return
     roles = [e for e in profile.education_and_experience.experience if e.designation]
     current = next((e for e in roles if e.currently_working_here), roles[0] if roles else None)
     if current:
@@ -1276,9 +1338,24 @@ def _contact_place(text: str) -> dict[str, str] | None:
     return None
 
 
+def _shift_address_levels(profile: BONCProfileExtraction, text: str) -> None:
+    """An Indian state written as the country ("Country: West Bengal, State: Purulia, City:
+    Karmadih" for "vill-Hensla, P.O-Karmadih, Dist-Purulia, West Bengal"): each value moves one
+    level down, and the old city (a village or post office) joins the street."""
+    addr = profile.basic_details.primary_address
+    state = _INDIAN_STATES.get(_squash(addr.country or ""))
+    if not state:
+        return
+    old_city = addr.city
+    addr.country, addr.state, addr.city = "India", state, addr.state
+    if old_city and old_city.lower() in text.lower() and old_city.lower() not in (addr.street_area_locality or "").lower():
+        addr.street_area_locality = ", ".join(p for p in (addr.street_area_locality, old_city) if p)
+
+
 def _ground_address(profile: BONCProfileExtraction, text: str) -> None:
     """Fill the primary address from the header's "City, State[, Country]" when the model left
     the city empty or put it in the street field."""
+    _shift_address_levels(profile, text)
     place = _contact_place(text)
     if not place:
         return
@@ -1332,9 +1409,24 @@ def _ground_phone_format(profile: BONCProfileExtraction, text: str) -> None:
             return
 
 
+_PHONE_SPLIT_RE = re.compile(r"\s*(?:/|,|;|\||\bor\b)\s*", re.IGNORECASE)
+
+
+def _split_phone_numbers(value: str | None) -> list[str]:
+    """Numbers the resume writes together ("+91 9123838162/8768114913"), each as written."""
+    parts = [p.strip() for p in _PHONE_SPLIT_RE.split(value or "") if p.strip()]
+    return [p for p in parts if len(re.sub(r"\D", "", p)) >= 7]
+
+
 def _drop_primary_phone(profile: BONCProfileExtraction, primary_phone: str | None) -> None:
-    """The resume's number is usually the one the user signed up with; it is not an alternate."""
+    """The resume's number is usually the one the user signed up with; it is not an alternate.
+    Two numbers in one ("9123838162/8768114913"): the alternate is the one that isn't the
+    registered number, else the second (the first is the main contact)."""
     basic = profile.basic_details
+    numbers = _split_phone_numbers(basic.alternate_phone_number)
+    if len(numbers) > 1:
+        others = [n for n in numbers if not same_phone_number(n, primary_phone)]
+        basic.alternate_phone_number = others[0] if len(others) < len(numbers) else numbers[1]
     if same_phone_number(basic.alternate_phone_number, primary_phone):
         basic.alternate_phone_number = None
 
@@ -1617,6 +1709,249 @@ def _clean_experience_entries(profile: BONCProfileExtraction) -> None:
         ee.experience = [e for e in ee.experience if _squash(e.company_name or "") not in cert_names]
 
 
+# ---------------------------------------------------------------------------
+# Slips of small models on scrambled (two-column, scanned) resumes
+# ---------------------------------------------------------------------------
+def _complete_cut_names(profile: BONCProfileExtraction, text: str) -> None:
+    """A name cut short ("Tobia" for "Tobiah"): the resume's first lines hold the full word."""
+    b = profile.basic_details
+    head = "\n".join(text.splitlines()[:_NAME_SCAN_LINES])
+    for field in ("first_name", "last_name"):
+        name = (getattr(b, field) or "").strip()
+        # An initial ("V") is not a cut name, and an email ("jayanthivk@") is not a name.
+        if len(name) < 3 or " " in name or re.search(rf"\b{re.escape(name)}\b", head, re.IGNORECASE):
+            continue
+        word = rf"(?<![@.\w]){re.escape(name[0].upper())}(?i:{re.escape(name[1:])}[a-z]{{1,3}})\b(?![@.]\w)"
+        found = {m.group(0) for m in re.finditer(word, head)}
+        if len({f.lower() for f in found}) == 1:
+            setattr(b, field, _display_case(max(found, key=lambda f: f[1:2].islower())))
+
+
+_PHONE_LEAD_RE = re.compile(r"\s*(\+?[\d\s().oO-]*\d)")
+
+
+def _clean_alternate_phone(profile: BONCProfileExtraction) -> None:
+    """Only the number: a scan's "+1 555-o141 Dusseldorf" (a letter o for a zero, then the city)."""
+    basic = profile.basic_details
+    m = _PHONE_LEAD_RE.match(basic.alternate_phone_number or "")
+    if not m:
+        return
+    number = re.sub(r"(?<=[\d\s-])[oO](?=[\d\s-])", "0", m.group(1)).strip()
+    if len(re.sub(r"\D", "", number)) >= _PHONE_MIN_DIGITS:
+        basic.alternate_phone_number = number
+
+
+_COMPANY_SUFFIX_RE = re.compile(r"^(?:inc|llc|ltd|limited|gmbh|co|corp|llp|plc|ag|sa|pvt)\b", re.IGNORECASE)
+_MONTHS_RE = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+
+
+def _looks_like_place(company: str, text: str) -> bool:
+    """"Heilbronn, Germany", or "Forge Dusseldorf" written in the resume as "Forge Dusseldorf, Germany"."""
+    if m := re.fullmatch(r"[A-Z][\w-]+(?:\s[A-Z][\w-]+)?,\s*([A-Z][\w .-]+)", company.strip()):
+        return not _COMPANY_SUFFIX_RE.match(m.group(1))
+    m = re.search(re.escape(company) + r",\s*([A-Z][a-z]+)", text)
+    return bool(m) and len(company.split()) <= 2 and not _COMPANY_SUFFIX_RE.match(m.group(1))
+
+
+_AFTER_TITLE_RE = (
+    r"\s*(?:—|–|\\|\s-\s|@|\bat\b|,)\s*([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,4}?)"
+    rf"\s*(?:\||$|\b{_MONTHS_RE}\s+(?:19|20)\d{{2}}|\b(?:19|20)\d{{2}})"
+)
+
+
+def _company_after_title(title: str, text: str) -> str | None:
+    """The employer named after the job title on its line ("Cloud Platform Engineer / Halberstadt"
+    with a backslash, "Quality Assurance Engineer — Hollerbach")."""
+    m = re.search(
+        re.escape(title) + _AFTER_TITLE_RE,
+        text, re.IGNORECASE | re.MULTILINE,
+    )
+    return m.group(1).strip() if m and not _looks_like_place(m.group(1), text) else None
+
+
+def _repair_misplaced_companies(profile: BONCProfileExtraction, text: str) -> None:
+    """A location or the job title written as the company (the layout scattered the real one).
+    The line with the job title usually names the employer after a separator."""
+    for exp in profile.education_and_experience.experience:
+        company, title = exp.company_name or "", exp.designation or ""
+        if not company or not title:
+            continue
+        is_title = SequenceMatcher(None, _squash(company), _squash(title)).ratio() >= 0.85
+        if not (is_title or _looks_like_place(company, text)):
+            continue
+        found = _company_after_title(title, text)
+        if found and _squash(found) != _squash(company):
+            exp.company_name = found
+
+
+_NAME_PART = r"[A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,2}"
+_END_TOKEN = rf"(?:present|current|now|{_MONTHS_RE}\s+(?:19|20)\d{{2}}|(?:19|20)\d{{2}})"
+
+
+def _complete_cut_company(profile: BONCProfileExtraction, text: str) -> None:
+    """The rest of a company name a table cell or a date split off:
+    - "Software Test Engineer Wexford Quality May 2024 - Foundry Present" (the model: "Foundry");
+    - "— Hollerbach | Dec 2024 - | • TypeScript | Quality Labs | Present |" (the cell before the end date);
+    - "\\ Halberstadt | | Dec 2023 - Jan |" with "| Datawerk | | 2025 |" in the next table row."""
+    lines = text.splitlines()
+    for exp in profile.education_and_experience.experience:
+        name, title = (exp.company_name or "").strip(), (exp.designation or "").strip()
+        if not name:
+            continue
+        esc = re.escape(name)
+        if title and (m := re.search(
+            re.escape(title) + rf"\s+({_NAME_PART})\s+{_MONTHS_RE}\s+(?:19|20)\d{{2}}\s*[-–]\s*{esc}\s+{_END_TOKEN}",
+            text, re.IGNORECASE,
+        )):
+            exp.company_name = f"{m.group(1)} {name}"
+            continue
+        for i, line in enumerate(lines):
+            if not re.search(rf"(?:—|–|\\|\s-\s)\s*{esc}\s*\|", line):
+                continue
+            if m := re.search(rf"\|\s*({_NAME_PART})\s*\|\s*{_END_TOKEN}\s*\|", line, re.IGNORECASE):
+                if _squash(m.group(1)) not in _squash(name) and "•" not in m.group(1):
+                    exp.company_name = f"{name} {m.group(1)}"
+                    break
+            rows = [ln for ln in lines[i + 1: i + 3] if not re.fullmatch(r"\s*\|[-:|\s]*\|?\s*", ln)]
+            wrapped = re.search(rf"[-–]\s*{_MONTHS_RE}\s*\|\s*$", line, re.IGNORECASE)  # the year went to the next row
+            if wrapped and rows and (m := re.match(rf"\s*\|\s*({_NAME_PART})\s*\|", rows[0])) and not re.search(r"[\d,]", m.group(1)):
+                exp.company_name = f"{name} {m.group(1)}"
+            break
+
+
+def _fix_company_split_across_jobs(profile: BONCProfileExtraction, text: str) -> None:
+    """One company split over two jobs by a wrapped table cell: job 1 "Brightford", job 2
+    "Brightford Conduit Systems" (rebuilt from the wrap, but the wrap was job 1's). The full name
+    goes to job 1; job 2's employer is read from its own title line."""
+    exps = profile.education_and_experience.experience
+    for i, a in enumerate(exps):
+        for b in exps[i + 1:]:
+            na, nb = (a.company_name or "").strip(), (b.company_name or "").strip()
+            if na and nb.lower().startswith(na.lower() + " ") and b.designation:
+                found = _company_after_title(b.designation, text)
+                if found and not nb.lower().startswith(found.lower()):
+                    a.company_name, b.company_name = nb, found
+
+
+def _merge_split_jobs(profile: BONCProfileExtraction) -> None:
+    """One job written twice when its company wrapped: ("Brightford", title, Sep 2023) and
+    ("Brightford Conduit Systems", no title, no dates). Kept once, with the full name."""
+    ee = profile.education_and_experience
+    out: list = []
+    for exp in ee.experience:
+        key = _squash(exp.company_name or "")
+        twin = next(
+            (o for o in out if key and _squash(o.company_name or "") and
+             (key in _squash(o.company_name or "") or _squash(o.company_name or "") in key)),
+            None,
+        )
+        empty = lambda e: not e.designation and not e.from_date  # noqa: E731
+        if twin is not None and (empty(exp) or empty(twin)):
+            full = max((twin.company_name or "", exp.company_name or ""), key=len)
+            if empty(twin):
+                out[out.index(twin)] = exp
+                twin = exp
+            twin.company_name = full
+            continue
+        out.append(exp)
+    ee.experience = out
+
+
+_INSTITUTE_PLACE_RE = re.compile(r",\s*[A-Z][\w .'-]{1,30},\s*[A-Z][\w .'-]{1,30}$")
+_INSTITUTE_WORD_RE = re.compile(
+    r"\b(?:universit\w*|college|institute|academy|school|polytechnic|lyceum|fachhochschule|hochschule)\b", re.IGNORECASE
+)
+
+
+_INSTITUTE_PHRASE = (
+    r"((?:[A-Z][\w'&.-]*\s+){0,4}(?:University|College|Institute|Academy|School|Polytechnic|Lyceum)"
+    r"(?:\s+(?:of|for|and)(?:\s+[A-Z][\w'&.-]*){1,4})?)"
+)
+
+
+def _clean_education_entries(profile: BONCProfileExtraction, text: str) -> None:
+    """The same qualification written twice; "Institute, City, Country" (the location belongs
+    to its own field, not the institute's name); the degree written as the institute ("BSc in
+    Software Engineering", the institute follows it in the text); and a stray piece of a wrapped
+    line ("Fundamentals": no institution word, no degree, no year)."""
+    ee = profile.education_and_experience
+    seen, out = set(), []
+    for edu in ee.education:
+        name = edu.institute_name or ""
+        if name and not _INSTITUTE_WORD_RE.search(name):
+            if len(name.split()) == 1 and not (edu.degree or edu.field_of_study or edu.to_date or edu.from_date):
+                continue  # a stray word, not a qualification ("BITS Pilani" and typos stay)
+            if _DEGREE_START_RE.match(name) and (m := re.search(re.escape(name) + r"[\s,|]+" + _INSTITUTE_PHRASE, text)):
+                edu.degree = edu.degree or name
+                edu.institute_name = name = m.group(1).strip()
+        cut = _INSTITUTE_PLACE_RE.sub("", name)
+        if cut != name and _INSTITUTE_WORD_RE.search(cut):
+            edu.institute_name = name = cut
+        key = (_squash(name), _squash(edu.degree or ""), _squash(edu.field_of_study or ""))
+        if any(key) and key in seen:
+            continue
+        seen.add(key)
+        out.append(edu)
+    ee.education = out
+
+
+_GENERIC_CERT_WORDS = {"practitioner", "professional", "certified", "certificate", "certification", "track",
+                       "associate", "specialist", "expert", "foundations", "fundamentals", "programme", "program"}
+
+
+def _drop_fragment_certifications(profile: BONCProfileExtraction, text: str) -> None:
+    """Pieces of a scrambled layout written as certificates: a lone generic word ("Practitioner"; "PMP" stays), a job
+    title from the experience list, or a name built around an employer ("Professional Marrowgate")."""
+    ee = profile.education_and_experience
+    titles = {_squash(e.designation or "") for e in ee.experience} - {""}
+    companies = [_squash(w) for e in ee.experience for w in (e.company_name or "").split() if len(w) > 4]
+    companies += [_squash(re.findall(r"—\s*([A-Z][\w-]+)", ln)[0]) for ln in text.splitlines() if re.search(r"—\s*[A-Z][\w-]+", ln)]
+
+    def fragment(name: str) -> bool:
+        key = _squash(name)
+        return (
+            key in _GENERIC_CERT_WORDS
+            or key in titles
+            or (len(name.split()) <= 3 and any(c and c in key for c in companies))
+        )
+
+    ee.certifications = [c for c in ee.certifications if not (c.name and fragment(c.name))]
+
+
+_YEAR_SPAN_RE = re.compile(r"\b((?:19|20)\d{2})\s*(?:-|–|—|to)\s*((?:19|20)\d{2}|present|current|pursuing)\b|\b((?:19|20)\d{2})\b", re.IGNORECASE)
+
+
+def _fill_education_years(profile: BONCProfileExtraction, text: str) -> None:
+    """A passing year the model left empty, when the layout put it on a line of its own: the
+    year (or the end of a "2015 - 2018" span) closest to the institute's line, within two lines.
+    The closest entry gets a year first; an entry with two years equally close gets none."""
+    ee = profile.education_and_experience
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    used = {m.group(0) for e in ee.education if e.to_date for m in re.finditer(r"(?:19|20)\d{2}", e.to_date)}
+    offers = []  # (distance, entry index, year)
+    for n, edu in enumerate(ee.education):
+        name = (edu.institute_name or "").lower()
+        if edu.to_date or edu.from_date or len(name) < 4:
+            continue  # a start date: the range is handled with the other dates
+        at = next((i for i, ln in enumerate(lines) if name in ln.lower()), None)
+        if at is None:
+            continue
+        for dist in (0, 1, 2):
+            ends = [m.group(2) or m.group(3)
+                    for j in {at - dist, at + dist} if 0 <= j < len(lines)
+                    for m in _YEAR_SPAN_RE.finditer(lines[j])]
+            if ends:
+                # "Present" (still studying) is flagged by _ground_ongoing, not written here.
+                if len(ends) == 1 and ends[0].isdigit():
+                    offers.append((dist, n, ends[0]))
+                break
+    for _, n, year in sorted(offers):
+        edu = ee.education[n]
+        if not edu.to_date and year not in used:
+            edu.to_date = year
+            used.add(year)
+
+
 def ground_profile(
     profile: BONCProfileExtraction,
     resume_text: str,
@@ -1629,16 +1964,27 @@ def ground_profile(
     _drop_primary_phone(profile, primary_phone)
     if not resume_text:
         return profile
+    _complete_cut_names(profile, resume_text)
     _ground_name(profile, resume_text)
+    _clean_alternate_phone(profile)
     _ground_phone_format(profile, resume_text)
     _ground_links(profile, resume_text)
     _ground_lists(profile, resume_text)
     _fill_missing_education(profile, resume_text)
+    _clean_education_entries(profile, resume_text)
+    _fill_education_years(profile, resume_text)
     _ground_type_as_title(profile)
     _ground_spelling(profile, resume_text)
+    _repair_misplaced_companies(profile, resume_text)
     _ground_wrapped_companies(profile, resume_text)
+    _fix_company_split_across_jobs(profile, resume_text)
+    _ground_wrapped_companies(profile, resume_text)
+    _complete_cut_company(profile, resume_text)
+    _merge_split_jobs(profile)
+    _replace_clients_with_employers(profile, resume_text)
     _drop_project_entries(profile, resume_text)
     _clean_experience_entries(profile)
+    _drop_fragment_certifications(profile, resume_text)
     ee = profile.education_and_experience
     all_names = [e.company_name for e in ee.experience if e.company_name]
     all_names += [e.institute_name for e in ee.education if e.institute_name]
