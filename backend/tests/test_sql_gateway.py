@@ -96,6 +96,8 @@ def test_bonc_preset_is_preloaded_and_maps_end_to_end(tmp_path):
         assert len(q["dbo.CandidateSkills"]) == 2
         assert q["dbo.CandidateSkills"][1]["Proficiency"] == 5  # NOT NULL default
         assert q["dbo.CandidateLanguages"][0]["Language"] == "English"
+        # The database only accepts Native, Expert, Professional, Intermediate and Beginner.
+        assert q["dbo.CandidateLanguages"][0]["Proficiency"] == "Expert"  # "Fluent" on the profile
         assert q["dbo.CandidateCertifications"][0]["IssueDate"] == "2023-01-01"
         assert q["dbo.CandidateProfiles"][0]["Tools"] == "Docker, FastAPI"
         assert "\n" in q["dbo.CandidateProfiles"][0]["KeyOutcomes"]
@@ -551,3 +553,21 @@ def test_extract_resume_preflights_mssql_before_running_llm(tmp_path, monkeypatc
         assert res.status_code == 404
         assert res.json()["error"]["code"] == "USER_NOT_FOUND"
         assert llm.calls == []  # failed fast before touching OCR/LLM
+
+
+def test_language_levels_are_written_as_the_database_accepts_them():
+    from app.profile_schemas import LANGUAGE_PROFICIENCY_OPTIONS
+    from app.services.sql_gateway import LANGUAGE_PROFICIENCY_TO_DB, _col, _resolve_col_value
+
+    assert set(LANGUAGE_PROFICIENCY_TO_DB) == set(LANGUAGE_PROFICIENCY_OPTIONS)  # every level is mapped
+    assert set(LANGUAGE_PROFICIENCY_TO_DB.values()) == {"Native", "Expert", "Professional", "Intermediate", "Beginner"}
+    col = _col("Proficiency", "nvarchar", max_chars=20, nullable=False, source="proficiency",
+               default="Professional", value_map=LANGUAGE_PROFICIENCY_TO_DB)
+
+    def write(level):
+        return _resolve_col_value(col, canonical={}, custom={}, item={"proficiency": level},
+                                  user_id="u", now_iso="2026-12-07T00:00:00", index=0)
+
+    assert write("Native / Bilingual") == "Native" and write("Elementary") == "Beginner"
+    assert write("Expert") == "Expert"  # already a database value
+    assert write("Mother tongue") == "Professional" and write(None) == "Professional"  # unknown: the default
