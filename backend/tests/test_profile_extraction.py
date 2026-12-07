@@ -801,6 +801,23 @@ def test_ollama_native_chat_sends_context_penalty_and_json_mode(monkeypatch):
     assert body["options"] == {"num_ctx": 8192, "num_predict": 100, "temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.05}
     assert body["keep_alive"] == "30m"
 
+    # A thread count goes into every call (warm-up included): a different value reloads the model.
+    llm.ollama_num_thread = 6
+    asyncio.run(collect())
+    assert seen["body"]["options"]["num_thread"] == 6
+    assert llm._ollama_load_options() == {"num_ctx": 8192, "num_thread": 6}
+
+
+def test_ollama_thread_count_comes_from_settings(monkeypatch):
+    from pathlib import Path
+
+    from app.config import Settings
+    from app.services import llm_generator as lg
+
+    monkeypatch.setenv("LEGAL_OLLAMA_NUM_THREAD", "6")
+    assert lg.LLMGenerator.from_settings(Settings(_env_file=None)).ollama_num_thread == 6
+    assert lg.LLMGenerator(Path("unused"))._ollama_load_options() == {"num_ctx": 8192}  # 0 = Ollama's choice
+
 
 def test_ollama_keep_alive_is_configurable():
     # The server keeps the model loaded (-1): an unload costs the next upload a reload plus
