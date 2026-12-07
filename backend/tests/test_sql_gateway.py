@@ -26,6 +26,13 @@ def test_date_coercion_handles_resume_formats():
     assert coerce_sql_date("05/2020") == "2020-05-01"
     assert coerce_sql_date("2023-07-15") == "2023-07-15"
     assert coerce_sql_date("Present") is None
+    # A day with the month in words, as written in resumes (the date of birth and the
+    # employer headers of a real upload were saved empty before).
+    assert coerce_sql_date("20thNovember 1994") == "1994-11-20"
+    assert coerce_sql_date("20th November, 1994") == "1994-11-20"
+    assert coerce_sql_date("Dec 05 2022") == "2022-12-05"
+    assert coerce_sql_date("June 29th, 2021") == "2021-06-29"
+    assert coerce_sql_date("31 Feb 2020") is None  # not a real date
 
 
 def test_bonc_preset_is_preloaded_and_maps_end_to_end(tmp_path):
