@@ -225,7 +225,16 @@ _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 _PROGRAMMING_LANGUAGES = {
     "python", "java", "javascript", "typescript", "c", "c++", "c#", "go", "golang", "rust", "ruby", "php",
     "kotlin", "swift", "scala", "sql", "r", "perl", "dart", "html", "css", "bash", "matlab",
+    "vb", "vba", "visual basic", "assembly", "cobol", "fortran", "lua", "haskell", "elixir", "erlang",
+    "objective-c", "powershell", "groovy", "julia", "solidity", "plsql", "pl/sql", "tsql", "t-sql",
 }
+
+
+def _is_spoken_language(name: str) -> bool:
+    """Spoken language names are words: "VB.NET", "HTML5", "C#" and "C++" are programming
+    languages, which a resume's "Languages:" line often lists."""
+    s = name.strip().lower()
+    return bool(s) and s not in _PROGRAMMING_LANGUAGES and re.fullmatch(r"[^\W\d_]+(?:[\s'()-]+[^\W\d_]+)*\)?", s) is not None
 
 
 def _squash(text: str) -> str:
@@ -274,8 +283,18 @@ def _is_wrapped_list_line(text: str, pos: int) -> bool:
     return ", " in line and not line.endswith(",") and len(line) >= _WRAPPED_LINE_MIN_CHARS
 
 
+def _first_of_squeezed_list(name: str) -> str:
+    """At the list's item cap a small model writes the rest of the list into the last item
+    ('Entity Framework","Dapper","LINQ'): keep the first name only."""
+    return re.split(r'"\s*,\s*"|",|,"', name)[0].strip(' "') if '"' in name else name
+
+
 def _merge_split_skills(profile: BONCProfileExtraction, text_lower: str) -> None:
     skills = profile.education_and_experience.skills
+    for s in [*skills.primary, *skills.secondary]:
+        s.name = _first_of_squeezed_list(s.name)
+    ee = profile.education_and_experience
+    ee.tools = [_first_of_squeezed_list(t) for t in ee.tools]
     tiers = [(s, "primary") for s in skills.primary] + [(s, "secondary") for s in skills.secondary]
     merged = _merge_split_names([s.name for s, _ in tiers], text_lower)
     if len(merged) == len(tiers):
@@ -361,7 +380,7 @@ def _ground_lists(profile: BONCProfileExtraction, text: str) -> None:
     ee.tools = [t for t in ee.tools if _mentioned(t, squashed)]
     ee.languages = [
         lang for lang in ee.languages
-        if lang.language.lower() not in _PROGRAMMING_LANGUAGES and _mentioned(lang.language, squashed)
+        if _is_spoken_language(lang.language) and _mentioned(lang.language, squashed)
         # a whole word: "German" is not in "Munich, Germany"
         and (len(lang.language) < 3 or re.search(rf"\b{re.escape(lang.language)}\b", text, re.IGNORECASE))
     ]

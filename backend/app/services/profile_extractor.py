@@ -77,6 +77,7 @@ def _arr(items: dict[str, Any], max_items: int) -> dict[str, Any]:
 
 
 _STR = {"type": ["string", "null"]}
+_NAME = {"type": "string", "maxLength": 60}  # a skill, tool or sub-domain name
 # Autofill keeps the two latest roles (each role costs ~6 s of writing on a CPU server). For the
 # older roles the model writes only their start dates (EARLIER_JOB_STARTS_KEY, ~5 tokens each), so
 # total experience still covers the whole career.
@@ -111,10 +112,12 @@ PROFILE_OUTPUT_SCHEMA: dict[str, Any] = _obj({
         "experience": _arr(_obj({
             k: _STR for k in ("company_name", "designation", "from_date", "to_date")
         }), MAX_EXTRACTED_ROLES),
-        "skills": _arr({"type": "string"}, _SKILLS_MAX_ITEMS),
-        "tools": _arr({"type": "string"}, _TOOLS_MAX_ITEMS),
+        # maxLength: at the item cap a small model went on writing the rest of the list inside the
+        # last item ("Entity Framework\",\"Dapper\",..."), ~90 wasted tokens. Real names fit in 60.
+        "skills": _arr(_NAME, _SKILLS_MAX_ITEMS),
+        "tools": _arr(_NAME, _TOOLS_MAX_ITEMS),
         "industry_clusters": _arr({"type": "string"}, 3),
-        "sub_domains": _arr({"type": "string"}, _SUB_DOMAINS_MAX_ITEMS),
+        "sub_domains": _arr(_NAME, _SUB_DOMAINS_MAX_ITEMS),
         "languages": _arr(_obj({"language": _STR, "proficiency": _STR}), 10),
         "certifications": _arr(_obj({"name": _STR, "issuer": _STR, "issue_date": _STR}), 20),
         # Last: the model sometimes gets stuck repeating these dates, and the loop stop then
@@ -197,7 +200,7 @@ Field notes (BONC Astra AI filling rules):
 - tools: software, frameworks, platforms and methodologies named in the resume (at most 10), e.g. .NET Core, jQuery, React, Git, SQL Server, Excel, SAP, Jira.
 - industry_clusters: 1 to 3 sectors from the allowed list below that the candidate's employers work in (a software company is Technology & Software).
 - sub_domains: specific niches the resume names, such as Payments, Piping design, Quick Commerce or B2B SaaS (at most 3).
-- languages: spoken languages only, never programming languages.
+- languages: spoken languages only (English, Hindi, ...). A "Languages:" line listing C#, SQL, JavaScript and the like is programming languages: leave those out.
 - certifications: include name, issuing organisation, and issue date when written.
 - earlier_job_start_dates: the from_date of each older job, once each, as written, newest first ([] when the resume has 2 jobs or fewer).
 

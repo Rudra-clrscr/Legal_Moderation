@@ -235,6 +235,7 @@
     },
     "skills": {
      "items": {
+      "maxLength": 60,
       "type": "string"
      },
      "maxItems": 11,
@@ -242,6 +243,7 @@
     },
     "sub_domains": {
      "items": {
+      "maxLength": 60,
       "type": "string"
      },
      "maxItems": 3,
@@ -249,6 +251,7 @@
     },
     "tools": {
      "items": {
+      "maxLength": 60,
       "type": "string"
      },
      "maxItems": 10,
