@@ -985,8 +985,13 @@ class ProfileExtractionService:
             try:
                 last_emit, last_sent = 0.0, ""
                 async for raw_output, piece in gen:
-                    # Each finished line holds a finished value (see _partial_profile).
-                    if not partials or "\n" not in piece or time.monotonic() - last_emit < _PARTIAL_INTERVAL_S:
+                    # A line break or comma may end a value (see _partial_profile); the reply is
+                    # one line, so a check for line breaks alone would never fill in live.
+                    if (
+                        not partials
+                        or ("\n" not in piece and "," not in piece)
+                        or time.monotonic() - last_emit < _PARTIAL_INTERVAL_S
+                    ):
                         continue
                     partial = await asyncio.to_thread(_partial_profile, raw_output, resume_text, primary_phone, fields)
                     if partial is None:

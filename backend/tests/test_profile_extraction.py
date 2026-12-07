@@ -830,8 +830,10 @@ def test_extract_resume_stream_sends_partials_then_the_same_result(tmp_path, mon
 
     monkeypatch.setattr(profile_extractor, "_PARTIAL_INTERVAL_S", 0.0)
     resume_pdf = make_text_pdf(RESUME_PAGES)
-    # The model writes one value per line; partials are cut at finished lines.
-    container = build_test_container(tmp_path, llm=StubLLM(reply=json.dumps(SAMPLE_LLM_JSON, indent=2)))
+    # The model writes the JSON on one line (no line breaks at all); partials are cut after
+    # finished values, so the form still fills in while it writes.
+    compact = json.dumps(SAMPLE_LLM_JSON, separators=(",", ":"))
+    container = build_test_container(tmp_path, llm=StubLLM(reply=compact))
     client = TestClient(create_app(container=container)).__enter__()
     files = {"file": ("aarav_resume.pdf", resume_pdf, "application/pdf")}
     res = client.post("/api/profile/extract-resume?layout=canonical&stream=true", files=files)
