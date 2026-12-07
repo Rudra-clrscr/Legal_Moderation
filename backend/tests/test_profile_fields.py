@@ -156,7 +156,7 @@ def test_builtin_fields_cannot_be_deleted_and_read_only_parts_are_kept():
     by_id = {f.id: f for f in saved.fields}
     assert "networking.about" in by_id  # added back
     assert by_id["basic_details.gender"].type == "select" and by_id["basic_details.gender"].options == ["Male", "Female", "Other"]
-    assert by_id["basic_details.gender"].hint == "never guess"
+    assert by_id["basic_details.gender"].hint is None  # the model no longer writes gender, so no hint
     assert by_id["job_profile.current_company"].hint is None  # derived field: the model never sees it
 
 
@@ -223,14 +223,14 @@ def with_custom_fields():
 def test_hints_and_custom_fields_are_added_to_the_prompt_and_schema():
     cfg = with_custom_fields()
     prompt = build_profile_prompt("RESUME", cfg)
-    assert '  "custom_fields": {\n    "notice_period": null,' in prompt
-    assert '"cities": []\n  }\n}\n\nField notes' in prompt
+    assert ',"custom_fields":{"notice_period":null,' in prompt  # the shape is shown on one line
+    assert '"cities":[]}}\n\nWrite the JSON on one line' in prompt
     assert "- education_and_experience.skills: Prefer technical skills over soft skills." in prompt
     assert "- custom_fields.notice_period (Notice period): As stated, e.g. '30 days'. Write short text" in prompt
     assert "- custom_fields.seniority: Junior, Mid, Senior\n\n<resume_text>" in prompt
     # The rest of the tuned prompt is untouched.
     default = (FIXTURES / "profile_prompt_default.txt").read_text(encoding="utf-8").replace("RESUME TEXT HERE", "RESUME")
-    assert prompt.startswith(default.split('\n  }\n}\n\nField notes')[0])
+    assert prompt.startswith(default.split("]}}\n\nWrite the JSON")[0] + "]}")
     schema = profile_output_schema(cfg)
     assert "custom_fields" in schema["required"]
     assert schema["properties"]["custom_fields"]["properties"]["years_experience"]["type"] == ["number", "string", "null"]

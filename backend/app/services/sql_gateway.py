@@ -78,6 +78,9 @@ class SqlColumnSpec(BaseModel):
     fk_table: str | None = None
     source: str | None = None  # canonical path, custom.<id>, or $user_id / $uuid / $now / $index
     default_value: Any = None
+    # Profile value -> the value the column accepts (e.g. a CHECK constraint's list). With a map,
+    # any value outside it falls back to default_value rather than failing the whole save.
+    value_map: dict[str, Any] | None = None
 
 
 class SqlTableSpec(BaseModel):
@@ -167,6 +170,7 @@ def _col(
     fk: str | None = None,
     source: str | None = None,
     default: Any = None,
+    value_map: dict[str, Any] | None = None,
 ) -> SqlColumnSpec:
     return SqlColumnSpec(
         name=name,
@@ -177,7 +181,19 @@ def _col(
         fk_table=fk,
         source=source,
         default_value=default,
+        value_map=value_map,
     )
+
+
+# CK_CandidateLanguages_Proficiency allows only Native, Expert, Professional, Intermediate and
+# Beginner (checked on RN_BoncNetwork_Staging, 2026-12-07); the profile uses the levels below.
+LANGUAGE_PROFICIENCY_TO_DB = {
+    "Elementary": "Beginner",
+    "Conversational": "Intermediate",
+    "Professional": "Professional",
+    "Fluent": "Expert",
+    "Native / Bilingual": "Native",
+}
 
 
 def build_bonc_mssql_preset() -> SqlSchemaSpec:
@@ -428,7 +444,8 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                     _col("Id", "uniqueidentifier", nullable=False, pk=True, source="$uuid"),
                     _col("UserId", "uniqueidentifier", nullable=False, fk="CandidateProfiles", source="$user_id"),
                     _col("Language", "nvarchar", max_chars=50, nullable=False, source="language"),
-                    _col("Proficiency", "nvarchar", max_chars=20, nullable=False, source="proficiency", default="Professional"),
+                    _col("Proficiency", "nvarchar", max_chars=20, nullable=False, source="proficiency",
+                         default="Professional", value_map=LANGUAGE_PROFICIENCY_TO_DB),
                     _col("SortOrder", "int", nullable=False, source="$index", default=0),
                 ],
             ),
@@ -1228,6 +1245,8 @@ def _resolve_col_value(
     elif src:
         raw = _dot_get(canonical, src)
 
+    if col.value_map is not None and isinstance(raw, str):
+        raw = col.value_map.get(raw, raw if raw in col.value_map.values() else None)
     coerced = _coerce_sql_value(raw, col)
     if coerced is None and not col.nullable and col.default_value is not None:
         coerced = _coerce_sql_value(col.default_value, col)

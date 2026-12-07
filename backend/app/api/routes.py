@@ -15,7 +15,13 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.container import Container
-from app.errors import DocumentUnreadableError, FileTooLargeError, LegalBotError
+from app.errors import (
+    DocumentUnreadableError,
+    FileTooLargeError,
+    LegalBotError,
+    LLMGenerationError,
+    UnsupportedFileTypeError,
+)
 from app.profile_schemas import BONCProfileExtraction
 from app.schemas import (
     ChatRequest,
@@ -31,12 +37,14 @@ from app.schemas import (
     SummaryRequest,
 )
 from app.services.analysis_service import StreamEvent
+from app.services.document_parser import detect_file_type
 from app.services.profile_extractor import (
     PROFILE_SYSTEM_PROMPT,
     ProfileExtractionService,
     build_profile_prompt,
     profile_output_schema,
 )
+from app.services.resume_jobs import ResumeJob, ResumeJobManager
 from app.services.profile_fields import (
     FormLayout,
     ProfileFieldConfig,
@@ -529,6 +537,26 @@ def _persist_or_preview_sql(
     )
 
 
+def _resume_save_plan(
+    c: Container, user_id: str | None, save: bool | None, sandbox: bool
+) -> tuple[str | None, ProfileDbWriter, bool]:
+    """(target user id, DB writer, write to the database?) for a resume upload; rejects a save it can't do."""
+    # Only an explicit user_id: falling back to the signed-in admin would write the resume into the admin's own profile.
+    effective_user_id = (user_id or "").strip() or None
+    writer = _db_writer(c)
+    do_save = (save is True) or (save is None and not sandbox and bool(effective_user_id) and writer.is_configured)
+    if do_save:
+        if not effective_user_id:
+            raise SqlGatewayError("`user_id` is required when `save=true`.", "USER_ID_REQUIRED", 422)
+        if not writer.is_configured:
+            raise SqlGatewayError(
+                "Direct database persistence is not configured (set LEGAL_PROFILE_DB_URL).",
+                "DB_NOT_CONFIGURED",
+                503,
+            )
+    return effective_user_id, writer, do_save
+
+
 @router.post(
     "/profile/extract-resume",
     tags=["BONC Profile"],
@@ -617,19 +645,7 @@ async def extract_resume(
         if stream_form is not None
         else "text/event-stream" in accept
     )
-    # Only an explicit user_id: falling back to the signed-in admin would write the resume into the admin's own profile.
-    effective_user_id = (user_id or "").strip() or None
-    writer = _db_writer(c)
-    do_save = (save is True) or (save is None and not sandbox and bool(effective_user_id) and writer.is_configured)
-    if do_save:
-        if not effective_user_id:
-            raise SqlGatewayError("`user_id` is required when `save=true`.", "USER_ID_REQUIRED", 422)
-        if not writer.is_configured:
-            raise SqlGatewayError(
-                "Direct database persistence is not configured (set LEGAL_PROFILE_DB_URL).",
-                "DB_NOT_CONFIGURED",
-                503,
-            )
+    effective_user_id, writer, do_save = _resume_save_plan(c, user_id, save, sandbox)
     t_req_start = time.perf_counter()
     sql_spec: SqlSchemaSpec | None = None
     if do_save or sandbox or include_sql_preview:
@@ -683,16 +699,20 @@ async def extract_resume(
 
     async def events() -> AsyncIterator[str]:
         t_ext = time.perf_counter()
+        stage_at: dict[str, float] = {}  # when each stage began, for the timing log
         stream_iter = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
         try:
             async for event in stream_iter:
                 if event.kind == "stage":
+                    stage_at.setdefault(event.stage or "", time.perf_counter())
                     yield format_sse("stage", {"stage": event.stage})
                 elif event.kind == "partial":
                     data = _shape(event.profile, event.custom, fields, layout, partial=True)
                     yield format_sse("partial", data)
                 else:
-                    extract_s = time.perf_counter() - t_ext
+                    t_done = time.perf_counter()
+                    extract_s = t_done - t_ext
+                    t_read, t_model = stage_at.get("reading", t_ext), stage_at.get("extracting", t_done)
                     _attach_resume_filename(event.profile, file.filename)
                     shaped = _shape(event.profile, event.custom, fields, layout)
                     sql_s = 0.0
@@ -716,10 +736,14 @@ async def extract_resume(
                         if sql_res is not None:
                             shaped["_sql"] = sql_res.model_dump(mode="json")
                     logger.info(
-                        "extract_resume(sse) completed in %.2fs (preflight=%.3fs extract=%.2fs sql=%.3fs save=%s)",
+                        "extract_resume(sse) completed in %.2fs (preflight=%.3fs extract=%.2fs "
+                        "[warm=%.2fs read=%.2fs model=%.2fs] sql=%.3fs save=%s)",
                         time.perf_counter() - t_req_start,
                         preflight_s,
                         extract_s,
+                        t_read - t_ext,
+                        t_model - t_read,
+                        t_done - t_model,
                         sql_s,
                         do_save,
                     )
@@ -734,6 +758,290 @@ async def extract_resume(
             tmp_path.unlink(missing_ok=True)
 
     return EventStreamResponse(events(), headers=_SSE_HEADERS)
+
+# --- Resume autofill as a background job ------------------------------------------------------
+def _resume_jobs(c: Container) -> ResumeJobManager:
+    if c.resume_jobs is None:
+        c.resume_jobs = ResumeJobManager()
+    return c.resume_jobs
+
+
+def _remove_upload(path: Path) -> None:
+    """Delete a job's uploaded resume. On Windows a reader thread of a cancelled job can still hold
+    the file open for a moment; then keep trying in the background."""
+    try:
+        path.unlink(missing_ok=True)
+        return
+    except PermissionError:
+        pass
+
+    async def retry() -> None:
+        for _ in range(120):
+            await asyncio.sleep(0.5)
+            try:
+                path.unlink(missing_ok=True)
+                return
+            except PermissionError:
+                continue
+        logger.warning("Could not delete the uploaded resume %s", path.name)
+
+    task = asyncio.get_running_loop().create_task(retry())
+    _cleanup_tasks.add(task)
+    task.add_done_callback(_cleanup_tasks.discard)
+
+
+_cleanup_tasks: set[asyncio.Task] = set()
+
+_JOB_ID_PARAM = ApiPath(..., pattern=r"^[0-9a-f]{32}$", description="The `job_id` returned when the resume was uploaded.")
+
+_JOB_SNAPSHOT_EXAMPLE = {
+    "job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+    "file_name": "aarav_resume.pdf",
+    "status": "running",
+    "stage": "extracting",
+    "ahead": 0,
+    "save_requested": True,
+    "created_at": 1796000000.0,
+    "finished_at": None,
+    "seconds": 21.4,
+    "partial": True,
+    "profile": {"basic_details": {"first_name": "Aarav", "last_name": "Mehta"}},
+    "sql": None,
+    "error": None,
+}
+
+
+@router.post(
+    "/profile/resume-jobs",
+    status_code=202,
+    tags=["BONC Profile"],
+    summary="Start resume autofill in the background (returns at once with a job id)",
+    description=(
+        "Uploads a resume and returns **immediately** (`202`) with a `job_id`. The backend then reads the resume, "
+        "extracts the profile with **BONC Astra AI** and, when asked, saves it to SQL, and finishes even if the page "
+        "is closed or the connection drops. Same form fields and checks as `POST /api/profile/extract-resume`.\n\n"
+        "Then either:\n"
+        "- **follow it live:** `GET /api/profile/resume-jobs/{job_id}/events` (SSE): fields arrive while the model "
+        "writes them, then `result` (the full profile, sent before the save), then `saved` (the SQL outcome); or\n"
+        "- **poll:** `GET /api/profile/resume-jobs/{job_id}` every few seconds until `status` is `done` or `failed`. "
+        "With `save=true`, `done` means the profile is in the database, so the frontend can load it from there.\n\n"
+        "Jobs run one at a time in upload order (`ahead` = uploads before this one) and are kept for 1 hour."
+    ),
+    response_model=None,
+    responses={
+        202: {"description": "Accepted: the job is queued or running.", "content": {"application/json": {"example": {**_JOB_SNAPSHOT_EXAMPLE, "status": "queued", "stage": "queued", "partial": False, "profile": None, "seconds": 0.0}}}},
+        413: _err("Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`)."),
+        415: _err("Unsupported resume file type (`UNSUPPORTED_FILE_TYPE`)."),
+        422: _err("Empty file, or `user_id` missing for `save=true` (`DOCUMENT_UNREADABLE`, `USER_ID_REQUIRED`)."),
+        503: _err("Too many resumes waiting (`SERVER_BUSY`) or no database configured for `save=true` (`DB_NOT_CONFIGURED`)."),
+    },
+)
+async def start_resume_job(
+    request: Request,
+    file: UploadFile = File(..., description="Resume file (PDF, Word `.doc`/`.docx`, or image)."),
+    primary_phone_number: str | None = Form(
+        default=None,
+        description="Optional registered primary phone number used to suppress duplicate alternate phone numbers.",
+    ),
+    user_id: str | None = Form(default=None, description="BONC UserRowId (UUID) whose profile is written to SQL."),
+    save: bool | None = Form(
+        default=None,
+        description="Write the profile to the configured SQL database. Defaults to true when `user_id` is given and `LEGAL_PROFILE_DB_URL` is set.",
+    ),
+    sandbox: bool = Form(default=False, description="Write to the isolated local SQLite sandbox instead."),
+    schema_id: str | None = Form(default=None, description="Target SQL schema ID (defaults to the active schema)."),
+    include_sql_preview: bool = Query(
+        default=False, description="Attach mapped SQL rows and statements under `sql` without saving."
+    ),
+    layout: Layout = _LAYOUT_QUERY,
+    c: Container = Depends(get_container),
+) -> JSONResponse:
+    effective_user_id, writer, do_save = _resume_save_plan(c, user_id, save, sandbox)
+    sql_spec: SqlSchemaSpec | None = None
+    if do_save or sandbox or include_sql_preview:
+        sql_spec = _sql_store(c).get(schema_id)
+
+    tmp_path = await _save_resume_upload(file, c)
+    try:  # reject a wrong file type now, not a minute later in the job
+        file_type = await asyncio.to_thread(detect_file_type, tmp_path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    if file_type not in {"pdf", "word", "image"}:
+        tmp_path.unlink(missing_ok=True)
+        raise UnsupportedFileTypeError(
+            "Supported resume formats: PDF, DOC, DOCX and images (PNG, JPEG, TIFF, BMP, WEBP)."
+        )
+
+    extractor = _profile_extractor(c)
+    fields = _field_store(c).get()
+    file_name = Path(file.filename or "").name.strip() or "resume"
+    jobs = _resume_jobs(c)
+
+    async def work(job: ResumeJob) -> None:
+        t_start = time.perf_counter()
+        stage_at: dict[str, float] = {}
+        final = None
+
+        async def extract() -> None:
+            nonlocal final
+            stream_iter = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
+            try:
+                async for event in stream_iter:
+                    if event.kind == "stage":
+                        stage_at.setdefault(event.stage or "", time.perf_counter())
+                        jobs.set_stage(job, event.stage or "")
+                    elif event.kind == "partial":
+                        jobs.set_partial(job, _shape(event.profile, event.custom, fields, layout, partial=True))
+                    else:
+                        final = event
+            finally:
+                await stream_iter.aclose()
+
+        # The database check (target user, tables) runs alongside the extraction instead of before it;
+        # a wrong user id still stops the job within a second or two.
+        check = None
+        if do_save and sql_spec is not None and effective_user_id is not None:
+            check = asyncio.create_task(asyncio.to_thread(writer.preflight, sql_spec, user_id=effective_user_id))
+        extraction = asyncio.create_task(extract())
+        try:
+            if check is not None:
+                await asyncio.wait({extraction, check}, return_when=asyncio.FIRST_EXCEPTION)
+                if check.done() and check.exception() is not None:
+                    raise check.exception()
+            await extraction
+            if check is not None:
+                await check
+        finally:
+            pending = [t for t in (extraction, check) if t is not None and not t.done()]
+            for t in pending:
+                t.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        if final is None or final.profile is None:
+            raise LLMGenerationError("Resume extraction ended without a result.")
+
+        t_done = time.perf_counter()
+        _attach_resume_filename(final.profile, file_name)
+        jobs.set_result(job, _shape(final.profile, final.custom, fields, layout))  # shown before the save
+        sql_s = 0.0
+        if do_save or sandbox or include_sql_preview:
+            if do_save or sandbox:
+                jobs.set_stage(job, "saving")
+            t_sql = time.perf_counter()
+            sql_res = await asyncio.to_thread(
+                _persist_or_preview_sql,
+                c,
+                final.profile,
+                final.custom,
+                schema_id=schema_id,
+                spec=sql_spec,
+                user_id=effective_user_id,
+                do_save=do_save,
+                sandbox=sandbox,
+                include_sql_preview=include_sql_preview,
+            )
+            sql_s = time.perf_counter() - t_sql
+            jobs.set_sql(job, sql_res.model_dump(mode="json") if sql_res is not None else None)
+        t_ext = stage_at.get("warming", stage_at.get("reading", t_start))
+        t_read, t_model = stage_at.get("reading", t_ext), stage_at.get("extracting", t_done)
+        logger.info(
+            "resume_job %s completed in %.2fs (queued=%.2fs extract=%.2fs [warm=%.2fs read=%.2fs model=%.2fs] "
+            "sql=%.3fs save=%s)",
+            job.id,
+            time.time() - job.created_at,
+            (job.started_at or job.created_at) - job.created_at,
+            t_done - t_start,
+            t_read - t_ext,
+            t_model - t_read,
+            t_done - t_model,
+            sql_s,
+            do_save,
+        )
+
+    job = jobs.submit(
+        work,
+        file_name=file_name,
+        owner=_actor(request),
+        save_requested=do_save or sandbox,
+        cleanup=lambda: _remove_upload(tmp_path),
+    )
+    return JSONResponse(jobs.snapshot(job), status_code=202)
+
+
+@router.get(
+    "/profile/resume-jobs/{job_id}",
+    tags=["BONC Profile"],
+    summary="Resume autofill job status (poll this)",
+    description=(
+        "`status`: `queued` → `running` → `done` | `failed` | `cancelled`. `stage`: `queued`, `warming`, `reading`, "
+        "`extracting`, `saving`. `profile` holds the fields finished so far while the model writes (`partial: true`), "
+        "then the full profile. `sql` is the save outcome; `error` says what failed and at which `stage` "
+        "(a failure at `saving` still has the extracted `profile`)."
+    ),
+    response_model=None,
+    responses={
+        200: {"description": "The job's current state.", "content": {"application/json": {"example": _JOB_SNAPSHOT_EXAMPLE}}},
+        404: _err("Unknown or expired job (`JOB_NOT_FOUND`)."),
+    },
+)
+async def get_resume_job(request: Request, job_id: str = _JOB_ID_PARAM, c: Container = Depends(get_container)) -> JSONResponse:
+    jobs = _resume_jobs(c)
+    return JSONResponse(jobs.snapshot(jobs.get(job_id, _actor(request))))
+
+
+@router.get(
+    "/profile/resume-jobs/{job_id}/events",
+    tags=["BONC Profile"],
+    summary="Follow a resume autofill job live (SSE)",
+    response_class=EventStreamResponse,
+    description=(
+        "Starts with the job's current state, so it can be (re)opened at any time. Events: `stage` "
+        "(`{stage, ahead}`), `partial` (the fields finished so far), `result` (the full profile, as soon as the "
+        "extraction ends and before the save), `saved` (`{_sql}`: the SQL outcome) and `error` (`{code, message, "
+        "status, stage}`). The stream ends when the job ends; comment lines keep it open while waiting."
+    ),
+    response_model=None,
+    responses={
+        200: {
+            "description": "Live job events.",
+            "content": {
+                "text/event-stream": {
+                    "schema": {"type": "string"},
+                    "example": (
+                        'event: stage\ndata: {"stage": "extracting", "ahead": 0}\n\n'
+                        'event: partial\ndata: {"basic_details": {"first_name": "Aarav"}}\n\n'
+                        'event: result\ndata: {"basic_details": {"first_name": "Aarav", "last_name": "Mehta"}}\n\n'
+                        'event: saved\ndata: {"_sql": {"saved": true, "target": "database"}}\n\n'
+                    ),
+                }
+            },
+        },
+        404: _err("Unknown or expired job (`JOB_NOT_FOUND`)."),
+    },
+)
+async def follow_resume_job(request: Request, job_id: str = _JOB_ID_PARAM, c: Container = Depends(get_container)) -> Response:
+    jobs = _resume_jobs(c)
+    job = jobs.get(job_id, _actor(request))
+
+    async def events() -> AsyncIterator[str]:
+        async for item in jobs.follow(job):
+            yield ": keep-alive\n\n" if item is None else format_sse(*item)
+
+    return EventStreamResponse(events(), headers=_SSE_HEADERS)
+
+
+@router.delete(
+    "/profile/resume-jobs/{job_id}",
+    status_code=202,
+    tags=["BONC Profile"],
+    summary="Cancel a resume autofill job",
+    description="Stops a queued or running job (nothing is saved if it hasn't reached `saving`). A finished job is left as it is.",
+    response_model=None,
+    responses={404: _err("Unknown or expired job (`JOB_NOT_FOUND`).")},
+)
+async def cancel_resume_job(request: Request, job_id: str = _JOB_ID_PARAM, c: Container = Depends(get_container)) -> JSONResponse:
+    jobs = _resume_jobs(c)
+    return JSONResponse(jobs.snapshot(jobs.cancel(job_id, _actor(request))), status_code=202)
 
 
 # --- Autofill field layout (admin) ------------------------------------------------------------

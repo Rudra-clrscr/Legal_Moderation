@@ -1316,6 +1316,22 @@ def same_phone_number(a: str | None, b: str | None) -> bool:
     return key is not None and key == _phone_key(b)
 
 
+_PHONE_IN_TEXT_RE = re.compile(r"\+?\(?\d[\d\s().-]{5,20}\d")
+
+
+def _ground_phone_format(profile: BONCProfileExtraction, text: str) -> None:
+    """The alternate number as the resume writes it: the model, writing its reply on one line,
+    sometimes drops the number's own spaces ("+1 555-0136" became "+15550136")."""
+    basic = profile.basic_details
+    digits = re.sub(r"\D", "", basic.alternate_phone_number or "")
+    if len(digits) < 7:
+        return
+    for m in _PHONE_IN_TEXT_RE.finditer(text):
+        if re.sub(r"\D", "", m.group(0)) == digits:
+            basic.alternate_phone_number = m.group(0).strip()
+            return
+
+
 def _drop_primary_phone(profile: BONCProfileExtraction, primary_phone: str | None) -> None:
     """The resume's number is usually the one the user signed up with; it is not an alternate."""
     basic = profile.basic_details
@@ -1410,8 +1426,54 @@ def _estimate_experience_years(experiences: list) -> float | None:
     return round(min(60.0, months / 12.0), 1) if months > 0 else None
 
 
-def _ground_job_profile(profile: BONCProfileExtraction, text: str) -> None:
-    """Ground Job Profile fields (fresher, total experience, notice period, relocation, roles) from explicit resume text."""
+def _years_since(start: str | None, text: str, *, today: date | None = None) -> float | None:
+    """Years from the start of the candidate's first job until today, when that date is real:
+    parseable, not in the future, and its year is written in the resume."""
+    if not start:
+        return None
+    first = _parse_ym(start, default_month=1)
+    year = re.search(r"(?:19|20)\d{2}", start)
+    if first is None or not year or year.group(0) not in text:
+        return None
+    today = today or date.today()
+    now_m = today.year * 12 + (today.month - 1)
+    if first > now_m:
+        return None
+    return round(min(60.0, (now_m - first + 1) / 12.0), 1)
+
+
+def _has_month(value: str | None) -> bool:
+    first = _parse_ym(value, default_month=1)
+    return first is not None and first == _parse_ym(value, default_month=7)
+
+
+def _career_years(experiences: list, earlier_starts: list[str] | None, text: str) -> float | None:
+    """Total experience when autofill keeps only the latest roles: from the start of the oldest
+    role (``earlier_starts``: the older roles' start dates) until today. Only dates that are real
+    (see ``_years_since``) and older than the roles kept count; otherwise the kept roles are added up.
+    When the kept roles' dates name a month, a bare year ("2017", "2017 - 2019") is ignored: in
+    testing those were the education years of candidates with no older role."""
+    from_roles = _estimate_experience_years(experiences)
+    kept = [m for m in (_parse_ym(e.from_date, default_month=1) for e in experiences) if m is not None]
+    need_month = any(_has_month(e.from_date) for e in experiences)
+    older = [
+        (m, d)
+        for d in earlier_starts or []
+        if (m := _parse_ym(d, default_month=1)) is not None
+        and (not kept or m <= min(kept))
+        and (_has_month(d) or not need_month)
+    ]
+    for _, d in sorted(older):  # the oldest real one
+        since = _years_since(d, text)
+        if since is not None:
+            return max(since, from_roles or 0.0)
+    return from_roles
+
+
+def _ground_job_profile(profile: BONCProfileExtraction, text: str, earlier_starts: list[str] | None = None) -> None:
+    """Ground Job Profile fields (fresher, total experience, notice period, relocation, roles) from explicit resume text.
+    ``earlier_starts``: start dates of the roles autofill left out (it keeps the latest two), so
+    total experience covers the whole career rather than only the roles kept."""
     jp = profile.job_profile
     ee = profile.education_and_experience
 
@@ -1426,7 +1488,7 @@ def _ground_job_profile(profile: BONCProfileExtraction, text: str) -> None:
             if 0 <= val <= 60:
                 jp.total_experience_years = round(val, 1)
         else:
-            jp.total_experience_years = _estimate_experience_years(ee.experience)
+            jp.total_experience_years = _career_years(ee.experience, earlier_starts, text)
 
     non_intern_roles = [e for e in ee.experience if (e.employment_type or "").lower() != "internship"]
     if not jp.is_fresher and not non_intern_roles and (
@@ -1462,15 +1524,46 @@ def _ground_job_profile(profile: BONCProfileExtraction, text: str) -> None:
         jp.preferred_locations = locs[:10]
 
 
+_MONTH_WORD = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+_MONTH_YEAR_RE = re.compile(rf"\b{_MONTH_WORD}\s*'?\s*(?:19|20)?\d{{2}}\b", re.IGNORECASE)
+_DATE_BITS_RE = re.compile(
+    rf"\b{_MONTH_WORD}\s*'?\s*(?:19|20)?\d{{2}}\b|\b(?:19|20)\d{{2}}\b|\b(?:present|current|now)\b|\s[-–—]+(?=\s|$)",
+    re.IGNORECASE,
+)
+
+
+def _clean_experience_entries(profile: BONCProfileExtraction) -> None:
+    """Fix two slips of the latest-jobs list: dates caught in a company name (a scanned table
+    splits "Saulriets Quality | Nov 2023 - | Labs"), and a course or certificate written as a job
+    (its "company" is a certification's name or issuer in the same reply)."""
+    ee = profile.education_and_experience
+    for exp in ee.experience:
+        name = exp.company_name or ""
+        if _MONTH_YEAR_RE.search(name):
+            cleaned = re.sub(r"\s{2,}", " ", _DATE_BITS_RE.sub(" ", name)).strip(" -–—,|")
+            if cleaned:
+                exp.company_name = cleaned
+    cert_names = {
+        _squash(v) for c in ee.certifications for v in (c.name, c.issuer) if v and len(_squash(v)) > 3
+    }
+    if cert_names:
+        ee.experience = [e for e in ee.experience if _squash(e.company_name or "") not in cert_names]
+
+
 def ground_profile(
-    profile: BONCProfileExtraction, resume_text: str, primary_phone: str | None = None
+    profile: BONCProfileExtraction,
+    resume_text: str,
+    primary_phone: str | None = None,
+    earlier_starts: list[str] | None = None,
 ) -> BONCProfileExtraction:
     """Correct names, links and ongoing flags in place using evidence from ``resume_text``, and
-    clear the alternate phone number when it is the user's primary (registered) number."""
+    clear the alternate phone number when it is the user's primary (registered) number.
+    ``earlier_starts``: start dates of the older roles autofill left out (for total experience)."""
     _drop_primary_phone(profile, primary_phone)
     if not resume_text:
         return profile
     _ground_name(profile, resume_text)
+    _ground_phone_format(profile, resume_text)
     _ground_links(profile, resume_text)
     _ground_lists(profile, resume_text)
     _fill_missing_education(profile, resume_text)
@@ -1478,6 +1571,7 @@ def ground_profile(
     _ground_spelling(profile, resume_text)
     _ground_wrapped_companies(profile, resume_text)
     _drop_project_entries(profile, resume_text)
+    _clean_experience_entries(profile)
     ee = profile.education_and_experience
     all_names = [e.company_name for e in ee.experience if e.company_name]
     all_names += [e.institute_name for e in ee.education if e.institute_name]
@@ -1489,7 +1583,7 @@ def ground_profile(
     _ground_profession(profile, resume_text)
     _ground_work_modes(profile, resume_text)
     _ground_address(profile, resume_text)
-    _ground_job_profile(profile, resume_text)
+    _ground_job_profile(profile, resume_text, earlier_starts)
     # Autofill stops at 6 secondary skills (after the section top-up and the tools move); the
     # user adds any others by hand.
     ee.skills.secondary = ee.skills.secondary[:AUTOFILL_MAX_SECONDARY_SKILLS]

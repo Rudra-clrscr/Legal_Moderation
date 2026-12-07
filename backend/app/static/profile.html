@@ -731,6 +731,8 @@ const LOCAL_DEMO_USER_ID = '204B29B3-F12C-4DE8-A4F7-09DCFAB5A81C';
 const CONFIG = {
   extractUrl: '/api/profile/extract-resume?layout=canonical', // single unified endpoint (warmup + extract + optional save)
   extractStreamUrl: '/api/profile/extract-resume?layout=canonical&stream=true', // streams stages & partials; null → one-shot JSON
+  // Background job (upload returns at once; the backend extracts and saves even if the tab closes). null → extractStreamUrl.
+  jobsUrl: '/api/profile/resume-jobs?layout=canonical',
   saveUrl: null,                     // e.g. '/api/profile' (PUT). null → local draft.
   maxResumeMb: 10,
   acceptedExt: ['pdf', 'doc', 'docx', 'png', 'jpg', 'jpeg', 'tif', 'tiff', 'webp', 'bmp'],
@@ -2504,7 +2506,7 @@ function getData() {
 }
 
 async function save() {
-  if (streamBase) return;  // fields are still filling from a resume
+  if (streamBase || dbSavePending) return;  // fields are still filling from a resume, or being saved to the database
   errors = validate();
   renderForms();
   const bad = Object.keys(errors);
@@ -2664,6 +2666,7 @@ els.drop.addEventListener('drop', e => {
   if (f) startExtraction(f);
 });
 document.getElementById('cancelExtract').addEventListener('click', () => {
+  if (cancelJob()) return;
   if (xhr) xhr.abort();
   else if (mockTimer) { clearTimeout(mockTimer); mockTimer = null; setBusy(false); renderResult({ kind: 'info', title: 'Upload cancelled.' }); }
 });
@@ -2683,10 +2686,10 @@ function setBusy(on, file) {
 }
 function setUploadProgress(frac) { els.busyBar.firstElementChild.style.width = Math.round(frac * 100) + '%'; els.busyText.textContent = `Uploading… ${Math.round(frac * 100)}%`; }
 let stageText = 'Reading your resume…', busyNote = '';
-function setExtracting() {
+function setExtracting(elapsedS = 0) {
   els.busyBar.classList.add('indeterminate');
   els.busyBar.firstElementChild.style.width = '';
-  const t0 = Date.now();
+  const t0 = Date.now() - elapsedS * 1000;
   const tick = () => {
     const s = Math.round((Date.now() - t0) / 1000);
     els.busyText.textContent = `${stageText} ${s}s` + (busyNote ? ` · ${busyNote}` : s > 20 ? ' · scanned or long resumes can take a minute' : '');
@@ -2783,6 +2786,7 @@ function startExtraction(file) {
   stageText = STAGE_TEXT.reading;
   busyNote = '';
   if (MOCK) return runMock(file);
+  if (CONFIG.jobsUrl) return startJob(file);
   sendResume(file, CONFIG.extractStreamUrl || CONFIG.extractUrl);
 }
 
@@ -2801,7 +2805,7 @@ function sendResume(file, url) {
   req.timeout = CONFIG.extractTimeoutMs;
   req.setRequestHeader('Accept', streaming ? 'text/event-stream' : 'application/json');
   req.upload.onprogress = e => { if (e.lengthComputable) setUploadProgress(e.loaded / e.total); };
-  req.upload.onload = setExtracting;
+  req.upload.onload = () => setExtracting();
   req.onprogress = () => { if (req.status === 200 && isStream()) seen = readSse(req.responseText, seen, onEvent); };
   req.onload = () => {
     xhr = null;
@@ -2839,6 +2843,20 @@ function sendResume(file, url) {
   req.onerror = fail('Network error', 'Check your connection and try again.');
   req.ontimeout = fail('This is taking too long', 'Extraction timed out. Try again, or try a smaller or text-based PDF.');
   req.onabort = fail('Upload cancelled.');
+  req.send(resumeForm(file));
+}
+
+/* ---------- Background job: the upload returns at once, the backend finishes (and saves) on its own ----------
+   The page follows the job live: fields fill in while BONC Astra AI writes them, the finished profile
+   shows the moment the extraction ends, and the database save is reported just after. Closing or
+   reloading the tab doesn't stop the job; a reload in the same tab picks it up again. */
+const JOB_KEY = 'bonc.profile.resumeJob.v1';
+let currentJob = null, followTimer = null;
+function rememberJob(job) { try { sessionStorage.setItem(JOB_KEY, JSON.stringify(job)); } catch { /* private mode */ } }
+function forgetJob() { currentJob = null; clearTimeout(followTimer); try { sessionStorage.removeItem(JOB_KEY); } catch { /* ignore */ } }
+const jobUrl = id => CONFIG.jobsUrl.split('?')[0] + '/' + encodeURIComponent(id);
+
+function resumeForm(file) {
   const fd = new FormData();
   fd.append('file', file, file.name);
   if (CONFIG.primaryPhone) fd.append('primary_phone_number', CONFIG.primaryPhone);
@@ -2847,8 +2865,126 @@ function sendResume(file, url) {
   if (targetUid) fd.append('user_id', targetUid);
   if (wantsDbWrite) fd.append('save', 'true');
   else if (dbConfigured || CONFIG.saveToDb === false) fd.append('save', 'false');
-  req.send(fd);
+  return fd;
 }
+
+function startJob(file) {
+  const req = xhr = new XMLHttpRequest();
+  req.open('POST', CONFIG.jobsUrl);
+  req.setRequestHeader('Accept', 'application/json');
+  req.upload.onprogress = e => { if (e.lengthComputable) setUploadProgress(e.loaded / e.total); };
+  req.upload.onload = () => setExtracting();
+  req.onload = () => {
+    xhr = null;
+    // A backend without background jobs: use the streaming endpoint as before.
+    if (req.status === 404 || req.status === 405) return sendResume(file, CONFIG.extractStreamUrl || CONFIG.extractUrl);
+    let job = null;
+    try { job = JSON.parse(req.responseText); } catch { /* handled below */ }
+    if (req.status !== 202 || !job?.job_id) {
+      setBusy(false);
+      return renderResult({ kind: 'err', title: "We couldn't extract your resume", body: responseErrorSync(req.status, req.responseText) });
+    }
+    currentJob = { id: job.job_id, fileName: file.name, save: Boolean(job.save_requested) };
+    rememberJob(currentJob);
+    followJob();
+  };
+  const fail = (title, body) => () => { xhr = null; setBusy(false); renderResult({ kind: title === 'Upload cancelled.' ? 'info' : 'err', title, body }); };
+  req.onerror = fail('Network error', 'Check your connection and try again.');
+  req.onabort = fail('Upload cancelled.');
+  req.send(resumeForm(file));
+}
+
+/* Opens the job's live events. The stream starts with the job's current state, so after a dropped
+   connection (or a reload) it simply opens again. */
+function followJob(attempt = 0) {
+  const job = currentJob;
+  if (!job) return;
+  const req = xhr = new XMLHttpRequest();
+  let seen = 0, finished = false, sawEvent = false;
+  const onEvent = (ev, d) => {
+    if (currentJob !== job) return;
+    sawEvent = true;
+    if (ev === 'stage') {
+      stageText = d.stage === 'queued' && d.ahead > 0
+        ? `Waiting for ${d.ahead} resume${d.ahead === 1 ? '' : 's'} ahead of yours…`
+        : (STAGE_TEXT[d.stage] || stageText);
+    } else if (ev === 'partial') {
+      applyPartial(d);
+    } else if (ev === 'result') {
+      clearInterval(busyTimer);
+      setBusy(false);
+      endStream();
+      job.resultShown = true;
+      handleExtracted(d, job.fileName, { streamed: true, sqlPending: job.save });
+      if (!job.save) { finished = true; forgetJob(); }
+    } else if (ev === 'saved') {
+      finished = true;
+      forgetJob();
+      settleSave(d._sql, null);
+    } else if (ev === 'error') {
+      finished = true;
+      forgetJob();
+      if (job.resultShown) return settleSave(null, d);  // extracted fine; only the save failed
+      setBusy(false);
+      endStream();
+      renderResult({ kind: d.code === 'CANCELLED' ? 'info' : 'err', title: d.code === 'CANCELLED' ? 'Upload cancelled.' : "We couldn't extract your resume", body: d.code === 'CANCELLED' ? '' : d.message });
+    }
+  };
+  const retry = () => {
+    xhr = null;
+    if (finished || currentJob !== job) return;
+    if (attempt >= 30) {  // ~1 min of failed reconnects: the job still finishes (and saves) on the server
+      forgetJob(); setBusy(false); endStream();
+      return renderResult({ kind: 'err', title: 'Lost the connection to the server', body: job.save ? 'Your resume is still being processed and will be saved to the database. Reload the page in a minute to see it.' : 'Please try the upload again.' });
+    }
+    followTimer = setTimeout(() => followJob(sawEvent ? 0 : attempt + 1), 2000);
+  };
+  req.open('GET', jobUrl(job.id) + '/events');
+  req.setRequestHeader('Accept', 'text/event-stream');
+  req.onprogress = () => { if (req.status === 200) seen = readSse(req.responseText, seen, onEvent); };
+  req.onload = () => {
+    if (req.status === 200) seen = readSse(req.responseText, seen, onEvent);
+    if (req.status === 404) {  // expired, or the server restarted
+      xhr = null; forgetJob(); setBusy(false); endStream();
+      return job.resultShown ? settleSave(null, { message: 'The server lost track of the save. Click Save Changes to save your profile.' })
+        : renderResult({ kind: 'err', title: "We couldn't extract your resume", body: 'The server no longer has this upload. Please upload the resume again.' });
+    }
+    retry();
+  };
+  req.onerror = retry;
+  req.onabort = () => { xhr = null; };
+  req.send();
+}
+
+function cancelJob() {
+  const job = currentJob;
+  if (!job) return false;
+  forgetJob();
+  fetch(jobUrl(job.id), { method: 'DELETE' }).catch(() => {});
+  if (xhr) { const r = xhr; xhr = null; r.abort(); }
+  setBusy(false);
+  endStream();
+  renderResult({ kind: 'info', title: 'Upload cancelled.' });
+  return true;
+}
+
+// A reload in the middle of a job: pick it up again (the result is applied once, then forgotten).
+(function resumeJobAfterReload() {
+  if (MOCK || !CONFIG.jobsUrl) return;
+  let job = null;
+  try { job = JSON.parse(sessionStorage.getItem(JOB_KEY) || 'null'); } catch { /* ignore */ }
+  if (!job?.id) return;
+  currentJob = { id: job.id, fileName: job.fileName, save: Boolean(job.save) };
+  setBusy(true, { name: job.fileName });
+  stageText = 'Reconnecting…';
+  busyNote = '';
+  setExtracting();
+  // Keep counting from the upload, not from the reload.
+  fetch(jobUrl(job.id)).then(r => (r.ok ? r.json() : null))
+    .then(snap => { if (snap && currentJob?.id === job.id && !els.busy.hidden) setExtracting(snap.seconds || 0); })
+    .catch(() => {});
+  followJob();
+})();
 
 function runMock(file) {
   let p = 0;
@@ -2874,7 +3010,8 @@ function responseErrorSync(status, text) {
 }
 async function responseError(status, text) { return responseErrorSync(status, text); }
 
-function handleExtracted(data, fileName, { streamed = false } = {}) {
+let dbSavePending = false, lastFill = null;
+function handleExtracted(data, fileName, { streamed = false, sqlPending = false } = {}) {
   const raw = data?.profile ?? data?.data ?? data;
   const keys = Object.values(TABS).flat();
   if (!raw || typeof raw !== 'object' || !keys.some(k => k in raw)) {
@@ -2890,22 +3027,9 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
     if (!state.career_preferences.resume_file_name) state.career_preferences.resume_file_name = fileName;
   }
   const sqlSaved = Boolean(data?._sql?.saved);
-  const sqlTarget = data?._sql?.target === 'database' ? 'SQL database' : 'SQLite sandbox';
-  const writtenTables = (data?._sql?.tables || []).filter(t => t.rows_affected > 0).map(t => `${t.table.replace(/^dbo\./, '')} (${t.rows_affected})`);
-  const sqlNote = sqlSaved
-    ? ` Saved directly to ${sqlTarget} (${data._sql.schema_id})${data._sql.user_id ? ` for UserRowId ${data._sql.user_id}` : ''}` +
-      (writtenTables.length ? `: ${writtenTables.join(', ')}.` : '.')
-    : '';
-  if (res.filled === 0) {
-    if (sqlSaved) {
-      renderResult({
-        kind: 'ok',
-        title: `Saved ${fileName} directly to ${sqlTarget}`,
-        body: (res.kept ? `Form already had values for ${res.kept} field${res.kept === 1 ? '' : 's'}.` : 'Extraction complete.') + sqlNote,
-        warnings: [...(res.warnings || []), ...(data?._sql?.warnings || [])],
-      });
-      return;
-    }
+  dbSavePending = sqlPending;
+  if (res.filled === 0 && !sqlSaved && !sqlPending) {
+    lastFill = null;
     renderResult({
       kind: 'info',
       title: 'Nothing new to fill',
@@ -2914,25 +3038,60 @@ function handleExtracted(data, fileName, { streamed = false } = {}) {
     });
     return;
   }
-  undoSnapshot = snapshot;
-  dirty = !sqlSaved;
-  renderForms();
+  if (res.filled > 0) {
+    undoSnapshot = snapshot;
+    dirty = !sqlSaved && !sqlPending;
+    renderForms();
+  }
   // After a streamed fill the user may be watching another tab: leave them there.
   const perTab = Object.entries(TABS).map(([t, ss]) => [t, ss.reduce((n, s) => n + (res.perSection[s] || 0), 0)]).filter(([, n]) => n);
-  if (!streamed) switchTab(perTab[0]?.[0] || 'basic');
+  if (!streamed && res.filled > 0) switchTab(perTab[0]?.[0] || 'basic');
   const parts = perTab.map(([t, n]) => `${document.getElementById('tab-' + t).firstChild.textContent.trim()} (${n})`);
   if (res.photoFilled) parts.push('Profile Photo');
+  lastFill = { fileName, filled: res.filled, kept: res.kept, parts, warnings: res.warnings || [], sql: data?._sql || null, pending: sqlPending, error: null };
+  renderFill();
+}
+
+/* The database save finished after the fields were shown (background job). */
+function settleSave(sql, error) {
+  dbSavePending = false;
+  if (!lastFill) lastFill = { fileName: currentJob?.fileName || 'your resume', filled: 0, kept: 0, parts: [], warnings: [] };
+  Object.assign(lastFill, { sql, error, pending: false });
+  if (lastFill.filled > 0) dirty = !sql?.saved;
+  renderFill();
+}
+
+function renderFill() {
+  const f = lastFill;
+  if (!f) return;
+  const sql = f.sql;
+  const saved = Boolean(sql?.saved);
+  const target = sql?.target === 'database' ? 'SQL database' : 'SQLite sandbox';
+  const tables = (sql?.tables || []).filter(t => t.rows_affected > 0).map(t => `${t.table.replace(/^dbo\./, '')} (${t.rows_affected})`);
+  const sqlNote = saved
+    ? ` Saved directly to ${target} (${sql.schema_id})${sql.user_id ? ` for UserRowId ${sql.user_id}` : ''}` + (tables.length ? `: ${tables.join(', ')}.` : '.')
+    : '';
+  const warnings = [...f.warnings, ...(sql?.warnings || [])];
+  const keptNote = f.kept ? ` ${f.kept} field${f.kept === 1 ? '' : 's'} kept your existing value.` : '';
+  const n = `${f.filled} field${f.filled === 1 ? '' : 's'}`;
+  if (f.filled === 0) {  // nothing new for the form, but the profile still goes to the database
+    renderResult(f.error
+      ? { kind: 'err', title: `Couldn't save ${f.fileName} to the database`, body: f.error.message, warnings }
+      : { kind: f.pending ? 'info' : 'ok', title: f.pending ? `Saving ${f.fileName} to the database…` : `Saved ${f.fileName} directly to ${target}`, body: (f.kept ? `Form already had values for ${f.kept} field${f.kept === 1 ? '' : 's'}.` : 'Extraction complete.') + sqlNote, warnings });
+    return;
+  }
+  const lead = `${f.parts.join(', ')}. Fields marked “✦ From resume” are highlighted.`;
   renderResult({
-    kind: 'ok',
-    title: sqlSaved
-      ? `Filled ${res.filled} field${res.filled === 1 ? '' : 's'} & saved directly to ${sqlTarget}`
-      : `Filled ${res.filled} field${res.filled === 1 ? '' : 's'} from ${fileName}`,
-    body: `${parts.join(', ')}. ` +
-      (sqlSaved
-        ? `Fields marked “✦ From resume” are highlighted.${sqlNote}`
-        : `Fields marked “✦ From resume” are highlighted. Review them, then click Save Changes.`) +
-      (res.kept ? ` ${res.kept} field${res.kept === 1 ? '' : 's'} kept your existing value.` : ''),
-    warnings: [...(res.warnings || []), ...(data?._sql?.warnings || [])],
+    kind: f.error ? 'err' : 'ok',
+    title: f.error ? `Filled ${n} from ${f.fileName}, but saving to the database failed`
+      : saved ? `Filled ${n} & saved directly to ${target}`
+      : f.pending ? `Filled ${n} from ${f.fileName} · saving to the database…`
+      : `Filled ${n} from ${f.fileName}`,
+    body: lead + (f.error ? ` ${f.error.message} Review them, then click Save Changes.`
+      : saved ? sqlNote
+      : f.pending ? ''
+      : ' Review them, then click Save Changes.') + keptNote,
+    warnings,
     undo: true,
   });
 }

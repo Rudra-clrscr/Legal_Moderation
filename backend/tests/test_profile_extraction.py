@@ -910,8 +910,8 @@ def test_output_schema_matches_the_prompt_template_key_for_key():
     from app.services.profile_extractor import PROFILE_OUTPUT_SCHEMA, build_profile_prompt
 
     prompt = build_profile_prompt("")
-    start = prompt.index("\n{\n") + 1
-    template = json.loads(prompt[start: prompt.index("\n}\n", start) + 2])
+    start = prompt.index("\n{") + 1
+    template = json.loads(prompt[start: prompt.index("\n", start)])  # shown on one line
 
     def shape(node):
         if isinstance(node, dict) and node.get("type") == "object":
@@ -1120,3 +1120,111 @@ def test_svm_internal_type_error_skips_duplicate_svm_enhanced(tmp_path):
     parsed = parser.parse(parser.prepare(pdf_path, tmp_path))
     assert enh.calls == 0
     assert parsed.parser_used == "pypdf"
+
+
+def test_only_the_two_latest_roles_are_written_and_older_ones_give_only_their_start():
+    from datetime import date
+
+    from app.services.profile_extractor import (
+        EARLIER_JOB_STARTS_KEY,
+        MAX_EXTRACTED_ROLES,
+        PROFILE_OUTPUT_SCHEMA,
+        split_earlier_job_starts,
+    )
+    from app.services.profile_grounding import _years_since
+
+    ee = PROFILE_OUTPUT_SCHEMA["properties"]["education_and_experience"]
+    # Experience stays right after education (a list stuck repeating later on cannot wipe it out).
+    assert list(ee["properties"])[:2] == ["education", "experience"]
+    assert list(ee["properties"])[-1] == EARLIER_JOB_STARTS_KEY  # last: a loop in it costs nothing else
+    assert ee["properties"]["experience"]["maxItems"] == MAX_EXTRACTED_ROLES == 2
+
+    reply = json.loads(json.dumps(SAMPLE_LLM_JSON))
+    reply["education_and_experience"][EARLIER_JOB_STARTS_KEY] = ["Jun 2015", None, ""]
+    payload, starts = split_earlier_job_starts(reply)
+    assert starts == ["Jun 2015"] and EARLIER_JOB_STARTS_KEY not in payload["education_and_experience"]
+    assert EARLIER_JOB_STARTS_KEY in reply["education_and_experience"]  # the reply itself is left alone
+    assert split_earlier_job_starts({"education_and_experience": {}})[1] == []
+
+    today = date(2026, 12, 7)
+    assert _years_since("Jun 2015", "Worked since Jun 2015", today=today) == 11.6
+    assert _years_since("Jun 2015", "no such year here", today=today) is None  # not in the resume: ignored
+    assert _years_since("Jan 2030", "Jan 2030", today=today) is None  # in the future
+    assert _years_since(None, "", today=today) is None
+
+
+def test_total_experience_runs_from_the_oldest_role_not_just_the_roles_kept(tmp_path):
+    from app.profile_schemas import ExperienceItem
+    from app.services.profile_grounding import _career_years
+
+    kept = [ExperienceItem(company_name="A", from_date="Apr 2021", to_date="Present")]
+    text = "A Apr 2021 - Present. B Jan 2016 - Mar 2021. C Jul 2013 - Dec 2015. School 2009."
+    since_2013 = _career_years(kept, ["Jan 2016", "Jul 2013"], text)
+    assert since_2013 == _career_years(kept, ["Jul 2013"], text) > _career_years(kept, [], text)
+    # Dates newer than the roles kept, missing from the resume, or unreadable are ignored.
+    assert _career_years(kept, ["May 2023", "Mar 1999", "soon"], text) == _career_years(kept, [], text)
+    # The kept role names a month, so a bare year is an education year, not an older job.
+    assert _career_years(kept, ["2009", "2013 - 2015"], text) == _career_years(kept, [], text)
+    years_only = [ExperienceItem(company_name="A", from_date="2021", to_date="Present")]
+    assert _career_years(years_only, ["2013"], text) > _career_years(years_only, [], text)
+
+    reply = json.loads(json.dumps(SAMPLE_LLM_JSON))
+    reply["education_and_experience"]["earlier_job_start_dates"] = ["Jul 2013"]  # its year is in the resume
+    container = build_test_container(tmp_path, llm=StubLLM(reply=json.dumps(reply, indent=2)))
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(
+            "/api/profile/extract-resume?layout=canonical",
+            files={"file": ("aarav.pdf", make_text_pdf(RESUME_PAGES), "application/pdf")},
+        )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert "earlier_job_start_dates" not in body["education_and_experience"]
+    # The one role kept starts Apr 2021; the career started in 2013, so the total runs from 2013.
+    assert body["job_profile"]["total_experience_years"] >= 13
+
+
+def test_a_one_line_reply_still_fills_in_live_and_loops_still_stop():
+    from app.services.profile_extractor import _is_looping, _partial_profile
+
+    compact = json.dumps(SAMPLE_LLM_JSON, separators=(",", ":"))
+    cut = compact[: compact.index('"education_and_experience"') + 40]  # mid-way through the reply
+    partial = _partial_profile(cut, "\n".join(line for page in RESUME_PAGES for line in page))
+    assert partial is not None and partial[0].basic_details.first_name == "Aarav"
+    # A comma inside a value is not the end of a value.
+    assert _partial_profile('{"basic_details":{"first_name":"Aarav, Kumar', "") is None
+
+    stuck = '{"education_and_experience":{"skills":["Python",' + '"Git","Postman",' * 4
+    assert _is_looping(stuck)
+    assert not _is_looping(compact)
+    assert not _is_looping(json.dumps(SAMPLE_LLM_JSON, indent=2))
+
+
+def test_the_alternate_phone_keeps_the_resume_s_own_formatting():
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import _ground_phone_format
+
+    profile = BONCProfileExtraction.model_validate({"basic_details": {"alternate_phone_number": "+15550136"}})
+    _ground_phone_format(profile, "Jane Doe | +1 555-0136 | Riga 2019 - 2021")
+    assert profile.basic_details.alternate_phone_number == "+1 555-0136"
+    profile.basic_details.alternate_phone_number = "+15550199"  # not in the resume: left as written
+    _ground_phone_format(profile, "Jane Doe | +1 555-0136")
+    assert profile.basic_details.alternate_phone_number == "+15550199"
+
+
+def test_dates_are_taken_out_of_company_names_and_courses_are_not_jobs():
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import _clean_experience_entries
+
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {
+        "experience": [
+            {"company_name": "Saulriets Quality Nov 2023 - Labs"},
+            {"company_name": "Pavasaris Testing House Nov 2021 - Sep 2023"},
+            {"company_name": "Foundations of Server Administration"},  # a course, named as a certificate
+            {"company_name": "Studio 2020 Games"},  # a year in a real name stays
+        ],
+        "certifications": [{"name": "Network Basics", "issuer": "Foundations of Server Administration"}],
+    }})
+    _clean_experience_entries(profile)
+    assert [e.company_name for e in profile.education_and_experience.experience] == [
+        "Saulriets Quality Labs", "Pavasaris Testing House", "Studio 2020 Games",
+    ]

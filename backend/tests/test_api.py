@@ -196,6 +196,9 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
         "/api/documents/{doc_id}/risk-analysis": {"post"},
         "/api/documents/{doc_id}/summary": {"get", "post"},
         "/api/profile/extract-resume": {"post"},
+        "/api/profile/resume-jobs": {"post"},
+        "/api/profile/resume-jobs/{job_id}": {"get", "delete"},
+        "/api/profile/resume-jobs/{job_id}/events": {"get"},
         "/api/profile/fields": {"get"},
         "/api/admin/profile-fields": {"get", "put"},
         "/api/admin/profile-fields/reset": {"post"},
@@ -215,8 +218,12 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
             assert op.get("tags"), f"{method.upper()} {path} missing OpenAPI tags"
             assert op.get("summary"), f"{method.upper()} {path} missing OpenAPI summary"
 
-    for sse_path in ("/api/documents/{doc_id}/chat", "/api/documents/{doc_id}/risk-analysis"):
-        content = paths[sse_path]["post"]["responses"]["200"]["content"]
+    for sse_path, method in (
+        ("/api/documents/{doc_id}/chat", "post"),
+        ("/api/documents/{doc_id}/risk-analysis", "post"),
+        ("/api/profile/resume-jobs/{job_id}/events", "get"),
+    ):
+        content = paths[sse_path][method]["responses"]["200"]["content"]
         assert "text/event-stream" in content
         assert "application/json" not in content
 
