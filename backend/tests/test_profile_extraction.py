@@ -1202,6 +1202,44 @@ def test_total_experience_runs_from_the_oldest_role_not_just_the_roles_kept(tmp_
     assert body["job_profile"]["total_experience_years"] >= 13
 
 
+def test_older_jobs_are_read_from_the_resume_s_experience_section():
+    # Smaller models skip the list of older start dates: the Experience section's own date
+    # ranges give the career's start instead.
+    from app.profile_schemas import ExperienceItem
+    from app.services.profile_grounding import _career_years, _experience_section_starts
+
+    two_columns = "\n".join([
+        "## SUMMARY",
+        "Data engineer since 2012.",
+        "| EXPERIENCE | | SKILLS |",
+        "| Lead Engineer — Acme | Dec 2022 - Present | • SQL |",
+        "| Engineer — Beta | Jan 2020 - Oct | • Python |",
+        "| Group | 2022 | CERTIFICATES |",          # a side-column heading: the jobs go on
+        "| Data Analyst — Gamma Oct 2016 - Nov 2019 | PractitionerMay 2022 |",
+        "Summer Intern — Delta Jun 2011 - Aug 2011",  # an internship is not experience
+        "## EDUCATION",
+        "BSc Computer Science, Sep 2008 - Jun 2011",  # education dates are not jobs
+    ])
+    assert _experience_section_starts(two_columns) == ["Dec 2022", "Jan 2020", "Oct 2016"]
+    assert _experience_section_starts("## SKILLS\nSQL\n## EDUCATION\nSep 2008 - Jun 2011") == []  # no Experience heading
+
+    kept = [
+        ExperienceItem(company_name="Acme", from_date="Dec 2022", to_date="Present"),
+        ExperienceItem(company_name="Beta", from_date="Jan 2020", to_date="Oct 2022"),
+    ]
+    from_2016 = _career_years(kept, [], two_columns)
+    assert from_2016 > _career_years(kept, [], "") and from_2016 >= 9  # Oct 2016 until today
+
+    # Only the kept job is listed and it ended long ago: it is not stretched until today.
+    ended = [ExperienceItem(company_name="Acme", from_date="Aug 2022", to_date="Jun 2023")]
+    assert _career_years(ended, [], "## EXPERIENCE\nEngineer — Acme Aug 2022 - Jun 2023") == 0.9
+    # A student with internships only stays without experience.
+    interns = [ExperienceItem(company_name="MSME", designation="Full Stack Development Intern",
+                              from_date="Jan 2024", to_date="Feb 2024")]
+    text = "## EXPERIENCE\nFull Stack Development Intern - MSME Jan 2024 - Feb 2024\nAI Intern - Infosys Oct 2025 - Dec 2025"
+    assert _career_years(interns, [], text) is None
+
+
 def test_a_one_line_reply_still_fills_in_live_and_loops_still_stop():
     from app.services.profile_extractor import _is_looping, _partial_profile
 
