@@ -886,7 +886,7 @@ def test_education_entries_cleaned_and_lone_years_read():
     ]}}
     edu = ground_profile(_profile(**model), text).education_and_experience.education
     assert [(e.institute_name, e.degree, e.to_date) for e in edu] == [
-        ("Riga College of Software Quality", "BSc in Software Engineering", None),
+        ("Riga College of Software Quality", "BSc", None),  # "in Software Engineering" is the field
         ("Wexbridge Polytechnic Institute", "Diploma", "2018"),
         ("BITS Pilani", "M.Tech", None),
     ]
@@ -901,3 +901,36 @@ def test_certificate_pieces_are_dropped_but_short_real_ones_stay():
     }}
     certs = ground_profile(_profile(**model), text + "\nProfessional Marrowgate").education_and_experience.certifications
     assert [c.name for c in certs] == ["PMP", "Certified Data Quality"]
+
+
+def test_two_column_education_table_pairs_each_school_with_the_degree_above_it():
+    text = "\n".join([
+        "## EDUCATION",
+        "| Bachelor in Network and Systems Engineering | 2015 - 2019 |",
+        "|---|",
+        "| Stuttgart University of Applied Informatics, Stuttgart, Germany | Diploma in IT Infrastructure Administration | 2012 - 2015 |",
+        "| Rheinland Technical Academy, Mannheim, UK | |",
+    ])
+    model = {"education_and_experience": {"education": [
+        {"institute_name": "Stuttgart University of Applied Informatics", "degree": "Diploma in IT Infrastructure Administration", "to_date": "2015"},
+        {"institute_name": "Rheinland Technical Academy", "degree": "Bachelor in Network and Systems Engineering", "to_date": "2019"},
+    ]}}
+    edu = ground_profile(_profile(**model), text).education_and_experience.education
+    assert [(e.institute_name, e.degree, e.field_of_study, e.to_date) for e in edu] == [
+        ("Rheinland Technical Academy", "Diploma", "IT Infrastructure Administration", "2015"),
+        ("Stuttgart University of Applied Informatics", "Bachelor", "Network and Systems Engineering", "2019"),
+    ]
+
+
+def test_degree_kept_as_the_resume_writes_it():
+    text = "## EDUCATION\nBSc in Software Engineering Riga College of Software Quality, Riga, Latvia\n"
+    model = {"education_and_experience": {"education": [
+        {"institute_name": "Riga College of Software Quality", "degree": "Bachelor's Degree"},  # the model's wording
+        {"institute_name": "Bachelor of Science in Systems Administration Riga College of Network Technology",
+         "degree": "Bachelor", "field_of_study": "Systems Administration"},  # degree glued to the school
+    ]}}
+    edu = ground_profile(_profile(**model), text + "Bachelor of Science in Systems Administration Riga College of Network Technology\n")
+    assert [(e.institute_name, e.degree, e.field_of_study) for e in edu.education_and_experience.education] == [
+        ("Riga College of Software Quality", "BSc", "Software Engineering"),
+        ("Riga College of Network Technology", "Bachelor of Science", "Systems Administration"),
+    ]
