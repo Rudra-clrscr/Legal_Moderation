@@ -19,6 +19,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | [Documents](documents.md) | Upload, list, get, delete documents; inspect chunks |
 | [Analysis](analysis.md) | Chat (Q&A), risk analysis, document summary |
 | [**Resume autofill guide**](../resume-autofill.md) | The whole feature on one page: every profile and admin endpoint, the result layout, admin how-tos |
+| [**Profile endpoints**](profile-endpoints.md) | Every profile endpoint in one place: what each does, who calls it, sign-in |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
 | [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
 | [System](system.md) | Health check, engine setting |
@@ -39,6 +40,13 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | POST | `/api/documents/{doc_id}/risk-analysis` | Risk review with severity and citations (SSE) | Admin |
 | POST | `/api/documents/{doc_id}/summary` | Start a summary job | Admin |
 | GET | `/api/documents/{doc_id}/summary` | Summary job progress and result | Admin |
+| POST | `/api/profile/resume-jobs` | One resume → profile, in the background: warm up, fill, save. Returns a `job_id` at once | **Open** |
+| GET | `/api/profile/resume-jobs/{job_id}` | Resume job status and the profile so far (poll) | **Open** |
+| GET | `/api/profile/resume-jobs/{job_id}/events` | The resume job live: fields arrive while the AI writes (SSE) | **Open** |
+| DELETE | `/api/profile/resume-jobs/{job_id}` | Cancel a resume job | **Open** |
+| POST | `/api/profile/stored-resumes/process` | Backend team: process the resumes job seekers already uploaded and save them to their profiles | **Open** |
+| GET | `/api/profile/stored-resumes/batches/{batch_id}` | Stored-resume batch progress and results (poll) | **Open** |
+| DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel a stored-resume batch | **Open** |
 | POST | `/api/profile/extract-resume` | Unified endpoint: auto-warmup + resume → BONC profile fields (JSON or SSE via `stream=true` / `Accept: text/event-stream`), plus optional SQL DB save / sandbox | Admin |
 | GET | `/api/profile/fields` | The autofill form layout: tabs and fields in order | Admin |
 | GET | `/api/admin/profile-fields` | The full field layout, including fields that are off | Admin |
@@ -67,7 +75,7 @@ Each token is checked with BONC .NET (`getUserDetail`). A request is allowed onl
 | 403 | `{"detail": "Admin access required."}` | Signed in, but not Admin or SuperAdmin |
 | 503 | `{"detail": "Authentication service unavailable."}` | BONC .NET could not be reached, or answered unexpectedly. Retry later |
 
-Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`.
+Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`, and for now the resume endpoints marked **Open** above (`/api/profile/resume-jobs/...` and `/api/profile/stored-resumes/...`). Those can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
 
 **In Swagger:** click **Authorize**, paste the `AuthToken` (without the word `Bearer`), then use **Try it out**.
 
