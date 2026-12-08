@@ -7,6 +7,9 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
@@ -45,6 +48,7 @@ from app.services.profile_extractor import (
     profile_output_schema,
 )
 from app.services.resume_jobs import ResumeJob, ResumeJobManager
+from app.services.stored_resumes import MAX_BATCH_SIZE, BatchItem, ResumeBatchManager, StoredResumes
 from app.services.profile_fields import (
     FormLayout,
     ProfileFieldConfig,
@@ -876,9 +880,47 @@ async def start_resume_job(
             "Supported resume formats: PDF, DOC, DOCX and images (PNG, JPEG, TIFF, BMP, WEBP)."
         )
 
+    file_name = Path(file.filename or "").name.strip() or "resume"
+    jobs = _resume_jobs(c)
+    plan = _SqlPlan(effective_user_id, writer, do_save, sandbox, schema_id, sql_spec, include_sql_preview)
+    work = _resume_job_work(
+        c, tmp_path, file_name=file_name, primary_phone=primary_phone_number, layout=layout, plan=plan
+    )
+    job = jobs.submit(
+        work,
+        file_name=file_name,
+        owner=_actor(request),
+        save_requested=do_save or sandbox,
+        cleanup=lambda: _remove_upload(tmp_path),
+    )
+    return JSONResponse(jobs.snapshot(job), status_code=202)
+
+
+@dataclass(frozen=True)
+class _SqlPlan:
+    """What a resume job does with the profile once it is extracted."""
+
+    user_id: str | None
+    writer: ProfileDbWriter
+    do_save: bool
+    sandbox: bool
+    schema_id: str | None
+    spec: SqlSchemaSpec | None
+    include_sql_preview: bool
+
+
+def _resume_job_work(
+    c: Container,
+    tmp_path: Path,
+    *,
+    file_name: str | None,
+    primary_phone: str | None,
+    layout: Layout,
+    plan: _SqlPlan,
+) -> Callable[[ResumeJob], Awaitable[None]]:
+    """The work of one resume job: extract (with live partials), then save / preview per ``plan``."""
     extractor = _profile_extractor(c)
     fields = _field_store(c).get()
-    file_name = Path(file.filename or "").name.strip() or "resume"
     jobs = _resume_jobs(c)
 
     async def work(job: ResumeJob) -> None:
@@ -888,7 +930,7 @@ async def start_resume_job(
 
         async def extract() -> None:
             nonlocal final
-            stream_iter = extractor.extract_events(tmp_path, primary_phone=primary_phone_number, fields=fields)
+            stream_iter = extractor.extract_events(tmp_path, primary_phone=primary_phone, fields=fields)
             try:
                 async for event in stream_iter:
                     if event.kind == "stage":
@@ -904,8 +946,8 @@ async def start_resume_job(
         # The database check (target user, tables) runs alongside the extraction instead of before it;
         # a wrong user id still stops the job within a second or two.
         check = None
-        if do_save and sql_spec is not None and effective_user_id is not None:
-            check = asyncio.create_task(asyncio.to_thread(writer.preflight, sql_spec, user_id=effective_user_id))
+        if plan.do_save and plan.spec is not None and plan.user_id is not None:
+            check = asyncio.create_task(asyncio.to_thread(plan.writer.preflight, plan.spec, user_id=plan.user_id))
         extraction = asyncio.create_task(extract())
         try:
             if check is not None:
@@ -927,8 +969,8 @@ async def start_resume_job(
         _attach_resume_filename(final.profile, file_name)
         jobs.set_result(job, _shape(final.profile, final.custom, fields, layout))  # shown before the save
         sql_s = 0.0
-        if do_save or sandbox or include_sql_preview:
-            if do_save or sandbox:
+        if plan.do_save or plan.sandbox or plan.include_sql_preview:
+            if plan.do_save or plan.sandbox:
                 jobs.set_stage(job, "saving")
             t_sql = time.perf_counter()
             sql_res = await asyncio.to_thread(
@@ -936,12 +978,12 @@ async def start_resume_job(
                 c,
                 final.profile,
                 final.custom,
-                schema_id=schema_id,
-                spec=sql_spec,
-                user_id=effective_user_id,
-                do_save=do_save,
-                sandbox=sandbox,
-                include_sql_preview=include_sql_preview,
+                schema_id=plan.schema_id,
+                spec=plan.spec,
+                user_id=plan.user_id,
+                do_save=plan.do_save,
+                sandbox=plan.sandbox,
+                include_sql_preview=plan.include_sql_preview,
             )
             sql_s = time.perf_counter() - t_sql
             jobs.set_sql(job, sql_res.model_dump(mode="json") if sql_res is not None else None)
@@ -958,17 +1000,10 @@ async def start_resume_job(
             t_model - t_read,
             t_done - t_model,
             sql_s,
-            do_save,
+            plan.do_save,
         )
 
-    job = jobs.submit(
-        work,
-        file_name=file_name,
-        owner=_actor(request),
-        save_requested=do_save or sandbox,
-        cleanup=lambda: _remove_upload(tmp_path),
-    )
-    return JSONResponse(jobs.snapshot(job), status_code=202)
+    return work
 
 
 @router.get(
@@ -1045,6 +1080,220 @@ async def follow_resume_job(request: Request, job_id: str = _JOB_ID_PARAM, c: Co
 async def cancel_resume_job(request: Request, job_id: str = _JOB_ID_PARAM, c: Container = Depends(get_container)) -> JSONResponse:
     jobs = _resume_jobs(c)
     return JSONResponse(jobs.snapshot(jobs.cancel(job_id, _actor(request))), status_code=202)
+
+
+# --- Resumes uploaded on the profile page: process and save in bulk (backend team) -------------
+_BATCH_TAG = "Backend: process stored resumes"
+_BATCH_ID_PARAM = ApiPath(..., pattern=r"^[0-9a-f]{32}$", description="The `batch_id` returned by `POST /api/profile/stored-resumes/process`.")
+_MAX_WAIT_RESUMES = 5
+
+
+def _stored_resumes(c: Container) -> StoredResumes:
+    source = StoredResumes(c.settings, _db_writer(c))
+    if not source.is_configured:
+        raise SqlGatewayError(
+            "Stored resumes are read from the BONC database; set LEGAL_PROFILE_DB_URL.", "DB_NOT_CONFIGURED", 503
+        )
+    return source
+
+
+def _resume_batches(c: Container) -> ResumeBatchManager:
+    if c.resume_batches is None:
+        c.resume_batches = ResumeBatchManager(_resume_jobs(c), c.settings.tmp_dir)
+    return c.resume_batches
+
+
+class StoredResumesRequest(BaseModel):
+    user_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=MAX_BATCH_SIZE,
+        description="Only these job seekers (`UserId`). Leave out to take every stored resume (oldest upload first).",
+    )
+    uploaded_after: datetime | None = Field(default=None, description="Only resumes uploaded at or after this time (`UploadedAt`, as stored).")
+    limit: int = Field(default=100, ge=1, le=MAX_BATCH_SIZE, description=f"At most this many resumes (max {MAX_BATCH_SIZE}).")
+    save: bool = Field(default=True, description="Save each profile to its job seeker's BONC profile tables. `false` = only return the profiles.")
+    overwrite: bool = Field(
+        default=False,
+        description="Also process profiles saved after their resume was uploaded (already autofilled, or edited by the job "
+        "seeker). A save replaces their education and experience rows, so these are skipped by default.",
+    )
+    wait: bool = Field(
+        default=False,
+        description=f"Answer only when the batch has finished (at most {_MAX_WAIT_RESUMES} resumes; about 20-60 s each). "
+        "Default: answer at once (`202`) and poll `GET /api/profile/stored-resumes/batches/{batch_id}`.",
+    )
+    schema_id: str | None = Field(default=None, description="Target SQL schema ID (defaults to the active schema).")
+    layout: Layout = Field(default="configured", description="Profile shape, as the `layout` query of the resume endpoints.")
+
+
+_BATCH_EXAMPLE = {
+    "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
+    "status": "running",
+    "save_requested": True,
+    "total": 2,
+    "counts": {"queued": 0, "fetching": 0, "processing": 1, "done": 0, "failed": 0, "skipped": 1, "cancelled": 0},
+    "created_at": 1796000000.0,
+    "finished_at": None,
+    "seconds": 21.4,
+    "items": [
+        {
+            "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            "file_name": "aarav_resume.pdf",
+            "size_bytes": 182344,
+            "uploaded_at": "2026-12-01T10:15:00",
+            "profile_saved_at": None,
+            "item_status": "processing",
+            "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+            "stage": "extracting",
+            "seconds": 18.4,
+            "sql": None,
+            "error": None,
+            "warnings": [],
+            "profile": None,
+        },
+        {
+            "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+            "file_name": "cv.pdf",
+            "size_bytes": 95012,
+            "uploaded_at": "2026-11-28T07:17:52",
+            "profile_saved_at": "2026-11-29T17:02:26",
+            "item_status": "skipped",
+            "resume_job_id": None,
+            "stage": None,
+            "seconds": None,
+            "sql": None,
+            "error": None,
+            "warnings": ["The profile was saved after this resume was uploaded; send overwrite=true to replace it."],
+            "profile": None,
+        },
+    ],
+}
+
+
+@router.post(
+    "/profile/stored-resumes/process",
+    status_code=202,
+    tags=[_BATCH_TAG],
+    summary="Process the resumes job seekers uploaded on their BONC profile page and save them to the database",
+    description=(
+        "For the backend team. Takes the resumes job seekers uploaded on the BONC profile page (stored in "
+        "`CandidateResumes`), runs resume autofill on each with **BONC Astra AI**, one at a time, oldest upload "
+        "first, and saves each profile to that job seeker's BONC profile tables, the same save as the profile page's "
+        "autofill. The live autofill on the profile page stays `POST /api/profile/resume-jobs`.\n\n"
+        "- **All or some:** leave `user_ids` out for every stored resume, or list the job seekers to process "
+        "(e.g. right after one uploads).\n"
+        "- **Profiles already saved:** a profile saved after its resume was uploaded (already autofilled, or edited "
+        "by the job seeker) is `skipped`, because a save replaces its education and experience rows. "
+        "`overwrite=true` processes it anyway.\n"
+        "- **Answer:** at once (`202`) with a `batch_id`; poll `GET /api/profile/stored-resumes/batches/{batch_id}` "
+        f"until `status` is `done`. With `wait=true` (up to {_MAX_WAIT_RESUMES} resumes) the answer (`200`) comes "
+        "when all are done.\n\n"
+        "Each item has its `profile`, the save outcome `sql`, and `error` / `warnings`. Each resume is also an "
+        "ordinary resume job (`resume_job_id`) that can be followed live. Uploads made on the profile page keep "
+        "their turn between the batch's resumes. Batches are kept in memory for 24 hours after they end."
+    ),
+    response_model=None,
+    responses={
+        200: {"description": "`wait=true`: the finished batch.", "content": {"application/json": {"example": _BATCH_EXAMPLE}}},
+        202: {"description": "Accepted: the batch is running.", "content": {"application/json": {"example": _BATCH_EXAMPLE}}},
+        404: _err("Unknown SQL schema (`SQL_SCHEMA_NOT_FOUND`)."),
+        422: _err(f"Invalid request, or `wait=true` for more than {_MAX_WAIT_RESUMES} resumes (`TOO_MANY_TO_WAIT`)."),
+        503: _err("No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`)."),
+    },
+)
+async def process_stored_resumes(
+    body: StoredResumesRequest, request: Request, c: Container = Depends(get_container)
+) -> JSONResponse:
+    source = _stored_resumes(c)
+    writer = _db_writer(c)
+    sql_spec = _sql_store(c).get(body.schema_id) if body.save else None
+    resumes = await asyncio.to_thread(
+        source.list,
+        user_ids=[str(u) for u in body.user_ids] if body.user_ids else None,
+        uploaded_after=body.uploaded_after,
+        limit=body.limit,
+    )
+    items = [BatchItem(resume=r) for r in resumes]
+    if body.save and not body.overwrite:
+        for item in items:
+            if item.resume.profile_saved_since_upload:
+                item.status = "skipped"
+                item.warnings.append("The profile was saved after this resume was uploaded; send overwrite=true to replace it.")
+    to_run = sum(1 for i in items if i.status == "queued")
+    if body.wait and to_run > _MAX_WAIT_RESUMES:
+        raise SqlGatewayError(
+            f"wait=true takes at most {_MAX_WAIT_RESUMES} resumes ({to_run} selected); leave wait out and poll instead.",
+            "TOO_MANY_TO_WAIT",
+            422,
+        )
+    owner = _actor(request)
+    jobs = _resume_jobs(c)
+
+    def start_job(item: BatchItem, path: Path) -> ResumeJob:
+        user_id = item.resume.user_id
+        plan = _SqlPlan(user_id, writer, body.save, False, body.schema_id, sql_spec, False)
+        work = _resume_job_work(c, path, file_name=item.file_name, primary_phone=None, layout=body.layout, plan=plan)
+        return jobs.submit(
+            work,
+            file_name=item.file_name or "resume",
+            owner=owner,
+            save_requested=body.save,
+            cleanup=lambda: _remove_upload(path),
+        )
+
+    batches = _resume_batches(c)
+    batch = batches.start(items, fetch=source.fetch, start_job=start_job, owner=owner, save_requested=body.save)
+    logger.info(
+        "resume_batch %s started: %d stored resumes, %d to process (save=%s overwrite=%s)",
+        batch.id, len(items), to_run, body.save, body.overwrite,
+    )
+    if body.wait:
+        await batches.wait(batch)
+        return JSONResponse(batches.snapshot(batch))
+    return JSONResponse(batches.snapshot(batch, include_profiles=False), status_code=202)
+
+
+@router.get(
+    "/profile/stored-resumes/batches/{batch_id}",
+    tags=[_BATCH_TAG],
+    summary="Stored-resume batch status and results (poll this)",
+    description=(
+        "`status`: `running` → `done` | `cancelled`. `counts` per item status. Each item: the job seeker "
+        "(`user_id`), the resume, `item_status` (`queued`, `fetching`, `processing`, `done`, `failed`, `skipped`, "
+        "`cancelled`), `resume_job_id`, `stage` while processing, `profile`, `sql` (the save outcome), `error` "
+        "(`{code, message, status, stage}`) and `warnings`. `include_profiles=false` leaves the profiles out."
+    ),
+    response_model=None,
+    responses={
+        200: {"description": "The batch's current state.", "content": {"application/json": {"example": _BATCH_EXAMPLE}}},
+        404: _err("Unknown or expired batch (`BATCH_NOT_FOUND`)."),
+    },
+)
+async def get_resume_batch(
+    request: Request,
+    batch_id: str = _BATCH_ID_PARAM,
+    include_profiles: bool = Query(default=True, description="Include each item's extracted profile."),
+    c: Container = Depends(get_container),
+) -> JSONResponse:
+    batches = _resume_batches(c)
+    return JSONResponse(batches.snapshot(batches.get(batch_id, _actor(request)), include_profiles=include_profiles))
+
+
+@router.delete(
+    "/profile/stored-resumes/batches/{batch_id}",
+    status_code=202,
+    tags=[_BATCH_TAG],
+    summary="Cancel a stored-resume batch",
+    description="Stops the batch: the resume being processed is cancelled (nothing saved if it hasn't reached `saving`) and the rest are not started. Finished items keep their results.",
+    response_model=None,
+    responses={404: _err("Unknown or expired batch (`BATCH_NOT_FOUND`).")},
+)
+async def cancel_resume_batch(
+    request: Request, batch_id: str = _BATCH_ID_PARAM, c: Container = Depends(get_container)
+) -> JSONResponse:
+    batches = _resume_batches(c)
+    batch = batches.cancel(batch_id, _actor(request))
+    return JSONResponse(batches.snapshot(batch, include_profiles=False), status_code=202)
 
 
 # --- Autofill field layout (admin) ------------------------------------------------------------

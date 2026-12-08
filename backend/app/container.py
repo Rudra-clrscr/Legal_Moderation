@@ -14,6 +14,7 @@ from app.services.llm_generator import LLMGenerator
 from app.services.profile_extractor import ProfileExtractionService
 from app.services.profile_fields import ProfileFieldStore
 from app.services.resume_jobs import ResumeJobManager
+from app.services.stored_resumes import ResumeBatchManager
 from app.services.sql_gateway import ProfileDbWriter, SqliteSandboxRunner, SqlSchemaStore
 from app.services.summarizer import DocumentSummarizer, SummaryJobManager
 from app.services.vector_store import Embedder, VectorStore
@@ -35,6 +36,7 @@ class Container:
     sandbox_runner: SqliteSandboxRunner | None = None
     profile_db_writer: ProfileDbWriter | None = None
     resume_jobs: ResumeJobManager | None = None  # background resume autofill jobs
+    resume_batches: ResumeBatchManager | None = None  # bulk processing of resumes stored by the profile page
 
 
 def build_container(settings: Settings) -> Container:
