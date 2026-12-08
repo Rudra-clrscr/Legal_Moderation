@@ -1,0 +1,158 @@
+"""Backend endpoint: process the resumes job seekers uploaded on the profile page and save them."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.main import create_app
+from app.services.sql_gateway import SqlSchemaStore
+from tests.conftest import StubLLM, make_text_pdf
+from tests.test_profile_extraction import RESUME_PAGES, SAMPLE_LLM_JSON, build_test_container
+from tests.test_resume_jobs import SlowLLM
+
+REPLY = json.dumps(SAMPLE_LLM_JSON, indent=2)
+PDF = make_text_pdf(RESUME_PAGES)
+NEW = "aaaaaaaa-0000-0000-0000-000000000001"  # uploaded, profile never saved since
+EDITED = "aaaaaaaa-0000-0000-0000-000000000002"  # profile saved after the upload
+NO_PROFILE = "aaaaaaaa-0000-0000-0000-000000000003"  # resume only, no CandidateProfiles row
+URL = "/api/profile/stored-resumes/process"
+
+
+def _stored_db(path: Path) -> None:
+    spec = SqlSchemaStore(Path(tempfile.mkdtemp()) / "schemas.json").get(None)
+    profile_cols = [col.name for col in next(t for t in spec.tables if t.table_name == "CandidateProfiles").columns]
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE CandidateResumes (UserId TEXT PRIMARY KEY, Data BLOB, UploadedAt TEXT)")
+    conn.execute(f"CREATE TABLE CandidateProfiles ({', '.join(c + (' TEXT PRIMARY KEY' if c == 'UserId' else '') for c in profile_cols)})")
+    conn.executemany(
+        "INSERT INTO CandidateResumes VALUES (?, ?, ?)",
+        [
+            (NEW, PDF, "2026-11-01 09:00:00"),
+            (EDITED, PDF, "2026-11-02 09:00:00"),
+            (NO_PROFILE, PDF, "2026-11-03 09:00:00"),
+            ("aaaaaaaa-0000-0000-0000-000000000004", None, "2026-11-04 09:00:00"),  # no file: left out
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO CandidateProfiles (UserId, ResumeFileName, UpdatedAt) VALUES (?, ?, ?)",
+        [(NEW, "aarav_new.pdf", "2026-10-30 12:00:00"), (EDITED, "aarav_edited.pdf", "2026-11-05 12:00:00")],
+    )
+    conn.commit()
+    conn.close()
+
+
+def _setup(tmp_path, llm=None):
+    db_file = tmp_path / "bonc.db"
+    _stored_db(db_file)
+    container = build_test_container(tmp_path, llm=llm or StubLLM(reply=REPLY))
+    container.settings.profile_db_url = f"sqlite:///{db_file.as_posix()}"
+    return container, db_file
+
+
+def _first_names(db_file: Path) -> dict[str, str]:
+    conn = sqlite3.connect(db_file)
+    try:
+        return dict(conn.execute("SELECT UserRowId, FirstName FROM BoncUser").fetchall())
+    except sqlite3.OperationalError:  # nothing saved yet
+        return {}
+    finally:
+        conn.close()
+
+
+def _wait_batch(client, batch_id: str, timeout: float = 20.0) -> dict:
+    end = time.time() + timeout
+    while time.time() < end:
+        snap = client.get(f"/api/profile/stored-resumes/batches/{batch_id}").json()
+        if snap["status"] != "running":
+            return snap
+        time.sleep(0.05)
+    raise AssertionError("batch did not finish")
+
+
+def test_processes_stored_resumes_saves_them_and_skips_profiles_saved_since(tmp_path):
+    container, db_file = _setup(tmp_path)
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(URL, json={"wait": True, "layout": "canonical"})
+        assert res.status_code == 200, res.text
+        done = res.json()
+        assert done["status"] == "done" and done["save_requested"] is True and done["total"] == 3
+        items = {i["user_id"]: i for i in done["items"]}
+        assert [i["user_id"] for i in done["items"]] == [NEW, EDITED, NO_PROFILE]  # oldest upload first
+
+        for uid in (NEW, NO_PROFILE):
+            assert items[uid]["item_status"] == "done" and items[uid]["sql"]["saved"] is True
+            assert items[uid]["profile"]["basic_details"]["first_name"] == "Aarav"
+        assert items[NEW]["profile"]["job_profile"]["resume_file_name"] == "aarav_new.pdf"
+        assert items[EDITED]["item_status"] == "skipped" and "overwrite=true" in items[EDITED]["warnings"][0]
+        assert set(_first_names(db_file)) == {NEW, NO_PROFILE}
+        # Each resume is an ordinary resume job too.
+        job = client.get(f"/api/profile/resume-jobs/{items[NEW]['resume_job_id']}").json()
+        assert job["status"] == "done" and job["sql"]["saved"] is True
+
+        # Run again: the profiles just saved are newer than their resumes now, so nothing is redone.
+        again = client.post(URL, json={"wait": True}).json()
+        assert again["counts"]["skipped"] == 3 and again["counts"]["done"] == 0
+    assert list(container.settings.tmp_dir.iterdir()) == []
+
+
+def test_overwrite_and_chosen_users(tmp_path):
+    container, db_file = _setup(tmp_path)
+    with TestClient(create_app(container=container)) as client:
+        started = client.post(URL, json={"user_ids": [EDITED], "overwrite": True})
+        assert started.status_code == 202, started.text
+        assert started.json()["total"] == 1 and "profile" not in started.json()["items"][0]
+        done = _wait_batch(client, started.json()["batch_id"])
+    assert done["items"][0]["item_status"] == "done" and done["items"][0]["sql"]["saved"] is True
+    assert set(_first_names(db_file)) == {EDITED}
+
+
+def test_save_false_only_returns_the_profiles(tmp_path):
+    container, db_file = _setup(tmp_path)
+    with TestClient(create_app(container=container)) as client:
+        done = client.post(URL, json={"save": False, "wait": True, "user_ids": [NEW, EDITED]}).json()
+    assert done["save_requested"] is False and done["counts"]["done"] == 2
+    assert all(i["sql"] is None and i["profile"]["basic_details"]["first_name"] == "Aarav" for i in done["items"])
+    assert _first_names(db_file) == {}
+
+
+def test_wait_is_for_a_few_resumes_only(tmp_path):
+    container, db_file = _setup(tmp_path)
+    conn = sqlite3.connect(db_file)
+    conn.executemany(
+        "INSERT INTO CandidateResumes VALUES (?, ?, '2026-11-10 09:00:00')",
+        [(f"bbbbbbbb-0000-0000-0000-00000000000{n}", PDF) for n in range(5)],
+    )
+    conn.commit()
+    conn.close()
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(URL, json={"wait": True})
+        assert res.status_code == 422 and res.json()["error"]["code"] == "TOO_MANY_TO_WAIT"
+    assert _first_names(db_file) == {}
+
+
+def test_batch_can_be_cancelled(tmp_path):
+    container, db_file = _setup(tmp_path, llm=SlowLLM(reply=REPLY, delay=0.05))
+    with TestClient(create_app(container=container)) as client:
+        batch = client.post(URL, json={}).json()
+        end = time.time() + 10
+        while time.time() < end and not client.get(f"/api/profile/stored-resumes/batches/{batch['batch_id']}").json()["counts"]["processing"]:
+            time.sleep(0.02)
+        assert client.delete(f"/api/profile/stored-resumes/batches/{batch['batch_id']}").status_code == 202
+        done = _wait_batch(client, batch["batch_id"])
+        assert done["status"] == "cancelled" and done["counts"]["done"] == 0
+        assert done["counts"]["cancelled"] == 2 and done["counts"]["skipped"] == 1
+        assert client.get("/api/profile/stored-resumes/batches/" + "0" * 32).status_code == 404
+    assert _first_names(db_file) == {}
+
+
+def test_needs_the_bonc_database(tmp_path):
+    container = build_test_container(tmp_path)
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(URL, json={})
+        assert res.status_code == 503 and res.json()["error"]["code"] == "DB_NOT_CONFIGURED"

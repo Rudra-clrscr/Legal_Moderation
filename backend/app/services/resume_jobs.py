@@ -169,6 +169,17 @@ class ResumeJobManager:
                     logger.warning("Resume job %s cleanup failed", job.id, exc_info=True)
             self._touch(job)
 
+    async def wait(self, job: ResumeJob) -> None:
+        """Return when the job has ended. Cancelling the caller cancels the job too."""
+        task = self._tasks.get(job.id)
+        if task is None or task.done():
+            return
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
     def cancel(self, job_id: str, owner: str | None) -> ResumeJob:
         job = self.get(job_id, owner)
         task = self._tasks.get(job.id)

@@ -1673,6 +1673,22 @@ class ProfileDbWriter:
                 503,
             ) from exc
 
+    def connect_for_read(self) -> tuple[Any, Literal["mssql", "sqlite"]]:
+        """A connection to ``LEGAL_PROFILE_DB_URL`` for reads (e.g. careers job applications), and its dialect.
+        The caller closes it and only reads: nothing is committed."""
+        if not self.is_configured:
+            raise SqlGatewayError(
+                "No database is configured (set LEGAL_PROFILE_DB_URL).", "DB_NOT_CONFIGURED", 503
+            )
+        url = self._settings.profile_db_url.strip()
+        if url.startswith("sqlite:///"):
+            return sqlite3.connect(Path(url[len("sqlite:///") :])), "sqlite"
+        if url.startswith(("mssql://", "mssql+pymssql://")):
+            return self._open_mssql(url), "mssql"
+        raise SqlGatewayError(
+            "Unsupported LEGAL_PROFILE_DB_URL scheme. Use `mssql://...` or `sqlite:///...`.", "UNSUPPORTED_DB_URL", 500
+        )
+
     def preflight(self, spec: SqlSchemaSpec, *, user_id: str) -> None:
         """Fail fast before running OCR/LLM extraction when DB is unreachable or user_id is missing."""
         if not self.is_configured:
