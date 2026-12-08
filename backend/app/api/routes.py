@@ -133,10 +133,13 @@ async def _sse(events: AsyncIterator[StreamEvent]) -> AsyncIterator[str]:
     ),
     response_model=HealthResponse,
 )
-async def health(c: Container = Depends(get_container)) -> dict[str, Any]:
+async def health(request: Request, c: Container = Depends(get_container)) -> dict[str, Any]:
+    llm_status = dict(c.llm.status)
+    if getattr(request.app.state, "llm_warming", False) and llm_status.get("state") != "error":
+        llm_status["state"] = "loading"
     return {
         "status": "ok",
-        "llm": c.llm.status,
+        "llm": llm_status,
         "vision_model": c.settings.vision_model_name,
         # The SVM parsers appear under the product name (see app.branding.public_parser_name).
         "parsers_available": c.parser.public_strategies(),

@@ -237,3 +237,87 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
     # Product branding check: OpenAPI docs must not expose raw model/OCR names.
     spec_text = json.dumps(spec).lower()
     assert "marker" not in spec_text and "qwen" not in spec_text
+
+
+def test_health_stays_loading_until_profile_warmup_finishes_and_warms_llm_before_embedder(tmp_path, monkeypatch):
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+    import app.main as main_mod
+    from app.errors import ModelUnavailableError
+
+    events_order = []
+    profile_gate = threading.Event()
+    embedder_gate = threading.Event()
+
+    class StartupStubLLM(StubLLM):
+        def __init__(self, fail=False):
+            super().__init__()
+            self._fail = fail
+            self.status = {"state": "not_loaded", "error": None, "provider": "ollama", "model_name": "BONC Astra AI", "model_path": "BONC Astra AI"}
+
+        def load(self):
+            events_order.append("llm.load")
+            if self._fail:
+                self.status = {**self.status, "state": "error", "error": "offline"}
+                raise ModelUnavailableError("offline")
+            self.status = {**self.status, "state": "ready"}
+
+        def close(self):
+            pass
+
+    class StartupStubEmbedder(StubVectorStore):
+        def warm_up(self):
+            events_order.append("embedder.warm_up")
+            embedder_gate.wait(timeout=2)
+
+    class StartupStubProfileExtractor:
+        async def warm_up(self, fields=None):
+            events_order.append("profile.warm_up")
+            await asyncio.to_thread(profile_gate.wait, 2)
+
+    def make_fake_container(fail_load=False):
+        settings = Settings(data_dir=tmp_path, llm_load_on_startup=True)
+        settings.tmp_dir.mkdir(parents=True, exist_ok=True)
+        vs = StartupStubEmbedder()
+        vs.embedder = vs
+        return Container(
+            settings=settings,
+            registry=DocumentRegistry(settings.documents_dir),
+            parser=DocumentParser([PyPdfTextStrategy()]),
+            vector_store=vs,
+            llm=StartupStubLLM(fail=fail_load),
+            ingestion=None,
+            analysis=None,
+            summaries=None,
+            profile_extractor=StartupStubProfileExtractor(),
+            profile_fields=SimpleNamespace(get=lambda: None),
+        )
+
+    monkeypatch.setattr(main_mod, "build_container", lambda _settings: make_fake_container(fail_load=False))
+    with TestClient(main_mod.create_app(settings=Settings(data_dir=tmp_path, llm_load_on_startup=True))) as client:
+        # Wait until llm.load() has flipped internal state to "ready" and profile.warm_up has started.
+        deadline = time.time() + 5
+        while "profile.warm_up" not in events_order and time.time() < deadline:
+            time.sleep(0.01)
+        assert "profile.warm_up" in events_order
+        assert "embedder.warm_up" not in events_order
+        # Even though llm.status["state"] is "ready", /api/health must still report "loading".
+        assert client.app.state.container.llm.status["state"] == "ready"
+        assert client.get("/api/health").json()["llm"]["state"] == "loading"
+
+        # Finish profile warm-up while embedder warm-up is still blocked.
+        profile_gate.set()
+        health = wait_for(client, "/api/health", lambda b: b["llm"]["state"] == "ready", timeout=5)
+        assert health["llm"]["state"] == "ready"
+        embedder_gate.set()
+        deadline = time.time() + 5
+        while "embedder.warm_up" not in events_order and time.time() < deadline:
+            time.sleep(0.01)
+        assert events_order == ["llm.load", "profile.warm_up", "embedder.warm_up"]
+
+    # Load failure must surface as "error", never masked as "loading".
+    monkeypatch.setattr(main_mod, "build_container", lambda _settings: make_fake_container(fail_load=True))
+    with TestClient(main_mod.create_app(settings=Settings(data_dir=tmp_path, llm_load_on_startup=True))) as client:
+        health = wait_for(client, "/api/health", lambda b: b["llm"]["state"] == "error", timeout=5)
+        assert health["llm"]["error"] == "offline"

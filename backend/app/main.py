@@ -67,23 +67,32 @@ _OPENAPI_TAGS = [
 ]
 
 
-async def _warm_up(container: Container) -> None:
-    """Load the LLM, embedding model, and profile prompt cache in the background so the first request is fast."""
+async def _warm_up(container: Container, app: FastAPI | None = None) -> None:
+    """Load the LLM, warm the profile prompt cache, and load the embedding model in the background."""
+    try:
+        try:
+            await asyncio.to_thread(container.llm.load)
+        except LegalBotError as exc:
+            logger.warning("LLM not loaded: %s", exc.message)
+            return
+        if container.profile_extractor is not None:
+            try:
+                fields = container.profile_fields.get() if container.profile_fields else None
+                await container.profile_extractor.warm_up(fields)
+            except Exception as exc:
+                logger.info("Profile prompt cache warm-up skipped: %s", exc)
+        elif hasattr(container.llm, "warm_up"):
+            try:
+                await container.llm.warm_up()
+            except Exception as exc:
+                logger.info("LLM warm-up skipped: %s", exc)
+    finally:
+        if app is not None:
+            app.state.llm_warming = False
     try:
         await asyncio.to_thread(container.vector_store.embedder.warm_up)
     except Exception:
         logger.warning("Embedding model warm-up failed", exc_info=True)
-    try:
-        await asyncio.to_thread(container.llm.load)
-    except LegalBotError as exc:
-        logger.warning("LLM not loaded: %s", exc.message)
-        return
-    if container.profile_extractor is not None:
-        try:
-            fields = container.profile_fields.get() if container.profile_fields else None
-            await container.profile_extractor.warm_up(fields)
-        except Exception as exc:
-            logger.info("Profile prompt cache warm-up skipped: %s", exc)
 
 
 def create_app(
@@ -98,9 +107,12 @@ def create_app(
         app.state.admin_verifier = admin_verifier or build_admin_verifier(c.settings)
         c.registry.recover_interrupted()
         warm_task = None
+        app.state.llm_warming = False
         if container is None and c.settings.llm_load_on_startup:
-            warm_task = asyncio.create_task(_warm_up(c))
+            app.state.llm_warming = True
+            warm_task = asyncio.create_task(_warm_up(c, app))
         yield
+        app.state.llm_warming = False
         if warm_task and not warm_task.done():
             warm_task.cancel()
         if container is None:
