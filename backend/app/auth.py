@@ -14,6 +14,9 @@ Either way: 401 = invalid / expired / signed-out token, 403 = signed in but not 
 503 = .NET unreachable or gave an unexpected answer (fails closed, never lets a request through).
 An accepted token is trusted for ``LEGAL_AUTH_CACHE_SECONDS`` before .NET is asked again.
 
+The resume autofill endpoints (``OPEN_RESUME_PATHS``) skip sign-in while
+``LEGAL_RESUME_ENDPOINTS_OPEN`` is on (the default).
+
 Sign-in is off when ``LEGAL_AUTH_VERIFY_URL`` is unset (local development, tests). The deploy kit
 (``deploy/``) refuses to start without it.
 """
@@ -40,6 +43,18 @@ logger = logging.getLogger(__name__)
 
 # Paths that never need a token: the uptime / container health check.
 PUBLIC_API_PATHS = frozenset({"/api/health"})
+# Resume autofill endpoints that skip sign-in while LEGAL_RESUME_ENDPOINTS_OPEN is on (the default).
+OPEN_RESUME_PATHS = ("/api/profile/resume-jobs", "/api/profile/stored-resumes")
+
+
+def _is_open_resume_path(request: Request, path: str) -> bool:
+    container = getattr(request.app.state, "container", None)
+    settings = getattr(container, "settings", None)
+    if not (settings and settings.resume_endpoints_open):
+        return False
+    return any(path == p or path.startswith(p + "/") for p in OPEN_RESUME_PATHS)
+
+
 # The web pages whose API calls may skip sign-in when LEGAL_DEMO_PAGES_OPEN is on (not /docs).
 DEMO_PAGES = frozenset({"/", "/index.html", "/profile.html", "/demo.html"})
 
@@ -252,7 +267,7 @@ async def require_admin(
     path, prefix = request.url.path, request.scope.get("root_path", "")
     if prefix and path.startswith(prefix + "/"):  # served under a path prefix (uvicorn --root-path)
         path = path[len(prefix):]
-    if verifier is None or path in PUBLIC_API_PATHS:
+    if verifier is None or path in PUBLIC_API_PATHS or _is_open_resume_path(request, path):
         return None
     if _from_open_demo_page(request, prefix):
         return None
