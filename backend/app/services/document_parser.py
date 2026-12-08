@@ -146,7 +146,7 @@ _BLANK_RUN_RE = re.compile(r"\n{3,}")
 
 
 _SPACE_RUN_RE = re.compile(r"[ \t]{2,}")
-_EMPTY_CELLS_RE = re.compile(r"(?:\|\s*){2,}\|")
+_EMPTY_CELLS_RE = re.compile(r"\|(?:[ \t]*\|)+")  # empty cells within one row: never joins two rows
 _TABLE_RULE_RE = re.compile(r"^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-*:?\s*$", re.MULTILINE)
 # OCR'd scans often yield trivial LaTeX such as "$-$" or "$\cdot$" for dashes and bullets.
 _TRIVIAL_MATH_RE = re.compile(r"\$\s*(\\?[^\s$A-Za-z0-9]{0,6}|\\[a-z]{2,8})\s*\$")
@@ -241,7 +241,8 @@ class SvmStrategy:
                 cls._models = create_model_dict()
             return cls._models
 
-    def extract(self, pdf_path: Path) -> list[ParsedPage]:
+    def extract(self, pdf_path: Path, resume: bool = False) -> list[ParsedPage]:
+        """``resume``: fix the reading order of resume layouts (see ``resume_layout``)."""
         if sys.platform == "win32" and not sys.flags.utf8_mode:
             # indra_ocr (Marker's OCR engine) reads its UTF-8 model metadata with the locale
             # codec, which fails on Windows (cp1252). Python's UTF-8 mode fixes it.
@@ -259,7 +260,14 @@ class SvmStrategy:
             "disable_image_extraction": True,
         }
         converter = PdfConverter(artifact_dict=self._artifacts(), config=config)
-        rendered = converter(str(pdf_path))
+        if resume:
+            from app.services.resume_layout import fix_resume_reading_order
+
+            document = converter.build_document(str(pdf_path))
+            fix_resume_reading_order(document)
+            rendered = converter.resolve_dependencies(converter.renderer)(document)
+        else:
+            rendered = converter(str(pdf_path))
         text, _, _ = text_from_rendered(rendered)
         return split_svm_pages(text)
 
@@ -295,11 +303,11 @@ class SvmEnhancedStrategy(SvmStrategy):
     def is_available(self) -> bool:
         return super().is_available() and _has_module("pypdfium2")
 
-    def extract(self, pdf_path: Path) -> list[ParsedPage]:
+    def extract(self, pdf_path: Path, resume: bool = False) -> list[ParsedPage]:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             enhanced = Path(tmp) / "enhanced.pdf"
             render_enhanced_pdf(pdf_path, enhanced, self.dpi)
-            return super().extract(enhanced)
+            return super().extract(enhanced, resume=resume)
 
 
 class UnstructuredStrategy:
@@ -596,7 +604,8 @@ class DocumentParser:
         return PreparedDocument(out, is_temporary=True, source_type="pdf", page_count=page_count)
 
     # -- Step 2: extraction with fallbacks (slow; runs in the background) --
-    def parse(self, prepared: PreparedDocument) -> ParsedDocument:
+    def parse(self, prepared: PreparedDocument, resume: bool = False) -> ParsedDocument:
+        """``resume``: the file is a resume, so the SVM uses its resume reading order."""
         warnings = list(prepared.warnings)
         failures: list[str] = []
         best: ParsedDocument | None = None
@@ -608,7 +617,10 @@ class DocumentParser:
             if strategy.name == "svm_enhanced" and skip_svm_enhanced:
                 continue
             try:
-                pages = strategy.extract(prepared.path)
+                if resume and isinstance(strategy, SvmStrategy):
+                    pages = strategy.extract(prepared.path, resume=True)
+                else:
+                    pages = strategy.extract(prepared.path)
             except Exception as exc:
                 logger.warning("Extraction strategy %s failed: %s", strategy.name, exc, exc_info=True)
                 failures.append(f"{self.public_name(strategy.name)}: {type(exc).__name__}")

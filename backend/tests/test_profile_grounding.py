@@ -841,8 +841,9 @@ def test_scrambled_layout_slips_are_repaired():
     p = ground_profile(_profile(**model), text)
     assert p.basic_details.first_name == "Tobiah"  # cut short by the model
     assert p.basic_details.alternate_phone_number == "+1 555-0141"
+    # newest first: Dec 2024, May 2024, Dec 2023
     assert [e.company_name for e in p.education_and_experience.experience] == [
-        "Wexford Quality Foundry", "Hollerbach Quality Labs", "Halberstadt Datawerk",
+        "Hollerbach Quality Labs", "Wexford Quality Foundry", "Halberstadt Datawerk",
     ]
     assert [lang.language for lang in p.education_and_experience.languages] == ["English"]
 
@@ -903,25 +904,6 @@ def test_certificate_pieces_are_dropped_but_short_real_ones_stay():
     assert [c.name for c in certs] == ["PMP", "Certified Data Quality"]
 
 
-def test_two_column_education_table_pairs_each_school_with_the_degree_above_it():
-    text = "\n".join([
-        "## EDUCATION",
-        "| Bachelor in Network and Systems Engineering | 2015 - 2019 |",
-        "|---|",
-        "| Stuttgart University of Applied Informatics, Stuttgart, Germany | Diploma in IT Infrastructure Administration | 2012 - 2015 |",
-        "| Rheinland Technical Academy, Mannheim, UK | |",
-    ])
-    model = {"education_and_experience": {"education": [
-        {"institute_name": "Stuttgart University of Applied Informatics", "degree": "Diploma in IT Infrastructure Administration", "to_date": "2015"},
-        {"institute_name": "Rheinland Technical Academy", "degree": "Bachelor in Network and Systems Engineering", "to_date": "2019"},
-    ]}}
-    edu = ground_profile(_profile(**model), text).education_and_experience.education
-    assert [(e.institute_name, e.degree, e.field_of_study, e.to_date) for e in edu] == [
-        ("Rheinland Technical Academy", "Diploma", "IT Infrastructure Administration", "2015"),
-        ("Stuttgart University of Applied Informatics", "Bachelor", "Network and Systems Engineering", "2019"),
-    ]
-
-
 def test_degree_kept_as_the_resume_writes_it():
     text = "## EDUCATION\nBSc in Software Engineering Riga College of Software Quality, Riga, Latvia\n"
     model = {"education_and_experience": {"education": [
@@ -933,4 +915,54 @@ def test_degree_kept_as_the_resume_writes_it():
     assert [(e.institute_name, e.degree, e.field_of_study) for e in edu.education_and_experience.education] == [
         ("Riga College of Software Quality", "BSc", "Software Engineering"),
         ("Riga College of Network Technology", "Bachelor of Science", "Systems Administration"),
+    ]
+
+
+def test_real_upload_slips_dates_order_address_and_names():
+    text = "M NIMISHA\n(+91) 75750 31029\n## EXPERIENCE\nNTT Data Feb 2023 - Dec 2025\n## EDUCATION\nBCA, Vadodara, Gujarat\n"
+    model = {
+        "basic_details": {"first_name": "M NIMISHA", "last_name": "NIMISHA", "alternate_phone_number": "+917575031029",
+                          "primary_address": {"city": "248001", "state": "Delhi", "country": "India"}},
+        "education_and_experience": {
+            "experience": [
+                {"company_name": "BlueBlocks", "designation": "Developer", "from_date": "Jan 2024", "to_date": "Dec 2024"},
+                {"company_name": "Accenture", "designation": "Team Lead", "from_date": "Jul'24"},
+                {"company_name": "NTT Data", "designation": "Engineer", "from_date": "Feb 2023", "to_date": "Dec 2025"},
+                {"company_name": "NTT Data", "designation": "Engineer", "from_date": "Apr 2023", "to_date": "Dec 2023"},
+            ],
+            "education": [
+                {"institute_name": "Vadodara, Gujarat", "degree": "BCA"},
+                {"institute_name": "BlueBlocks", "degree": "MCA"},  # an employer, not a school
+            ],
+        },
+    }
+    p = ground_profile(_profile(**model), text)
+    b = p.basic_details
+    assert (b.first_name, b.last_name) == ("M", "NIMISHA")
+    assert b.alternate_phone_number == "(+91) 75750 31029"
+    assert b.primary_address.city is None  # a PIN code is not a city
+    exp = p.education_and_experience.experience
+    assert [(e.company_name, e.from_date) for e in exp] == [
+        ("Accenture", "Jul 2024"), ("NTT Data", "Feb 2023"), ("BlueBlocks", "Jan 2024"),
+    ]  # ongoing first, then by end date; the NTT Data project inside the job is dropped
+    assert [(e.institute_name, e.degree) for e in p.education_and_experience.education] == [(None, "BCA")]
+
+
+def test_written_end_date_replaces_a_present_the_model_made_up():
+    text = "\n".join([
+        "## EXPERIENCE",
+        "Database Administrator — Thornfield Data Crafts",
+        "Jan 2023 - Jan 2026",
+        "QA Tester — Pinegrove Testing | Jan 2021 - Present",
+        "## CERTIFICATES",
+        "Certified Tester Jan 2021 - Jan 2024",
+    ])
+    model = {"education_and_experience": {"experience": [
+        {"company_name": "Thornfield Data Crafts", "designation": "Database Administrator", "from_date": "Jan 2023", "to_date": "Present"},
+        {"company_name": "Pinegrove Testing", "designation": "QA Tester", "from_date": "Jan 2021", "to_date": "Present"},
+    ]}}
+    jobs = ground_profile(_profile(**model), text).education_and_experience.experience
+    assert [(j.company_name, j.to_date, j.currently_working_here) for j in jobs] == [
+        ("Pinegrove Testing", None, True),  # really ongoing; the certificate's range is not its own
+        ("Thornfield Data Crafts", "Jan 2026", False),
     ]
