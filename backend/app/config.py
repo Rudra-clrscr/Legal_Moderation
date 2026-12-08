@@ -125,6 +125,10 @@ class Settings(BaseSettings):
     # user-detail  = .NET's existing getUserDetail, roles checked here (what BONC staging uses).
     auth_style: Literal["verify-admin", "user-detail"] = "verify-admin"
     auth_admin_roles: str = "Admin,SuperAdmin"  # user-detail: comma-separated roles that count as admin
+    # Resume autofill endpoints without sign-in: /api/profile/resume-jobs (profile page) and
+    # /api/profile/stored-resumes (backend team). Anyone who can reach the server can then read
+    # extracted profiles and save them to the BONC database. Every other /api route still needs a token.
+    resume_endpoints_open: bool = True
     auth_cache_seconds: float = 60.0  # trust an accepted token this long before asking .NET again (0 = every call)
     auth_verify_method: Literal["GET", "POST"] = "GET"  # verify-admin only
     auth_timeout_s: float = 5.0

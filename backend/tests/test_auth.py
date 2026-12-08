@@ -293,3 +293,21 @@ def test_demo_pages_need_sign_in_by_default_and_without_pages(env):  # noqa: F81
     with _demo_client(env, serve_ui=False) as client:  # pages dropped from the server: access closes too
         assert client.get("/api/profile/fields", headers=page).status_code == 401
     assert Settings().demo_pages_open is False
+
+
+@pytest.mark.parametrize("open_endpoints", [True, False])
+def test_resume_endpoints_are_open_while_the_setting_is_on(env, open_endpoints):  # noqa: F811
+    _, container = env
+    container.settings.serve_ui = False
+    container.settings.resume_endpoints_open = open_endpoints
+    with TestClient(create_app(container=container, admin_verifier=FakeVerifier())) as client:
+        job = client.get("/api/profile/resume-jobs/" + "0" * 32)
+        batch = client.get("/api/profile/stored-resumes/batches/" + "0" * 32)
+        stored = client.post("/api/profile/stored-resumes/process", json={})
+        if open_endpoints:  # reached the endpoints: unknown ids, no database configured
+            assert job.status_code == 404 and batch.status_code == 404 and stored.status_code == 503
+        else:
+            assert job.status_code == batch.status_code == stored.status_code == 401
+        # Everything else still needs a token.
+        assert client.get("/api/documents").status_code == 401
+        assert client.post("/api/profile/extract-resume").status_code == 401

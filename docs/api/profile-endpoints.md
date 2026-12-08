@@ -1,0 +1,269 @@
+# Profile endpoints: what each one does
+
+Every endpoint of the profile feature (resume autofill) on one page: who uses it, what it does, what to send and what comes back. The details of the profile object are in [Profile: resume autofill](profile.md). The admin field layout is described fully in [Admin: autofill fields](admin.md).
+
+[Back to the overview](README.md) · Base URL `https://boncaistageapi.boncnetwork.com/svm` · Try them in Swagger: https://boncaistageapi.boncnetwork.com/svm/docs
+
+## At a glance
+
+| Method | Path | Used by | What it does | Sign-in |
+|---|---|---|---|---|
+| POST | `/api/profile/resume-jobs` | Profile page | Takes one resume, fills the profile from it and saves it, in the background | **Open** |
+| GET | `/api/profile/resume-jobs/{job_id}` | Profile page | The job's status and the profile so far (poll) | **Open** |
+| GET | `/api/profile/resume-jobs/{job_id}/events` | Profile page | The same job, live: fields arrive while the AI writes them (SSE) | **Open** |
+| DELETE | `/api/profile/resume-jobs/{job_id}` | Profile page | Cancels the job | **Open** |
+| POST | `/api/profile/stored-resumes/process` | Backend team | Processes the resumes job seekers already uploaded and saves them to their profiles | **Open** |
+| GET | `/api/profile/stored-resumes/batches/{batch_id}` | Backend team | The batch's progress and results (poll) | **Open** |
+| DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Backend team | Cancels the batch | **Open** |
+| POST | `/api/profile/extract-resume` | Testing / older clients | Same work as `resume-jobs`, but the answer waits for the result (JSON or SSE) | Admin |
+| GET | `/api/profile/fields` | Profile page | The form layout: tabs and fields in order | Admin |
+| GET | `/api/admin/profile-fields` | Admin | Every field, including the ones turned off | Admin |
+| PUT | `/api/admin/profile-fields` | Admin | Saves the field layout | Admin |
+| POST | `/api/admin/profile-fields/reset` | Admin | Back to the built-in layout | Admin |
+| POST | `/api/admin/profile-fields/prompt-preview` | Admin | Shows the AI prompt a layout would produce | Admin |
+| GET | `/api/admin/sql-schemas` | Admin | The database layouts the profile can be saved into | Admin |
+| POST | `/api/admin/sql-schemas/import` | Admin | Adds a database layout from SQL, CSV or JSON | Admin |
+| POST | `/api/admin/sql-schemas/{schema_id}/activate` | Admin | Picks the database layout saves use | Admin |
+| DELETE | `/api/admin/sql-schemas/{schema_id}` | Admin | Deletes a custom database layout | Admin |
+| POST | `/api/admin/sql-schemas/preview` | Admin | Shows the rows a profile would be saved as, or saves into a test database | Admin |
+
+**Sign-in.** *Open* endpoints need no token for now. Every other endpoint needs `Authorization: Bearer <AuthToken>` from a BONC Admin or SuperAdmin account (see [Sign-in](README.md#sign-in)). The open ones can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
+
+**Which one should I call?**
+- A job seeker uploads a resume on the profile page: `POST /api/profile/resume-jobs`.
+- The backend team wants profiles filled from resumes that are already stored: `POST /api/profile/stored-resumes/process`.
+- Everything under `/api/admin/...` is set up once by an admin; the other two don't depend on it changing.
+
+**Speed.** The AI runs on the server's CPU and handles one resume at a time. A resume usually takes 20–90 seconds, depending on its length and on whether it is a scan. The first fields appear after about 10 seconds.
+
+**Accepted files.** PDF, Word (`.doc`, `.docx`), or a photo or scan (PNG, JPEG, TIFF, WEBP, BMP), up to 10 MB.
+
+---
+
+## For the profile page: one resume
+
+### POST `/api/profile/resume-jobs` — Start autofill for one resume
+
+One call does the whole job:
+1. warms up the AI if it isn't loaded yet;
+2. reads the resume and fills the profile fields;
+3. saves the profile to the job seeker's BONC profile when `user_id` is sent.
+
+It answers **at once** (`202`) with a `job_id`, and the work continues on the server even if the page is closed or the connection drops. Resumes are handled one at a time in upload order; `ahead` says how many are before this one.
+
+**Request:** `multipart/form-data`
+
+| Field | Required | What it is |
+|---|---|---|
+| `file` | yes | The resume |
+| `user_id` | no | The job seeker's BONC `UserRowId`. With it, the profile is saved to the database (unless `save=false`) |
+| `save` | no | `true` / `false`. Defaults to `true` when `user_id` is given |
+| `primary_phone_number` | no | The phone number the user registered with, so it isn't repeated as the alternate number |
+| `sandbox` | no | `true` saves into a separate test database instead of the real one |
+| `schema_id` | no | Which database layout to save with (default: the active one) |
+
+Query options: `layout=configured` (default: grouped by the profile page's tabs) or `layout=canonical` (the fixed full shape); `include_sql_preview=true` adds the database rows it would write, without saving.
+
+**Answer (`202`):**
+```json
+{
+  "job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+  "file_name": "aarav_resume.pdf",
+  "status": "queued",
+  "stage": "queued",
+  "ahead": 0,
+  "save_requested": true,
+  "created_at": 1796000000.0,
+  "finished_at": null,
+  "seconds": 0.0,
+  "partial": false,
+  "profile": null,
+  "sql": null,
+  "error": null
+}
+```
+
+**Errors before the job starts:** `413 FILE_TOO_LARGE`, `415 UNSUPPORTED_FILE_TYPE`, `422 DOCUMENT_UNREADABLE` (empty file), `422 USER_ID_REQUIRED` (`save=true` without `user_id`), `503 DB_NOT_CONFIGURED`, `503 SERVER_BUSY` (20 resumes already waiting; try again in a few minutes).
+
+```bash
+curl -X POST "$BASE/api/profile/resume-jobs" \
+  -F "file=@resume.pdf" -F "user_id=11111111-2222-3333-4444-555555555555"
+```
+
+### GET `/api/profile/resume-jobs/{job_id}` — Check the job (poll)
+
+Returns the same object as above, updated. Call it every few seconds until `status` is `done`, `failed` or `cancelled`.
+
+| Field | Meaning |
+|---|---|
+| `status` | `queued` → `running` → `done` / `failed` / `cancelled` |
+| `stage` | `queued`, `warming` (AI loading), `reading`, `extracting` (AI writing), `saving` |
+| `profile` | While running: the fields finished so far (`partial: true`). When done: the full profile |
+| `sql` | The save result, e.g. `{"saved": true, "target": "database", ...}` |
+| `error` | `{code, message, status, stage}` when it failed. A failure at `saving` still has the `profile` |
+
+With a save, `done` means the profile is already in the database, so the page can simply reload it from there. Jobs are kept for 1 hour after they end. An unknown or expired `job_id` gives `404 JOB_NOT_FOUND`.
+
+### GET `/api/profile/resume-jobs/{job_id}/events` — Watch the job live (SSE)
+
+The same job as a stream of events, so the form fills in while the AI writes. It can be opened (or reopened) at any time: it starts with the job's current state.
+
+| Event | Data | What to do |
+|---|---|---|
+| `stage` | `{"stage": "extracting", "ahead": 0}` | Show the status |
+| `partial` | The fields finished so far | Fill the form from it (sent many times) |
+| `result` | The full profile | Done reading; replace the form values with it. Sent before the save |
+| `saved` | `{"_sql": {...}}` | The save result |
+| `error` | `{code, message, status, stage}` | It failed; the stream ends |
+
+The stream ends when the job ends. Lines starting with `:` are keep-alives; ignore them. With curl, use `-N`. Browsers can read it with `EventSource`, because it is a GET.
+
+### DELETE `/api/profile/resume-jobs/{job_id}` — Cancel the job
+
+Stops a queued or running job. Nothing is saved if it hadn't reached `saving`. A finished job is left as it is. Answers `202` with the job object.
+
+---
+
+## For the backend team: resumes already uploaded
+
+### POST `/api/profile/stored-resumes/process` — Process stored resumes and save them
+
+Takes the resumes job seekers uploaded on the BONC profile page (stored in the BONC database, `CandidateResumes`), fills each profile from its resume and saves it to that job seeker's profile, the same save as the profile page's autofill. Resumes are processed one at a time, oldest upload first; job seekers uploading on the profile page at the same time still get their turn in between.
+
+**Profiles already saved are skipped.** A save replaces the job seeker's education and experience. So when a profile was saved *after* its resume was uploaded (it was already autofilled, or the job seeker edited it), it is marked `skipped` and left alone. Running the endpoint again is therefore safe: profiles it has already saved are skipped the next time. `overwrite: true` processes those profiles anyway and replaces their data.
+
+**Request:** JSON. Every field is optional; `{}` processes every stored resume (up to 100).
+
+| Field | Default | What it is |
+|---|---|---|
+| `user_ids` | all | Only these job seekers (`UserRowId` list), e.g. right after one uploads |
+| `uploaded_after` | — | Only resumes uploaded at or after this time, e.g. the time of the last run |
+| `limit` | `100` | At most this many resumes (max 500) |
+| `save` | `true` | `false` only returns the profiles and saves nothing (the skip rule then doesn't apply) |
+| `overwrite` | `false` | Also process profiles saved after their resume was uploaded, replacing their data |
+| `wait` | `false` | `true` answers only when all are done (at most 5 resumes) |
+| `schema_id` | active | Which database layout to save with |
+| `layout` | `configured` | Shape of each `profile` in the answer: `configured` or `canonical` |
+
+**Answer:** `202` straight away (or `200` when finished, with `wait: true`):
+```json
+{
+  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
+  "status": "running",
+  "save_requested": true,
+  "total": 2,
+  "counts": {"queued": 0, "fetching": 0, "processing": 1, "done": 0, "failed": 0, "skipped": 1, "cancelled": 0},
+  "created_at": 1796000000.0,
+  "finished_at": null,
+  "seconds": 21.4,
+  "items": [
+    {
+      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "file_name": "aarav_resume.pdf",
+      "size_bytes": 182344,
+      "uploaded_at": "2026-12-01T10:15:00",
+      "profile_saved_at": null,
+      "item_status": "processing",
+      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+      "stage": "extracting",
+      "seconds": 18.4,
+      "sql": null,
+      "error": null,
+      "warnings": []
+    },
+    {
+      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+      "file_name": "cv.pdf",
+      "size_bytes": 95012,
+      "uploaded_at": "2026-11-28T07:17:52",
+      "profile_saved_at": "2026-11-29T17:02:26",
+      "item_status": "skipped",
+      "resume_job_id": null,
+      "stage": null,
+      "seconds": null,
+      "sql": null,
+      "error": null,
+      "warnings": ["The profile was saved after this resume was uploaded; send overwrite=true to replace it."]
+    }
+  ]
+}
+```
+
+**Errors:** `422 TOO_MANY_TO_WAIT` (`wait: true` with more than 5 resumes to process), `404 SQL_SCHEMA_NOT_FOUND`, `503 DB_NOT_CONFIGURED` / `DB_UNREACHABLE`.
+
+```bash
+# Everything not processed yet
+curl -X POST "$BASE/api/profile/stored-resumes/process" -H "Content-Type: application/json" -d '{}'
+
+# One job seeker, answer when done
+curl -X POST "$BASE/api/profile/stored-resumes/process" -H "Content-Type: application/json" \
+  -d '{"user_ids": ["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"], "wait": true}'
+```
+
+**Typical uses:**
+
+| When | Body |
+|---|---|
+| First run: fill profiles from every resume already stored | `{}` (repeat, or `"limit": 500`, until nothing is left) |
+| A job seeker has just uploaded a resume | `{"user_ids": ["<UserRowId>"]}` |
+| Scheduled run, e.g. nightly | `{"uploaded_after": "<time of the last run>"}` |
+| Look at the results without saving | `{"save": false, "user_ids": ["..."], "wait": true}` |
+| Redo a profile on purpose | `{"user_ids": ["..."], "overwrite": true}` |
+
+### GET `/api/profile/stored-resumes/batches/{batch_id}` — Check the batch (poll)
+
+The batch object above, updated. Poll every 15–30 seconds until `status` is `done` (or `cancelled`). Add `?include_profiles=false` for a light progress check; otherwise each finished item also has its `profile`.
+
+Each item's `item_status`:
+
+| `item_status` | Meaning |
+|---|---|
+| `queued` | Waiting its turn |
+| `fetching` | Reading the resume from the database |
+| `processing` | The AI is filling the profile; `stage` says where it is |
+| `done` | Finished; with a save, the profile is in the database (`sql.saved: true`) |
+| `failed` | See `error.code`, e.g. `DOCUMENT_UNREADABLE`, `UNSUPPORTED_FILE_TYPE`, `FILE_TOO_LARGE`, `USER_NOT_FOUND` |
+| `skipped` | The profile was saved after the resume was uploaded; left alone (see `warnings`) |
+| `cancelled` | The batch (or this resume's job) was cancelled |
+
+Each processing item is also an ordinary resume job: `resume_job_id` can be followed live with `GET /api/profile/resume-jobs/{resume_job_id}/events`.
+
+Batches are kept in memory for 24 hours after they end. They are lost if the server restarts; just send the request again, because profiles already saved are skipped.
+
+### DELETE `/api/profile/stored-resumes/batches/{batch_id}` — Cancel the batch
+
+Stops the batch: the resume being processed is cancelled (nothing saved if it hadn't reached `saving`), and the rest are not started. Finished items keep their results. Answers `202`.
+
+---
+
+## The one-shot endpoint
+
+### POST `/api/profile/extract-resume` — Resume to profile, answer waits
+
+The same work as `POST /api/profile/resume-jobs` (warm up, read and fill, optional save), with the same form fields, but the answer comes only when it is finished: one JSON profile, or a live SSE stream with `stream=true` (events `stage`, `partial`, `result`, `error`). If the connection drops, the work is lost, so the profile page uses `resume-jobs` instead. Needs an admin token. Details: [Profile: resume autofill](profile.md).
+
+---
+
+## Admin: which fields the profile has
+
+These decide which tabs and fields autofill fills, and what they are called. Full details and examples: [Admin: autofill fields](admin.md).
+
+| Endpoint | What it does |
+|---|---|
+| GET `/api/profile/fields` | The form layout the profile page draws: tabs and fields in order, with each field's key, label, type and allowed values. Turned-off fields are left out |
+| GET `/api/admin/profile-fields` | The full layout for the admin screen: every field, including turned-off ones, with its tab, key, label, AI hint and `version` |
+| PUT `/api/admin/profile-fields` | Saves the whole layout: rename, move, turn off or add fields and tabs. Send the `version` you loaded; if someone saved in between, the answer is `409 FIELD_CONFIG_CONFLICT`. Takes effect on the next resume |
+| POST `/api/admin/profile-fields/reset` | Back to the built-in layout (the profile page's tabs), with no hints or custom fields |
+| POST `/api/admin/profile-fields/prompt-preview` | The prompt and output shape the AI would get with a layout you are editing, without saving it |
+
+## Admin: where the profile is saved
+
+These decide how a profile is written into the database tables. The built-in layout `bonc_mssql` matches the BONC database (`BoncUser`, `UserEducations`, `UserExperiences`, `CandidateProfiles`, `CandidateSkills`, `CareerPreferences`, …).
+
+| Endpoint | What it does |
+|---|---|
+| GET `/api/admin/sql-schemas` | Lists the database layouts (the built-in `bonc_mssql` plus any imported), which one is active, and whether a database is connected |
+| POST `/api/admin/sql-schemas/import` | Adds a layout from SQL `CREATE TABLE` statements, a SQL Server column export (CSV) or JSON, matches its columns to profile fields, and makes it active. With `sync_custom_fields=true`, columns with no match become new autofill fields |
+| POST `/api/admin/sql-schemas/{schema_id}/activate` | Makes this layout the one saves use |
+| DELETE `/api/admin/sql-schemas/{schema_id}` | Deletes an imported layout (the built-in one can't be deleted) |
+| POST `/api/admin/sql-schemas/preview` | Shows the rows and SQL a profile would be saved as. With `execute_sandbox=true` it writes them into the separate test database and reads them back |
