@@ -1371,10 +1371,23 @@ def _shift_address_levels(profile: BONCProfileExtraction, text: str) -> None:
         addr.street_area_locality = ", ".join(p for p in (addr.street_area_locality, old_city) if p)
 
 
+def _clean_address_levels(profile: BONCProfileExtraction) -> None:
+    """One value written into two levels ("Roorkee / Roorkee", "Bengaluru / India / India") and a
+    PIN code written as the city ("248001"): the repeated or numeric level is left empty."""
+    addr = profile.basic_details.primary_address
+    if addr.city and re.fullmatch(r"[\d\s-]{4,10}", addr.city.strip()):
+        addr.city = None
+    if addr.state and _squash(addr.state) in {_squash(addr.city or ""), _squash(addr.country or "")}:
+        addr.state = None
+    if addr.city and _squash(addr.city) == _squash(addr.country or ""):
+        addr.city = None
+
+
 def _ground_address(profile: BONCProfileExtraction, text: str) -> None:
     """Fill the primary address from the header's "City, State[, Country]" when the model left
     the city empty or put it in the street field."""
     _shift_address_levels(profile, text)
+    _clean_address_levels(profile)
     place = _contact_place(text)
     if not place:
         return
@@ -1412,7 +1425,7 @@ def same_phone_number(a: str | None, b: str | None) -> bool:
     return key is not None and key == _phone_key(b)
 
 
-_PHONE_IN_TEXT_RE = re.compile(r"\+?\(?\d[\d\s().-]{5,20}\d")
+_PHONE_IN_TEXT_RE = re.compile(r"\(?\+?\(?\d[\d\s().-]{5,20}\d")  # "(+91) 75750 31029" keeps its bracket
 
 
 def _ground_phone_format(profile: BONCProfileExtraction, text: str) -> None:
@@ -1558,7 +1571,7 @@ def _has_month(value: str | None) -> bool:
     return first is not None and first == _parse_ym(value, default_month=7)
 
 
-_MONTH_YEAR = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(?:19|20)\d{2}"
+_MONTH_YEAR = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(?:(?:19|20)\d{2}|['’]\s*\d{2}\b)"  # "Jul 2022", "Jul'22"
 _DATE_TOKEN = rf"(?:{_MONTH_YEAR}|\d{{1,2}}[/.-](?:19|20)\d{{2}}|(?:19|20)\d{{2}}[/.-]\d{{1,2}}|(?:19|20)\d{{2}})"
 # The start of a date range: "Nov 2019 – Mar 2021", "03/2018 - Present", and "Aug 2019 - Nov" whose
 # end year went to the next line (or the next table row) when the PDF was read.
@@ -1637,7 +1650,7 @@ def _career_years(experiences: list, earlier_starts: list[str] | None, text: str
 
     from_text: list[str] = []
     if kept and from_roles:  # no (non-intern) role kept: nothing to extend
-        section = [d for d in _experience_section_starts(text) if _has_month(d) or not need_month]
+        section = [d for d in map(_full_year, _experience_section_starts(text)) if d and (_has_month(d) or not need_month)]
         if {_parse_ym(d, default_month=1) for d in section} - {None, *kept}:  # other jobs listed
             from_text = section
     older = [(m, d) for d in [*(earlier_starts or []), *from_text] if (m := usable(d)) is not None]
@@ -1895,6 +1908,13 @@ _QUALIFICATION_RE = re.compile(
 )
 
 
+_HEADING_WORD_RE = re.compile(
+    r"(?:skills?|education|experience|projects?|certifications?|certificates?|languages?|summary|"
+    r"profile|hobbies|interests|references|achievements|awards)",
+    re.IGNORECASE,
+)
+
+
 def _is_qualification(text: str) -> bool:
     """A degree, diploma or certificate name ("BSc ...", "Bachelor of ...", "Professional Diploma ...")."""
     return bool(text) and bool(_DEGREE_START_RE.match(text) or _QUALIFICATION_RE.match(text))
@@ -1931,8 +1951,17 @@ def _clean_education_entries(profile: BONCProfileExtraction, text: str) -> None:
                 edu.institute_name = name = rest
         # "Bachelor of Science in Computer Engineering" with no field: degree and field apart.
         degree = (edu.degree or "").strip()
-        if not field and _is_qualification(degree) and (m := re.match(r"^(.+?)\s+in\s+(.+)$", degree)):
-            edu.degree, edu.field_of_study = m.group(1).strip(), m.group(2).strip()
+        if degree and _HEADING_WORD_RE.fullmatch(degree):
+            edu.degree = degree = None  # a section heading ("SKILLS") read as the degree
+        if degree and _is_qualification(degree) and (m := re.match(r"^(.+?)\s+in\s+(.+)$", degree)):
+            subject = m.group(2).strip()
+            f = (edu.field_of_study or "").strip()
+            if not f or f.lower() in subject.lower():
+                # "Bachelor of Science in Computer Engineering": degree and field apart
+                edu.degree, edu.field_of_study = m.group(1).strip(), subject
+            elif f"{subject} {f}".lower() in text.lower():
+                # a wrapped line: "Bachelor of Arts in Business and Information" / "Systems"
+                edu.degree, edu.field_of_study = m.group(1).strip(), f"{subject} {f}"
         key = (_squash(name), _squash(edu.degree or ""), _squash(edu.field_of_study or ""))
         if any(key) and key in seen:
             continue
@@ -1965,33 +1994,6 @@ def _drop_fragment_certifications(profile: BONCProfileExtraction, text: str) -> 
 
 
 _YEAR_SPAN_RE = re.compile(r"\b((?:19|20)\d{2})\s*(?:-|–|—|to)\s*((?:19|20)\d{2}|present|current|pursuing)\b|\b((?:19|20)\d{2})\b", re.IGNORECASE)
-
-
-def _table_cells(line: str) -> list[str]:
-    s = line.strip()
-    return [c.strip() for c in s.strip("|").split("|")] if s.startswith("|") else []
-
-
-def _fix_two_column_education_pairs(profile: BONCProfileExtraction, text: str) -> None:
-    """Two-column education tables put each school *under* its degree, so a school's row also
-    holds the next degree: "| Bachelor in ... | 2015 - 2019 |" then "| Stuttgart University ... |
-    Diploma in ... |" then "| Rheinland Technical Academy |". The model pairs Stuttgart with the
-    Diploma on its row; Stuttgart belongs to the Bachelor above it. The two schools are swapped."""
-    ee = profile.education_and_experience
-    rows = [c for c in (_table_cells(ln) for ln in text.splitlines()) if c and not all(re.fullmatch(r"[-: ]*", x) for x in c)]
-    for k, cells in enumerate(rows):
-        for i, cell in enumerate(cells[:-1]):
-            if not _INSTITUTE_WORD_RE.search(cell) or not _is_qualification(cells[i + 1]):
-                continue
-            above = next((r[i] for r in reversed(rows[max(0, k - 2): k]) if len(r) > i and _is_qualification(r[i])), None)
-            if not above:
-                continue
-            school = _squash(cell.split(",")[0])
-            a = next((e for e in ee.education if e.institute_name and _squash(e.institute_name) in school), None)
-            b = next((e for e in ee.education if e is not a and e.degree and _squash(e.degree) and
-                      (_squash(e.degree) in _squash(above) or _squash(above) in _squash(e.degree))), None)
-            if a and b and a.degree and _squash(a.degree) in _squash(cells[i + 1]):
-                a.institute_name, b.institute_name = b.institute_name, a.institute_name
 
 
 def _degree_as_written(profile: BONCProfileExtraction, text: str) -> None:
@@ -2045,6 +2047,110 @@ def _fill_education_years(profile: BONCProfileExtraction, text: str) -> None:
             used.add(year)
 
 
+_SHORT_YEAR_RE = re.compile(
+    r"^\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?\s*['’`]\s*(\d{2})\s*$", re.IGNORECASE
+)
+
+
+def _full_year(value: str | None) -> str | None:
+    """"Jul'24" -> "Jul 2024": a two-digit year after an apostrophe (never in the future)."""
+    m = _SHORT_YEAR_RE.match(value or "")
+    if not m:
+        return value
+    year = 2000 + int(m.group(2))
+    return f"{m.group(1)} {year if year <= date.today().year + 1 else year - 100}"
+
+
+_START_PARTS_RE = re.compile(r"^\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s'’,-]*((?:19|20)\d{2})\s*$", re.IGNORECASE)
+_RANGE_END = (
+    r"\s*(?:-|–|—|to|till)\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*['’]?\s*(?:19|20)?\d{2}\b"
+    r"|(?:19|20)\d{2}\b|present|current|currently|now|ongoing|today|till date|to date)"
+)
+
+
+def _fix_false_present(profile: BONCProfileExtraction, text: str) -> None:
+    """The model writes "Present" for a job whose range in the resume has an end ("Jan 2023 -
+    Jan 2026"). The written end is used when every range starting on that month in the job's own
+    part of the resume (after its employer, before the next entry or a certificates list) ends
+    the same way."""
+    ee = profile.education_and_experience
+    names = [e.company_name for e in ee.experience if e.company_name] + [e.institute_name for e in ee.education if e.institute_name]
+    text_lower = text.lower()
+    for job in ee.experience:
+        if not job.company_name or not (job.currently_working_here or (job.to_date or "").strip().lower() in _ONGOING_ENDS):
+            continue
+        m = _START_PARTS_RE.match(_full_year(job.from_date) or "")
+        window = _entry_window(text_lower, job.company_name, [n for n in names if n.lower() != job.company_name.lower()])
+        if not m or not window:
+            continue
+        window = window.split("certific")[0]
+        start = rf"\b{m.group(1).lower()}[a-z]*\.?[\s'’,-]*{m.group(2)}\b"
+        ends = {" ".join(e.group(1).split()) for e in re.finditer(start + _RANGE_END, window)}
+        if len(ends) == 1 and (end := ends.pop()) not in _ONGOING_ENDS:
+            job.to_date, job.currently_working_here = end.title(), False
+
+
+def _clean_dates_and_order(profile: BONCProfileExtraction) -> None:
+    """Dates like "Jul'24"; jobs newest first (the current one on top); and one job written twice
+    (same employer and title, one date range inside the other: projects under one job)."""
+    ee = profile.education_and_experience
+    for e in ee.experience:
+        e.from_date, e.to_date = _full_year(e.from_date), _full_year(e.to_date)
+    for e in ee.education:
+        e.from_date, e.to_date = _full_year(e.from_date), _full_year(e.to_date)
+
+    def span(e) -> tuple[int, int]:
+        start = _parse_ym(e.from_date, default_month=1) or 0
+        end = 10**9 if (not e.to_date or e.currently_working_here) else (_parse_ym(e.to_date, default_month=12) or start)
+        return start, end
+
+    kept: list = []
+    for e in ee.experience:
+        twin = next((k for k in kept if _squash(k.company_name or "") == _squash(e.company_name or "")
+                     and _squash(k.designation or "") == _squash(e.designation or "")), None)
+        if twin is not None and e.from_date and twin.from_date:
+            (a0, a1), (b0, b1) = span(twin), span(e)
+            if a0 <= b0 and b1 <= a1:
+                continue  # inside the first one
+            if b0 <= a0 and a1 <= b1:
+                kept[kept.index(twin)] = e
+                continue
+        kept.append(e)
+    # Newest first; a job without a readable start keeps its place behind the dated ones.
+    ee.experience = sorted(kept, key=lambda e: (-span(e)[1] if span(e)[0] else 0, -span(e)[0]))
+
+
+def _clean_education_places(profile: BONCProfileExtraction, text: str) -> None:
+    """A location written as the school ("Vadodara, Gujarat") or as the field of study
+    ("Chennai, Tamil nadu"), and an employer from the experience list written as a school."""
+    ee = profile.education_and_experience
+    employers = {_squash(e.company_name or "") for e in ee.experience} - {""}
+    kept = []
+    for edu in ee.education:
+        name = edu.institute_name or ""
+        if name and _squash(name) in employers and not _INSTITUTE_WORD_RE.search(name):
+            continue  # an employer, not a school
+        if name and not _INSTITUTE_WORD_RE.search(name) and "," in name:
+            head = name.split(",")[0].strip()
+            # "Vadodara, Gujarat" is a place; "GHSS Peringottukurisssi,Palakkad" is a school and its town.
+            edu.institute_name = None if len(head.split()) < 2 else head
+        f = edu.field_of_study or ""
+        if f and "," in f and _looks_like_place(f, text):
+            edu.field_of_study = None
+        kept.append(edu)
+    ee.education = kept
+
+
+def _fix_repeated_name(profile: BONCProfileExtraction) -> None:
+    """"M NIMISHA" / "NIMISHA": the last name repeated inside the first name."""
+    b = profile.basic_details
+    first, last = (b.first_name or "").split(), (b.last_name or "").strip()
+    if len(first) > 1 and last and last.lower() in (w.lower() for w in first):
+        rest = [w for w in first if w.lower() != last.lower()]
+        if rest:
+            b.first_name = " ".join(rest)
+
+
 def ground_profile(
     profile: BONCProfileExtraction,
     resume_text: str,
@@ -2055,17 +2161,19 @@ def ground_profile(
     clear the alternate phone number when it is the user's primary (registered) number.
     ``earlier_starts``: start dates of the older roles autofill left out (for total experience)."""
     _drop_primary_phone(profile, primary_phone)
+    earlier_starts = [d for d in (_full_year(x) for x in earlier_starts or []) if d]
     if not resume_text:
         return profile
     _complete_cut_names(profile, resume_text)
     _ground_name(profile, resume_text)
+    _fix_repeated_name(profile)
     _clean_alternate_phone(profile)
     _ground_phone_format(profile, resume_text)
     _ground_links(profile, resume_text)
     _ground_lists(profile, resume_text)
+    _clean_education_entries(profile, resume_text)  # split "X in Y" first, so the rows read below match
     _fill_missing_education(profile, resume_text)
     _clean_education_entries(profile, resume_text)
-    _fix_two_column_education_pairs(profile, resume_text)
     _degree_as_written(profile, resume_text)
     _fill_education_years(profile, resume_text)
     _ground_type_as_title(profile)
@@ -2080,6 +2188,9 @@ def ground_profile(
     _drop_project_entries(profile, resume_text)
     _clean_experience_entries(profile)
     _drop_fragment_certifications(profile, resume_text)
+    _fix_false_present(profile, resume_text)
+    _clean_dates_and_order(profile)
+    _clean_education_places(profile, resume_text)
     ee = profile.education_and_experience
     all_names = [e.company_name for e in ee.experience if e.company_name]
     all_names += [e.institute_name for e in ee.education if e.institute_name]
@@ -2091,6 +2202,7 @@ def ground_profile(
     _ground_profession(profile, resume_text)
     _ground_work_modes(profile, resume_text)
     _ground_address(profile, resume_text)
+    _clean_address_levels(profile)
     _ground_job_profile(profile, resume_text, earlier_starts)
     # Autofill stops at 6 secondary skills (after the section top-up and the tools move); the
     # user adds any others by hand.

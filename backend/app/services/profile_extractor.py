@@ -728,6 +728,25 @@ def _partial_profile(
     return grounded, clean_custom_values(custom_raw, fields, resume_text)
 
 
+def _log_model_call(llm: Any, seconds: float, first_token_s: float | None) -> None:
+    """One line per model call: where the time went, in Ollama's own numbers. Load time means
+    the model was (re)loaded; a high read count means the cached instructions were read again."""
+    st = getattr(llm, "last_ollama_stats", None) or {}
+    if not isinstance(st, dict) or int(st.get("eval_count") or 0) < 2:
+        return  # the warm-up call, or not Ollama
+    sec = lambda k: (st.get(k) or 0) / 1e9  # noqa: E731
+    read, wrote = int(st.get("prompt_eval_count") or 0), int(st.get("eval_count") or 0)
+    logger.info(
+        "resume_model %.1fs: first token after %.1fs | load %.1fs | read %d tok in %.1fs (%.0f tok/s) | "
+        "wrote %d tok in %.1fs (%.1f tok/s) | outside Ollama %.1fs",
+        seconds, first_token_s or 0.0, sec("load_duration"),
+        read, sec("prompt_eval_duration"), read / max(sec("prompt_eval_duration"), 1e-9),
+        wrote, sec("eval_duration"), wrote / max(sec("eval_duration"), 1e-9),
+        max(0.0, seconds - sec("total_duration")),
+    )
+    llm.last_ollama_stats = {}
+
+
 class ProfileExtractionService:
     """Extracts structured BONC profile data (and optional photo) from resumes without persistence."""
 
@@ -774,9 +793,12 @@ class ProfileExtractionService:
         """Yield (reply so far, new piece), stopping early if the model starts repeating itself;
         the truncated-JSON repair then keeps everything written before the loop."""
         text = ""
+        t0, t_first = time.perf_counter(), None
         stream = self._llm.stream(messages, options)
         try:
             async for piece in stream:
+                if t_first is None:
+                    t_first = time.perf_counter() - t0
                 text += piece
                 yield text, piece
                 if ("\n" in piece or "," in piece) and _is_looping(text):
@@ -784,6 +806,7 @@ class ProfileExtractionService:
                     break
         finally:
             await stream.aclose()
+            _log_model_call(self._llm, time.perf_counter() - t0, t_first)
 
     async def _generate(self, messages: list[ChatMessage], options: GenerationOptions) -> str:
         text = ""
@@ -827,7 +850,7 @@ class ProfileExtractionService:
         # Designer resumes draw the contact strip as graphics ("Arjun Verma / .NET Developer"
         # with no email, phone or city in the text layer). OCR sees it; add those lines.
         try:
-            parsed = self._parser.parse(prepared)
+            parsed = self._parser.parse(prepared, resume=True)
         except LegalBotError as exc:
             logger.info("No contact details in the text layer and OCR failed: %s", exc)
             return text
@@ -870,7 +893,7 @@ class ProfileExtractionService:
                 # A nearly empty page is either scanned (OCR finds its text) or just short, like a
                 # closing "References" page. Keep the exact text layer unless OCR finds clearly more.
                 try:
-                    parsed = self._parser.parse(prepared)
+                    parsed = self._parser.parse(prepared, resume=True)
                 except LegalBotError as exc:
                     logger.info("OCR chain failed (%s); keeping the PDF text layer", exc)
                     return _append_missing_links(_join_pages(pages), links), False
@@ -890,7 +913,7 @@ class ProfileExtractionService:
                 hybrid_images,
             )
 
-        parsed = self._parser.parse(prepared)
+        parsed = self._parser.parse(prepared, resume=True)
         logger.info("Resume text from OCR chain: %s (quality %.3f)", parsed.parser_used, parsed.quality_score)
         text = _join_pages(parsed.pages)
         return (_append_missing_links(text, links) if links else text), True

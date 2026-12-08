@@ -171,6 +171,7 @@ class LLMGenerator:
         self._active_provider: str = provider
         self._ollama_client: Any = None
         self._ollama_client_loop: asyncio.AbstractEventLoop | None = None
+        self.last_ollama_stats: dict[str, Any] = {}
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "LLMGenerator":
@@ -424,6 +425,13 @@ class LLMGenerator:
                     if piece:
                         yield piece
                     if chunk.get("done"):
+                        # Ollama's own account of the call: a slow upload's log line says why.
+                        self.last_ollama_stats = {
+                            k: chunk.get(k) for k in (
+                                "total_duration", "load_duration", "prompt_eval_count",
+                                "prompt_eval_duration", "eval_count", "eval_duration",
+                            )
+                        }
                         break
         except LLMGenerationError:
             raise
