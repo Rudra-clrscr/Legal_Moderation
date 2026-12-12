@@ -56,8 +56,8 @@ It answers **at once** (`202`) with a `job_id`, and the work continues on the se
 | Field | Required | What it is |
 |---|---|---|
 | `file` | yes | The resume |
-| `user_id` | no | The job seeker's BONC `UserRowId`. With it, the profile is saved to the database (unless `save=false`) |
-| `save` | no | `true` / `false`. Defaults to `true` when `user_id` is given |
+| `user_id` | **yes**, unless `save=false` | The job seeker's BONC `UserRowId` (UUID). The profile is saved to this user's BONC profile. Without it the upload is rejected with `422 USER_ID_REQUIRED` |
+| `save` | no | `true` / `false`. Defaults to `true` when `user_id` is given. `false` = only read the resume and return the profile (then `user_id` can be left out) |
 | `primary_phone_number` | no | The phone number the user registered with, so it isn't repeated as the alternate number |
 | `sandbox` | no | `true` saves into a separate test database instead of the real one |
 | `schema_id` | no | Which database layout to save with (default: the active one) |
@@ -71,6 +71,10 @@ Query options: `layout=configured` (default: grouped by the profile page's tabs)
   "file_name": "aarav_resume.pdf",
   "status": "queued",
   "stage": "queued",
+  "outcome": {
+    "code": "WILL_SAVE",
+    "message": "Resume accepted. When it has been read, the profile is saved to BONC user 11111111-2222-3333-4444-555555555555."
+  },
   "ahead": 0,
   "save_requested": true,
   "created_at": 1796000000.0,
@@ -83,12 +87,53 @@ Query options: `layout=configured` (default: grouped by the profile page's tabs)
 }
 ```
 
-**Errors before the job starts:** `413 FILE_TOO_LARGE`, `415 UNSUPPORTED_FILE_TYPE`, `422 DOCUMENT_UNREADABLE` (empty file), `422 USER_ID_REQUIRED` (`save=true` without `user_id`), `503 DB_NOT_CONFIGURED`, `503 SERVER_BUSY` (20 resumes already waiting; try again in a few minutes).
+**Errors before the job starts:** `413 FILE_TOO_LARGE`, `415 UNSUPPORTED_FILE_TYPE`, `422 DOCUMENT_UNREADABLE` (empty file), `422 USER_ID_REQUIRED` (no `user_id`, and `save=false` not sent), `503 DB_NOT_CONFIGURED`, `503 SERVER_BUSY` (20 resumes already waiting; try again in a few minutes).
 
 ```bash
 curl -X POST "$BASE/api/profile/resume-jobs" \
   -F "file=@resume.pdf" -F "user_id=11111111-2222-3333-4444-555555555555"
 ```
+
+**Always send `user_id`.** Before 12 Dec an upload without it was accepted (`202`), ran, and saved nothing, so a page that sometimes forgot the id looked like it worked. Now it gets `422 USER_ID_REQUIRED` straight away. To only read a resume without saving, send `save=false`. The server setting `LEGAL_RESUME_JOBS_REQUIRE_USER_ID=false` brings back the old behaviour.
+
+```json
+{
+  "error": {
+    "code": "USER_ID_REQUIRED",
+    "message": "`user_id` is required: send the job seeker's BONC UserRowId so the profile is saved, or `save=false` to only extract it.",
+    "details": {
+      "user_id": "missing",
+      "save": null,
+      "how_to_fix": "Add the form field user_id=<the job seeker's UserRowId> (multipart/form-data, exactly this name), or save=false to only read the resume without saving."
+    }
+  }
+}
+```
+`details.user_id` is `missing` (no field sent) or `blank` (sent empty).
+
+#### `outcome`: what happens to the profile
+
+Every job answer (the `202`, and every `GET` of the job) has `outcome`: a fixed `code` for code to check, and a `message` to show or log. While the job runs it says what **will** happen; once it ends, what **did** happen. Check `outcome.code`; don't parse the message.
+
+| Upload sends | `outcome.code` while queued / running | `outcome.code` when it ends |
+|---|---|---|
+| `file` + `user_id` | `WILL_SAVE` | `SAVED`: the profile is in the database |
+| `file` + `save=false` | `EXTRACT_ONLY` | `EXTRACT_ONLY`: profile returned, nothing saved |
+| `file` only | Rejected at once with `422 USER_ID_REQUIRED` (above); no job is made | |
+| `file` + `sandbox=true` | `WILL_SAVE_SANDBOX` | `SAVED_SANDBOX` (the test database, not BONC's) |
+| `file` + `user_id`, but the server has no BONC database | `NOT_SAVING_NO_DATABASE` | `NOT_SAVED_NO_DATABASE` |
+| `file` only, with `LEGAL_RESUME_JOBS_REQUIRE_USER_ID=false` | `NOT_SAVING_NO_USER_ID` | `NOT_SAVED_NO_USER_ID` |
+
+When a job doesn't end normally:
+
+| `outcome.code` | Meaning | `error.code` tells you why |
+|---|---|---|
+| `SAVE_FAILED` | The resume was read (the `profile` is there) but the save failed, e.g. no BONC user with that `user_id` | e.g. `USER_NOT_FOUND`, `DB_WRITE_FAILED`, `DB_UNREACHABLE` |
+| `JOB_FAILED` | The resume couldn't be read, so nothing was saved | e.g. `DOCUMENT_UNREADABLE`, `MODEL_UNAVAILABLE` |
+| `NOT_SAVED` | The resume was read, but the database didn't confirm the save | (rare) |
+| `CANCELLED` | Cancelled before it finished; nothing was saved | `CANCELLED` |
+
+Examples of `outcome.message`: `"Profile saved to BONC user 1111…."`, `"The profile was read, but saving it to BONC user 1111… failed: No BONC user with UserRowId '1111…'. Nothing was written. (USER_NOT_FOUND)."`
 
 ### GET `/api/profile/resume-jobs/{job_id}` — Check the job (poll)
 
@@ -98,6 +143,7 @@ Returns the same object as above, updated. Call it every few seconds until `stat
 |---|---|
 | `status` | `queued` → `running` → `done` / `failed` / `cancelled` |
 | `stage` | `queued`, `warming` (AI loading), `reading`, `extracting` (AI writing), `saving` |
+| `outcome` | `{code, message}`: what happens / happened to the profile (see the tables above) |
 | `profile` | While running: the fields finished so far (`partial: true`). When done: the full profile |
 | `sql` | The save result, e.g. `{"saved": true, "target": "database", ...}` |
 | `error` | `{code, message, status, stage}` when it failed. A failure at `saving` still has the `profile` |
@@ -226,7 +272,7 @@ Each item's `item_status`:
 | `skipped` | The profile was saved after the resume was uploaded; left alone (see `warnings`) |
 | `cancelled` | The batch (or this resume's job) was cancelled |
 
-Each processing item is also an ordinary resume job: `resume_job_id` can be followed live with `GET /api/profile/resume-jobs/{resume_job_id}/events`.
+Each processing item is also an ordinary resume job: `resume_job_id` can be followed live with `GET /api/profile/resume-jobs/{resume_job_id}/events`. Once its job has started, an item also has that job's `outcome` (`{code, message}`, e.g. `SAVED`, `SAVE_FAILED`; see the resume-jobs tables above); `skipped` items and resumes that couldn't be fetched have `outcome: null`.
 
 Batches are kept in memory for 24 hours after they end. They are lost if the server restarts; just send the request again, because profiles already saved are skipped.
 

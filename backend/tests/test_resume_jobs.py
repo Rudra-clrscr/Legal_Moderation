@@ -16,6 +16,7 @@ from tests.test_profile_extraction import RESUME_PAGES, SAMPLE_LLM_JSON, Unavail
 
 REPLY = json.dumps(SAMPLE_LLM_JSON, indent=2)
 UID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+EXTRACT_ONLY = {"save": "false"}  # no user_id: only extract (an upload with neither is rejected)
 
 
 class SlowLLM(StubLLM):
@@ -55,7 +56,7 @@ def test_job_returns_at_once_then_streams_partials_and_the_same_result(tmp_path,
     monkeypatch.setattr(profile_extractor, "_PARTIAL_INTERVAL_S", 0.0)
     container = build_test_container(tmp_path, llm=SlowLLM())
     with TestClient(create_app(container=container)) as client:
-        started = client.post("/api/profile/resume-jobs?layout=canonical", files=_resume())
+        started = client.post("/api/profile/resume-jobs?layout=canonical", files=_resume(), data=EXTRACT_ONLY)
         assert started.status_code == 202, started.text
         job = started.json()
         assert job["status"] in {"queued", "running"} and job["profile"] is None and len(job["job_id"]) == 32
@@ -101,9 +102,11 @@ def test_job_sends_the_result_before_saving_and_then_the_save(tmp_path):
 def test_job_upload_problems_are_plain_http_errors(tmp_path):
     container = build_test_container(tmp_path)
     with TestClient(create_app(container=container)) as client:
-        wrong = client.post("/api/profile/resume-jobs", files={"file": ("r.txt", b"just some text", "text/plain")})
+        wrong = client.post(
+            "/api/profile/resume-jobs", files={"file": ("r.txt", b"just some text", "text/plain")}, data=EXTRACT_ONLY
+        )
         assert wrong.status_code == 415
-        empty = client.post("/api/profile/resume-jobs", files={"file": ("r.pdf", b"", "application/pdf")})
+        empty = client.post("/api/profile/resume-jobs", files={"file": ("r.pdf", b"", "application/pdf")}, data=EXTRACT_ONLY)
         assert empty.status_code == 422
         no_uid = client.post("/api/profile/resume-jobs", files=_resume(), data={"save": "true"})
         assert no_uid.status_code == 422 and no_uid.json()["error"]["code"] == "USER_ID_REQUIRED"
@@ -114,14 +117,78 @@ def test_job_upload_problems_are_plain_http_errors(tmp_path):
     assert list(container.settings.tmp_dir.iterdir()) == []
 
 
+def test_upload_without_user_id_is_rejected_unless_it_only_extracts(tmp_path):
+    db_file = tmp_path / "bonc_staging.db"
+    container = build_test_container(tmp_path, llm=StubLLM(reply=REPLY))
+    container.settings.profile_db_url = f"sqlite:///{db_file.as_posix()}"
+    with TestClient(create_app(container=container)) as client:
+        # A page that forgets the job seeker's id hears about it instead of getting 202 and no save.
+        for data, why in (({}, "missing"), ({"user_id": "  "}, "blank"), ({"save": "true"}, "missing")):
+            missing = client.post("/api/profile/resume-jobs", files=_resume(), data=data)
+            assert missing.status_code == 422, data
+            err = missing.json()["error"]
+            assert err["code"] == "USER_ID_REQUIRED" and "save=false" in err["message"]
+            assert err["details"]["user_id"] == why and "user_id=" in err["details"]["how_to_fix"]
+        # save=false (only extract) still works without an id.
+        only = client.post("/api/profile/resume-jobs", files=_resume(), data=EXTRACT_ONLY).json()
+        assert only["save_requested"] is False and only["outcome"]["code"] == "EXTRACT_ONLY"
+        done = _wait_finished(client, only["job_id"])
+        assert done["status"] == "done" and done["outcome"]["code"] == "EXTRACT_ONLY"
+        assert "nothing was saved" in done["outcome"]["message"]
+        # With the id, the save happens as before, and the outcome names the user.
+        saved = client.post("/api/profile/resume-jobs", files=_resume(), data={"user_id": UID}).json()
+        assert saved["save_requested"] is True
+        assert saved["outcome"]["code"] == "WILL_SAVE" and UID in saved["outcome"]["message"]
+        done = _wait_finished(client, saved["job_id"])
+        assert done["sql"]["saved"] is True
+        assert done["outcome"] == {"code": "SAVED", "message": f"Profile saved to BONC user {UID}."}
+
+        # Turned off: a missing id only skips the save (the old behaviour), and the outcome says so.
+        container.settings.resume_jobs_require_user_id = False
+        lax = client.post("/api/profile/resume-jobs", files=_resume())
+        assert lax.status_code == 202 and lax.json()["save_requested"] is False
+        assert lax.json()["outcome"]["code"] == "NOT_SAVING_NO_USER_ID"
+        assert _wait_finished(client, lax.json()["job_id"])["outcome"]["code"] == "NOT_SAVED_NO_USER_ID"
+    assert list(container.settings.tmp_dir.iterdir()) == []
+
+
+def test_user_id_without_a_database_says_it_will_not_be_saved(tmp_path):
+    container = build_test_container(tmp_path, llm=StubLLM(reply=REPLY))
+    with TestClient(create_app(container=container)) as client:
+        job = client.post("/api/profile/resume-jobs", files=_resume(), data={"user_id": UID}).json()
+        assert job["outcome"]["code"] == "NOT_SAVING_NO_DATABASE"
+        assert _wait_finished(client, job["job_id"])["outcome"]["code"] == "NOT_SAVED_NO_DATABASE"
+
+
+def test_outcome_codes_for_failed_and_cancelled_jobs():
+    from app.services.resume_jobs import ResumeJob
+
+    err = {"code": "USER_NOT_FOUND", "message": "No BONC user with UserRowId 'x'.", "status": 404, "stage": "saving"}
+    save_failed = ResumeJob(id="a", file_name="r.pdf", owner=None, save_requested=True, save_mode="save", user_id=UID,
+                            status="failed", result={"basic_details": {}}, error=err)
+    assert save_failed.outcome["code"] == "SAVE_FAILED"
+    assert UID in save_failed.outcome["message"] and "(USER_NOT_FOUND)" in save_failed.outcome["message"]
+    read_failed = ResumeJob(id="b", file_name="r.pdf", owner=None, save_requested=True, save_mode="save", user_id=UID,
+                            status="failed", error={"code": "DOCUMENT_UNREADABLE", "message": "No text."})
+    assert read_failed.outcome["code"] == "JOB_FAILED" and "nothing was saved" in read_failed.outcome["message"]
+    unconfirmed = ResumeJob(id="c", file_name="r.pdf", owner=None, save_requested=True, save_mode="save", user_id=UID,
+                            status="done", result={}, sql={"saved": False})
+    assert unconfirmed.outcome["code"] == "NOT_SAVED"
+    cancelled = ResumeJob(id="d", file_name="r.pdf", owner=None, save_requested=True, save_mode="save", status="cancelled")
+    assert cancelled.outcome["code"] == "CANCELLED"
+    sandbox = ResumeJob(id="e", file_name="r.pdf", owner=None, save_requested=True, save_mode="sandbox", status="running")
+    assert sandbox.outcome["code"] == "WILL_SAVE_SANDBOX"
+
+
 def test_job_failure_is_reported_with_its_stage(tmp_path):
     container = build_test_container(tmp_path, llm=UnavailableLLM(reply="{}"))
     with TestClient(create_app(container=container)) as client:
-        job = client.post("/api/profile/resume-jobs", files=_resume()).json()
+        job = client.post("/api/profile/resume-jobs", files=_resume(), data=EXTRACT_ONLY).json()
         events = _sse_events(client.get(f"/api/profile/resume-jobs/{job['job_id']}/events").text)
         assert events[-1][0] == "error" and events[-1][1]["status"] == 503
         done = _wait_finished(client, job["job_id"])
         assert done["status"] == "failed" and done["error"]["code"] == "MODEL_UNAVAILABLE"
+        assert done["outcome"]["code"] == "JOB_FAILED" and "(MODEL_UNAVAILABLE)" in done["outcome"]["message"]
 
 
 def test_wrong_target_user_stops_the_extraction_early(tmp_path, monkeypatch):
@@ -149,8 +216,8 @@ def test_job_can_be_cancelled_and_jobs_run_one_at_a_time(tmp_path):
     llm = SlowLLM(delay=0.05)
     container = build_test_container(tmp_path, llm=llm)
     with TestClient(create_app(container=container)) as client:
-        first = client.post("/api/profile/resume-jobs", files=_resume()).json()
-        second = client.post("/api/profile/resume-jobs", files=_resume()).json()
+        first = client.post("/api/profile/resume-jobs", files=_resume(), data=EXTRACT_ONLY).json()
+        second = client.post("/api/profile/resume-jobs", files=_resume(), data=EXTRACT_ONLY).json()
         snap = client.get(f"/api/profile/resume-jobs/{second['job_id']}").json()
         assert snap["status"] == "queued" and snap["ahead"] == 1
 
@@ -180,7 +247,7 @@ def test_someone_elses_job_is_not_found(tmp_path):
         return await call_next(request)
 
     with TestClient(app) as client:
-        job = client.post("/api/profile/resume-jobs", files=_resume()).json()
+        job = client.post("/api/profile/resume-jobs", files=_resume(), data=EXTRACT_ONLY).json()
         assert client.get(f"/api/profile/resume-jobs/{job['job_id']}").status_code == 200
         who["id"] = "22222222-2222-2222-2222-222222222222"
         assert client.get(f"/api/profile/resume-jobs/{job['job_id']}").status_code == 404
