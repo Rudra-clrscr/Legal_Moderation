@@ -969,6 +969,10 @@
                   "file_name": "aarav_resume.pdf",
                   "status": "queued",
                   "stage": "queued",
+                  "outcome": {
+                    "code": "WILL_SAVE",
+                    "message": "Resume accepted. When it has been read, the profile is saved to BONC user 11111111-2222-3333-4444-555555555555."
+                  },
                   "ahead": 0,
                   "save_requested": true,
                   "created_at": 1796000000.0,
@@ -999,7 +1003,7 @@
             }
           },
           "422": {
-            "description": "Empty file, or `user_id` missing for `save=true` (`DOCUMENT_UNREADABLE`, `USER_ID_REQUIRED`).",
+            "description": "Empty file (`DOCUMENT_UNREADABLE`), or no `user_id` and no `save=false` (`USER_ID_REQUIRED`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -1059,6 +1063,10 @@
                   "file_name": "aarav_resume.pdf",
                   "status": "running",
                   "stage": "extracting",
+                  "outcome": {
+                    "code": "WILL_SAVE",
+                    "message": "Resume accepted. When it has been read, the profile is saved to BONC user 11111111-2222-3333-4444-555555555555."
+                  },
                   "ahead": 0,
                   "save_requested": true,
                   "created_at": 1796000000.0,
@@ -2370,7 +2378,7 @@
               }
             ],
             "title": "User Id",
-            "description": "BONC UserRowId (UUID) whose profile is written to SQL."
+            "description": "BONC UserRowId (UUID) of the job seeker whose profile is saved. **Required** unless `save=false` (`LEGAL_RESUME_JOBS_REQUIRE_USER_ID`, on by default): without it the upload gets `422 USER_ID_REQUIRED`."
           },
           "save": {
             "anyOf": [
@@ -2382,7 +2390,7 @@
               }
             ],
             "title": "Save",
-            "description": "Write the profile to the configured SQL database. Defaults to true when `user_id` is given and `LEGAL_PROFILE_DB_URL` is set."
+            "description": "Write the profile to the configured SQL database. Defaults to true when `user_id` is given and `LEGAL_PROFILE_DB_URL` is set. `false` = only extract (then `user_id` may be left out)."
           },
           "sandbox": {
             "type": "boolean",

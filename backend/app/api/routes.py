@@ -47,7 +47,7 @@ from app.services.profile_extractor import (
     build_profile_prompt,
     profile_output_schema,
 )
-from app.services.resume_jobs import ResumeJob, ResumeJobManager
+from app.services.resume_jobs import ResumeJob, ResumeJobManager, SaveMode
 from app.services.stored_resumes import MAX_BATCH_SIZE, BatchItem, ResumeBatchManager, StoredResumes
 from app.services.profile_fields import (
     FormLayout,
@@ -806,6 +806,10 @@ _JOB_SNAPSHOT_EXAMPLE = {
     "file_name": "aarav_resume.pdf",
     "status": "running",
     "stage": "extracting",
+    "outcome": {
+        "code": "WILL_SAVE",
+        "message": "Resume accepted. When it has been read, the profile is saved to BONC user 11111111-2222-3333-4444-555555555555.",
+    },
     "ahead": 0,
     "save_requested": True,
     "created_at": 1796000000.0,
@@ -839,7 +843,7 @@ _JOB_SNAPSHOT_EXAMPLE = {
         202: {"description": "Accepted: the job is queued or running.", "content": {"application/json": {"example": {**_JOB_SNAPSHOT_EXAMPLE, "status": "queued", "stage": "queued", "partial": False, "profile": None, "seconds": 0.0}}}},
         413: _err("Resume exceeds `max_resume_upload_mb` (`FILE_TOO_LARGE`)."),
         415: _err("Unsupported resume file type (`UNSUPPORTED_FILE_TYPE`)."),
-        422: _err("Empty file, or `user_id` missing for `save=true` (`DOCUMENT_UNREADABLE`, `USER_ID_REQUIRED`)."),
+        422: _err("Empty file (`DOCUMENT_UNREADABLE`), or no `user_id` and no `save=false` (`USER_ID_REQUIRED`)."),
         503: _err("Too many resumes waiting (`SERVER_BUSY`) or no database configured for `save=true` (`DB_NOT_CONFIGURED`)."),
     },
 )
@@ -850,10 +854,15 @@ async def start_resume_job(
         default=None,
         description="Optional registered primary phone number used to suppress duplicate alternate phone numbers.",
     ),
-    user_id: str | None = Form(default=None, description="BONC UserRowId (UUID) whose profile is written to SQL."),
+    user_id: str | None = Form(
+        default=None,
+        description="BONC UserRowId (UUID) of the job seeker whose profile is saved. **Required** unless `save=false` "
+        "(`LEGAL_RESUME_JOBS_REQUIRE_USER_ID`, on by default): without it the upload gets `422 USER_ID_REQUIRED`.",
+    ),
     save: bool | None = Form(
         default=None,
-        description="Write the profile to the configured SQL database. Defaults to true when `user_id` is given and `LEGAL_PROFILE_DB_URL` is set.",
+        description="Write the profile to the configured SQL database. Defaults to true when `user_id` is given and "
+        "`LEGAL_PROFILE_DB_URL` is set. `false` = only extract (then `user_id` may be left out).",
     ),
     sandbox: bool = Form(default=False, description="Write to the isolated local SQLite sandbox instead."),
     schema_id: str | None = Form(default=None, description="Target SQL schema ID (defaults to the active schema)."),
@@ -863,6 +872,20 @@ async def start_resume_job(
     layout: Layout = _LAYOUT_QUERY,
     c: Container = Depends(get_container),
 ) -> JSONResponse:
+    if c.settings.resume_jobs_require_user_id and not (user_id or "").strip() and save is not False and not sandbox:
+        # Without this a page that forgets the id gets 202, the job "succeeds", and nothing is saved.
+        raise SqlGatewayError(
+            "`user_id` is required: send the job seeker's BONC UserRowId so the profile is saved, "
+            "or `save=false` to only extract it.",
+            "USER_ID_REQUIRED",
+            422,
+            details={
+                "user_id": "blank" if user_id is not None else "missing",
+                "save": save,
+                "how_to_fix": "Add the form field user_id=<the job seeker's UserRowId> (multipart/form-data, exactly "
+                "this name), or save=false to only read the resume without saving.",
+            },
+        )
     effective_user_id, writer, do_save = _resume_save_plan(c, user_id, save, sandbox)
     sql_spec: SqlSchemaSpec | None = None
     if do_save or sandbox or include_sql_preview:
@@ -892,8 +915,23 @@ async def start_resume_job(
         owner=_actor(request),
         save_requested=do_save or sandbox,
         cleanup=lambda: _remove_upload(tmp_path),
+        save_mode=_save_mode(do_save, sandbox, save, effective_user_id),
+        user_id=effective_user_id,
     )
     return JSONResponse(jobs.snapshot(job), status_code=202)
+
+
+def _save_mode(do_save: bool, sandbox: bool, save: bool | None, user_id: str | None) -> SaveMode:
+    """What an accepted upload does with the profile (the job's ``outcome.code``)."""
+    if sandbox:
+        return "sandbox"
+    if do_save:
+        return "save"
+    if save is False:
+        return "extract"
+    # Not saved without having asked for that: only when LEGAL_RESUME_JOBS_REQUIRE_USER_ID is off,
+    # or a user_id came but there is no database.
+    return "no_database" if user_id else "no_user_id"
 
 
 @dataclass(frozen=True)
@@ -991,7 +1029,7 @@ def _resume_job_work(
         t_read, t_model = stage_at.get("reading", t_ext), stage_at.get("extracting", t_done)
         logger.info(
             "resume_job %s completed in %.2fs (queued=%.2fs extract=%.2fs [warm=%.2fs read=%.2fs model=%.2fs] "
-            "sql=%.3fs save=%s)",
+            "sql=%.3fs save=%s mode=%s)",
             job.id,
             time.time() - job.created_at,
             (job.started_at or job.created_at) - job.created_at,
@@ -1001,6 +1039,7 @@ def _resume_job_work(
             t_done - t_model,
             sql_s,
             plan.do_save,
+            job.save_mode,
         )
 
     return work
@@ -1239,6 +1278,7 @@ async def process_stored_resumes(
             owner=owner,
             save_requested=body.save,
             cleanup=lambda: _remove_upload(path),
+            user_id=user_id,
         )
 
     batches = _resume_batches(c)

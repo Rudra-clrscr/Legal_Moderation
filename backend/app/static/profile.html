@@ -550,6 +550,30 @@
   .adm-tabs-row .adm-count { font-size: 12px; color: var(--sub); }
   .adm-tab-add { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
   .adm-tab-add .input { flex: 1 1 220px; max-width: 360px; }
+  /* Admin: process stored resumes */
+  .sr-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 14px 16px; margin-top: 4px; }
+  .sr-form .field-col { display: grid; gap: 12px; align-content: start; }
+  .sr-form label.sr-label { display: block; font-size: 12.5px; font-weight: 600; color: var(--ink-2, var(--ink)); margin-bottom: 5px; }
+  .sr-form textarea.input { min-height: 104px; resize: vertical; }
+  .sr-opts { display: flex; gap: 6px 18px; flex-wrap: wrap; align-items: center; margin-top: 2px; }
+  .sr-opts .replace-opt { margin-top: 0; }
+  .sr-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .sr-bar .hint { margin: 0; }
+  .sr-result { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
+  .sr-counts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 8px 0 10px; }
+  .sr-table-wrap { overflow-x: auto; }
+  .sr-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .sr-table th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--sub); padding: 6px 8px; white-space: nowrap; }
+  .sr-table td { padding: 8px; border-top: 1px solid var(--line); vertical-align: top; }
+  .sr-table td .sub { color: var(--sub); font-size: 12px; margin-top: 2px; overflow-wrap: anywhere; }
+  .sr-table .adm-pre { max-height: 300px; }
+  .sr-st { font-size: 10.5px; font-weight: 600; line-height: 18px; padding: 0 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); white-space: nowrap; display: inline-block; }
+  .sr-st.done { background: #f0fdf4; border-color: #bbf7d0; color: var(--success); }
+  .sr-st.failed { background: var(--danger-soft); border-color: #fecaca; color: var(--danger); }
+  .sr-st.processing, .sr-st.fetching, .sr-st.running { background: var(--brand-soft); border-color: var(--brand-border); color: var(--brand); }
+  .sr-st.skipped, .sr-st.cancelled { background: #fffbeb; border-color: #fde68a; color: var(--warn); }
+  .sr-err { color: var(--danger); }
+  @media (max-width: 720px) { .sr-form { grid-template-columns: minmax(0, 1fr); } }
   @media (max-width: 820px) {
     .adm-cols { display: none; }
     .adm-row { grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1fr); }
@@ -703,7 +727,7 @@
     <div role="tabpanel" id="panel-career" aria-labelledby="tab-career" hidden></div>
   </form>
   <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden></div>
-  <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden></div>
+  <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden><div id="adm-stored"></div><div id="adm-main"></div></div>
 </main>
 
 <div class="actions">
@@ -2874,8 +2898,8 @@ function resumeForm(file) {
   const targetUid = (els.userId?.value || CONFIG.userId || '').trim();
   const wantsDbWrite = els.saveDirectDb ? els.saveDirectDb.checked : (CONFIG.saveToDb === true);
   if (targetUid) fd.append('user_id', targetUid);
-  if (wantsDbWrite) fd.append('save', 'true');
-  else if (dbConfigured || CONFIG.saveToDb === false) fd.append('save', 'false');
+  // Always say whether to save: the server rejects an upload with neither user_id nor save=false.
+  fd.append('save', wantsDbWrite ? 'true' : 'false');
   return fd;
 }
 
@@ -3251,7 +3275,7 @@ async function admFetch(url, opts = {}) {
   return body;
 }
 
-function openAdmin() { if (!adm.cfg && !adm.busy) admLoad(); else renderAdmin(); }
+function openAdmin() { srOpen(); if (!adm.cfg && !adm.busy) admLoad(); else renderAdmin(); }
 async function admLoad() {
   adm.busy = true; adm.error = null; renderAdmin();
   try {
@@ -3499,8 +3523,9 @@ function admTestCard() {
   </section>`;
 }
 function renderAdmin() {
-  const el = document.getElementById('panel-admin');
-  if (!el || el.hidden) return;
+  const panel = document.getElementById('panel-admin');
+  if (!panel || panel.hidden) return;
+  const el = document.getElementById('adm-main'); // #adm-stored (stored resumes) renders on its own
   if (!adm.cfg) {
     el.innerHTML = `<section class="card section"><p class="adm-note">${esc(adm.error || 'Loading the field layout…')}</p>
       ${adm.error ? '<button type="button" class="btn btn-outline btn-sm" data-adm="reload" style="margin-top:10px">Try again</button>' : ''}</section>`;
@@ -3592,6 +3617,220 @@ async function admRunTest() {
   adm.test.running = false;
   renderAdmin();
 }
+
+/* ---------- Process stored resumes (backend team) ----------
+   POST /api/profile/stored-resumes/process, then poll GET …/batches/{id}; DELETE cancels.
+   Renders into #adm-stored, apart from the field layout, so polling never resets what is typed. */
+const STORED = {
+  processUrl: '/api/profile/stored-resumes/process',
+  batchUrl: id => '/api/profile/stored-resumes/batches/' + encodeURIComponent(id),
+  pollMs: 3000,
+  maxIds: 500,
+};
+const SR_KEY = 'svm_stored_batch';
+const SR_UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+const SR_ITEM_TEXT = { queued: 'Waiting', fetching: 'Reading file', processing: 'Processing', done: 'Done', failed: 'Failed', skipped: 'Skipped', cancelled: 'Cancelled' };
+const sr = { batch: null, error: null, busy: false, timer: null, open: new Set() };
+
+function srOpen() {
+  const el = document.getElementById('adm-stored');
+  if (!el) return;
+  if (!el.dataset.ready) {
+    el.dataset.ready = '1';
+    el.innerHTML = `<section class="card section">
+      ${sectionHead('Process stored resumes', 'For the backend team. Runs resume autofill on the resumes job seekers uploaded on the BONC profile page (CandidateResumes), one at a time, oldest upload first, and saves each profile to that job seeker\'s profile tables.')}
+      <div class="sr-form">
+        <div>
+          <label class="sr-label" for="sr-ids">Job seekers (UserId)</label>
+          <textarea class="input adm-mono" id="sr-ids" spellcheck="false" placeholder="One UserId per line, or separated by commas.&#10;Leave empty to take every stored resume."></textarea>
+          <div class="hint" id="sr-ids-hint">Empty = every stored resume (up to the limit).</div>
+        </div>
+        <div class="field-col">
+          <div><label class="sr-label" for="sr-after">Uploaded on or after <span class="hint">(optional)</span></label>
+            <input type="datetime-local" class="input" id="sr-after"></div>
+          <div><label class="sr-label" for="sr-limit">At most</label>
+            <input type="number" class="input" id="sr-limit" min="1" max="${STORED.maxIds}" step="1" value="100"></div>
+        </div>
+      </div>
+      <div class="sr-opts">
+        <label class="replace-opt"><input type="checkbox" id="sr-save" checked> Save to the BONC database</label>
+        <label class="replace-opt" title="A save replaces the job seeker's education and experience rows"><input type="checkbox" id="sr-overwrite"> Also redo profiles saved after their resume was uploaded</label>
+      </div>
+      <div class="sr-bar">
+        <button type="button" class="btn btn-primary btn-sm" data-sr="start">Process resumes</button>
+        <span class="hint" id="sr-note">Profiles saved after their resume was uploaded (already autofilled, or edited by the job seeker) are skipped unless you tick the second box.</span>
+      </div>
+      <div id="sr-result"></div>
+    </section>`;
+    srRestore();
+  }
+  srRender();
+}
+
+function srParseIds(text) {
+  const parts = String(text || '').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean);
+  const bad = parts.filter(p => !SR_UUID.test(p));
+  return { ids: [...new Set(parts.map(p => p.toLowerCase()))], bad };
+}
+
+async function srStart() {
+  if (sr.busy || sr.batch?.status === 'running') return;
+  const { ids, bad } = srParseIds(document.getElementById('sr-ids').value);
+  if (bad.length) { toast(`Not a UserId: ${bad.slice(0, 3).join(', ')}${bad.length > 3 ? ` and ${bad.length - 3} more` : ''}`, true); return; }
+  if (ids.length > STORED.maxIds) { toast(`At most ${STORED.maxIds} UserIds at a time.`, true); return; }
+  const limit = Math.min(STORED.maxIds, Math.max(1, parseInt(document.getElementById('sr-limit').value, 10) || 100));
+  const after = document.getElementById('sr-after').value;
+  const save = document.getElementById('sr-save').checked;
+  const overwrite = document.getElementById('sr-overwrite').checked;
+  const who = ids.length ? `${ids.length} job seeker${ids.length === 1 ? '' : 's'}` : `every stored resume (up to ${limit})`;
+  if (save && overwrite && !confirm(`Process ${who} and save, replacing profiles that were already saved?\n\nTheir education and experience rows are replaced with what the AI reads from the resume, even if the job seeker edited them.`)) return;
+  if (save && !ids.length && !overwrite && !confirm(`Process ${who} and save the profiles to the BONC database?`)) return;
+  const body = { limit, save, overwrite };
+  if (ids.length) body.user_ids = ids;
+  if (after) body.uploaded_after = after;
+  sr.busy = true; sr.error = null; sr.open.clear(); srRender();
+  try {
+    sr.batch = await admFetch(STORED.processUrl, { method: 'POST', body: JSON.stringify(body) });
+    srRemember();
+    if (!sr.batch.total) toast('No stored resumes match.');
+    else if (sr.batch.status === 'running') toast(`Started: ${sr.batch.total - sr.batch.counts.skipped} to process, ${sr.batch.counts.skipped} skipped.`);
+  } catch (e) {
+    sr.error = e.status === 404 && !e.body?.error ? 'This server has no stored-resumes endpoint yet. Deploy the latest version.' : e.message;
+  } finally {
+    sr.busy = false; srRender(); srSchedule();
+  }
+}
+
+async function srPoll() {
+  sr.timer = null;
+  const b = sr.batch;
+  if (!b) return;
+  const done = b.status !== 'running';
+  try {
+    sr.batch = await admFetch(STORED.batchUrl(b.batch_id) + `?include_profiles=${done}`);
+    sr.batch._profiles = done;
+    sr.error = null;
+    if (done) srForget(); else srRemember();
+  } catch (e) {
+    if (e.status === 404) { sr.batch = null; srForget(); sr.error = 'The batch is gone (the server restarted, or it ended more than 24 hours ago).'; }
+    else sr.error = `Could not refresh: ${e.message}`;
+  }
+  srRender(); srSchedule();
+}
+function srSchedule() {
+  clearTimeout(sr.timer); sr.timer = null;
+  const b = sr.batch;
+  if (!b) return;
+  if (b.status === 'running') sr.timer = setTimeout(srPoll, STORED.pollMs);
+  else if (!b._profiles && b.total) sr.timer = setTimeout(srPoll, 0); // one last read, with the profiles
+}
+
+async function srCancel() {
+  const b = sr.batch;
+  if (!b || b.status !== 'running') return;
+  if (!confirm('Stop this batch? Resumes already done stay saved; the one being processed and those waiting are cancelled.')) return;
+  try { await admFetch(STORED.batchUrl(b.batch_id), { method: 'DELETE' }); toast('Batch cancelled.'); }
+  catch (e) { toast(`Could not cancel: ${e.message}`, true); }
+  srPoll();
+}
+
+function srRemember() { try { sessionStorage.setItem(SR_KEY, sr.batch.batch_id); } catch { /* private mode */ } }
+function srForget() { try { sessionStorage.removeItem(SR_KEY); } catch { /* ignore */ } }
+function srRestore() {
+  let id = null;
+  try { id = sessionStorage.getItem(SR_KEY); } catch { /* ignore */ }
+  if (id && !sr.batch) { sr.batch = { batch_id: id, status: 'running', total: 0, counts: {}, items: [] }; srPoll(); }
+}
+
+function srWhen(v) {
+  if (!v) return '';
+  const d = new Date(v);
+  return isNaN(d) ? String(v) : d.toLocaleString();
+}
+function srResult(it, saveRequested) {
+  const lines = [];
+  if (it.item_status === 'done') {
+    if (it.sql?.saved) {
+      const tables = (it.sql.tables || []).map(t => `${t.table} (${t.rows_affected})`).join(', ');
+      lines.push(`<div><strong style="color:var(--success)">Saved</strong>${tables ? `<div class="sub">${esc(tables)}</div>` : ''}</div>`);
+    } else if (saveRequested) {
+      lines.push('<div class="sr-err">Profile read, but not saved.</div>');
+    } else {
+      lines.push('<div>Profile read (not saved).</div>');
+    }
+  }
+  if (it.error) lines.push(`<div class="sr-err">${esc(it.error.message || it.error.code || 'Failed')}${it.error.stage ? ` <span class="sub">(${esc(it.error.stage)})</span>` : ''}</div>`);
+  for (const w of [...(it.warnings || []), ...(it.sql?.warnings || [])]) lines.push(`<div class="sub">${esc(w)}</div>`);
+  if (it.profile) {
+    const open = sr.open.has(it.user_id);
+    lines.push(`<details data-sr-uid="${esc(it.user_id)}"${open ? ' open' : ''}><summary class="hint" style="cursor:pointer">Profile</summary><pre class="adm-pre">${esc(JSON.stringify(it.profile, null, 2))}</pre></details>`);
+  }
+  return lines.join('') || '<span class="sub">—</span>';
+}
+function srRender() {
+  const el = document.getElementById('sr-result');
+  if (!el) return;
+  const startBtn = document.querySelector('[data-sr="start"]');
+  const running = sr.batch?.status === 'running';
+  if (startBtn) { startBtn.disabled = sr.busy || running; startBtn.textContent = sr.busy ? 'Starting…' : running ? 'Batch running…' : 'Process resumes'; }
+  const b = sr.batch;
+  if (!b && !sr.error) { el.innerHTML = ''; return; }
+  const err = sr.error ? `<ul class="adm-problems"><li>${esc(sr.error)}</li></ul>` : '';
+  if (!b) { el.innerHTML = err; return; }
+  if (!b.items?.length && running) { el.innerHTML = `<div class="sr-result"><p class="adm-note">Loading the batch…</p>${err}</div>`; return; }
+  const c = b.counts || {};
+  const chips = ['done', 'processing', 'fetching', 'queued', 'skipped', 'failed', 'cancelled']
+    .filter(s => c[s]).map(s => `<span class="sr-st ${s}">${c[s]} ${esc(SR_ITEM_TEXT[s].toLowerCase())}</span>`).join('');
+  const rows = (b.items || []).map(it => {
+    const st = it.item_status;
+    const stage = st === 'processing' && it.stage ? (STAGE_TEXT[it.stage] || it.stage) : '';
+    return `<tr>
+      <td><div class="adm-mono">${esc(it.user_id)}</div><div class="sub">${esc(it.file_name || 'resume')}${it.size_bytes ? ` · ${Math.round(it.size_bytes / 1024)} KB` : ''}</div></td>
+      <td>${esc(srWhen(it.uploaded_at))}${it.profile_saved_at ? `<div class="sub">profile saved ${esc(srWhen(it.profile_saved_at))}</div>` : ''}</td>
+      <td><span class="sr-st ${st}">${esc(SR_ITEM_TEXT[st] || st)}</span>${stage ? `<div class="sub">${esc(stage)}</div>` : ''}${it.seconds != null ? `<div class="sub">${it.seconds}s</div>` : ''}</td>
+      <td>${srResult(it, b.save_requested)}</td>
+    </tr>`;
+  }).join('');
+  el.innerHTML = `<div class="sr-result">
+    <div class="sr-bar" style="margin-top:0">
+      <strong>Batch</strong> <span class="adm-mono hint" style="margin:0">${esc(b.batch_id)}</span>
+      <span class="sr-st ${esc(b.status)}">${esc(b.status)}</span>
+      <span class="hint" style="margin:0">${b.total} resume${b.total === 1 ? '' : 's'} · ${b.seconds ?? 0}s${b.save_requested ? ' · saving' : ' · not saving'}</span>
+      ${running ? '<button type="button" class="btn btn-outline btn-sm" data-sr="cancel" style="margin-left:auto">Cancel batch</button>'
+                : '<button type="button" class="btn btn-ghost btn-sm" data-sr="clear" style="margin-left:auto">Clear</button>'}
+    </div>
+    <div class="sr-counts">${chips || '<span class="hint" style="margin:0">No stored resumes matched.</span>'}</div>
+    ${err}
+    ${rows ? `<div class="sr-table-wrap"><table class="sr-table">
+      <thead><tr><th>Job seeker</th><th>Uploaded</th><th>Status</th><th>Result</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>` : ''}
+    ${running ? '<p class="adm-note">Updates every few seconds. You can leave this tab; the batch keeps running on the server.</p>' : ''}
+  </div>`;
+}
+
+(function initStored() {
+  const el = document.getElementById('adm-stored');
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-sr]');
+    if (!b || b.disabled) return;
+    const act = b.dataset.sr;
+    if (act === 'start') srStart();
+    else if (act === 'cancel') srCancel();
+    else if (act === 'clear') { clearTimeout(sr.timer); sr.batch = null; sr.error = null; sr.open.clear(); srForget(); srRender(); }
+  });
+  el.addEventListener('toggle', e => {
+    const uid = e.target.dataset?.srUid;
+    if (uid) e.target.open ? sr.open.add(uid) : sr.open.delete(uid);
+  }, true);
+  el.addEventListener('input', e => {
+    if (e.target.id !== 'sr-ids') return;
+    const { ids, bad } = srParseIds(e.target.value);
+    const hint = document.getElementById('sr-ids-hint');
+    e.target.classList.toggle('invalid', bad.length > 0);
+    hint.textContent = bad.length ? `Not a UserId: ${bad[0]}${bad.length > 1 ? ` (+${bad.length - 1} more)` : ''}`
+      : ids.length ? `${ids.length} job seeker${ids.length === 1 ? '' : 's'}.` : 'Empty = every stored resume (up to the limit).';
+  });
+})();
 
 /* ---------- Events ---------- */
 (function initAdmin() {

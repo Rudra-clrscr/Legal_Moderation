@@ -27,6 +27,34 @@ logger = logging.getLogger(__name__)
 JobStatus = Literal["queued", "running", "done", "failed", "cancelled"]
 _FINISHED = frozenset({"done", "failed", "cancelled"})
 
+# What the upload asked for with the profile, decided when it is accepted.
+SaveMode = Literal["save", "sandbox", "extract", "no_user_id", "no_database"]
+
+# outcome.code while the job is queued/running, and once it is done (see ``outcome``).
+_PENDING: dict[str, tuple[str, str]] = {
+    "save": ("WILL_SAVE", "Resume accepted. When it has been read, the profile is saved to BONC user {uid}."),
+    "sandbox": ("WILL_SAVE_SANDBOX", "Resume accepted. The profile is saved to the test sandbox, not the BONC database."),
+    "extract": ("EXTRACT_ONLY", "Resume accepted with save=false: the profile is read and returned, not saved."),
+    "no_user_id": (
+        "NOT_SAVING_NO_USER_ID",
+        "Resume accepted without user_id, so the profile will not be saved. Send user_id to save it.",
+    ),
+    "no_database": (
+        "NOT_SAVING_NO_DATABASE",
+        "user_id was sent, but this server has no BONC database configured, so the profile will not be saved.",
+    ),
+}
+_DONE: dict[str, tuple[str, str]] = {
+    "save": ("SAVED", "Profile saved to BONC user {uid}."),
+    "sandbox": ("SAVED_SANDBOX", "Profile saved to the test sandbox (not the BONC database)."),
+    "extract": ("EXTRACT_ONLY", "Profile read and returned (save=false); nothing was saved."),
+    "no_user_id": ("NOT_SAVED_NO_USER_ID", "Profile read and returned, but not saved: no user_id was sent."),
+    "no_database": (
+        "NOT_SAVED_NO_DATABASE",
+        "Profile read and returned, but not saved: this server has no BONC database configured.",
+    ),
+}
+
 
 class ResumeJobNotFoundError(LegalBotError):
     code = "JOB_NOT_FOUND"
@@ -55,10 +83,37 @@ class ResumeJob:
     sql: dict[str, Any] | None = None  # the save (or sandbox / preview) outcome
     error: dict[str, Any] | None = None  # {"code", "message", "status", "stage"}
     version: int = 0
+    save_mode: SaveMode = "extract"
+    user_id: str | None = None  # the BONC user the profile is saved to (save_mode "save")
 
     @property
     def finished(self) -> bool:
         return self.status in _FINISHED
+
+    @property
+    def outcome(self) -> dict[str, str]:
+        """One stable ``code`` (for code) and a plain ``message`` (for people) saying what happened
+        to the profile: planned while the job runs, the final result once it ends."""
+        uid = self.user_id or "?"
+        sql = self.sql or {}
+        if self.status in {"queued", "running"}:
+            code, msg = _PENDING[self.save_mode]
+        elif self.status == "done":
+            code, msg = _DONE[self.save_mode]
+            if self.save_mode in {"save", "sandbox"} and not sql.get("saved"):
+                code, msg = "NOT_SAVED", "Profile read and returned, but the database did not confirm the save."
+        elif self.status == "cancelled":
+            code, msg = "CANCELLED", "The upload was cancelled before it finished; nothing was saved."
+        elif self.result is not None and self.save_mode in {"save", "sandbox"}:
+            err = self.error or {}
+            code = "SAVE_FAILED"
+            where = "BONC user {uid}" if self.save_mode == "save" else "the test sandbox"
+            msg = f"The profile was read, but saving it to {where} failed: {err.get('message', 'unknown error')} ({err.get('code', 'ERROR')})."
+        else:
+            err = self.error or {}
+            code = "JOB_FAILED"
+            msg = f"The resume could not be processed, so nothing was saved: {err.get('message', 'unknown error')} ({err.get('code', 'ERROR')})."
+        return {"code": code, "message": msg.replace("{uid}", uid)}
 
 
 WorkFn = Callable[[ResumeJob], Awaitable[None]]
@@ -117,8 +172,11 @@ class ResumeJobManager:
         owner: str | None,
         save_requested: bool,
         cleanup: Callable[[], None] | None = None,
+        save_mode: SaveMode | None = None,
+        user_id: str | None = None,
     ) -> ResumeJob:
-        """Queue ``work(job)``. ``cleanup`` runs when the job ends however it ends (e.g. deletes the upload)."""
+        """Queue ``work(job)``. ``cleanup`` runs when the job ends however it ends (e.g. deletes the upload).
+        ``save_mode`` (default: from ``save_requested``) and ``user_id`` only shape ``outcome``."""
         self._purge()
         if self.pending_count() >= self.max_pending:
             if cleanup:
@@ -126,7 +184,14 @@ class ResumeJobManager:
             raise ResumeJobQueueFullError(
                 f"{self.max_pending} resumes are already waiting. Please try again in a few minutes."
             )
-        job = ResumeJob(id=uuid.uuid4().hex, file_name=file_name, owner=owner, save_requested=save_requested)
+        job = ResumeJob(
+            id=uuid.uuid4().hex,
+            file_name=file_name,
+            owner=owner,
+            save_requested=save_requested,
+            save_mode=save_mode or ("save" if save_requested else "extract"),
+            user_id=user_id,
+        )
         self._jobs[job.id] = job
         task = asyncio.get_running_loop().create_task(self._run(job, work, cleanup))
         self._tasks[job.id] = task
@@ -216,6 +281,7 @@ class ResumeJobManager:
             "file_name": job.file_name,
             "status": job.status,
             "stage": job.stage,
+            "outcome": job.outcome,  # {code, message}: what happens / happened to the profile
             "ahead": self.ahead_of(job),
             "save_requested": job.save_requested,
             "created_at": job.created_at,

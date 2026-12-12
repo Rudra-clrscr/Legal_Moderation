@@ -314,6 +314,7 @@ class ResumeBatchManager:
             "item_status": item.status,
             "resume_job_id": job.id if job else None,  # follow it with /api/profile/resume-jobs/{id}/events
             "stage": job.stage if job and item.status == "processing" else None,
+            "outcome": job.outcome if job else None,  # the resume job's {code, message} (see resume-jobs)
             "seconds": round(end - item.started_at, 2) if item.started_at else None,
             "sql": item.sql,
             "error": item.error,

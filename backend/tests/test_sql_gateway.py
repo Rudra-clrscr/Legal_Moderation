@@ -519,7 +519,7 @@ def test_profile_html_wires_upload_button_for_direct_db_write():
     assert 'id="saveDirectDb"' in html
     assert 'id="afUserId"' in html
     assert "extractUrl: '/api/profile/extract-resume?layout=canonical'" in html
-    assert "if (wantsDbWrite) fd.append('save', 'true');" in html
+    assert "fd.append('save', wantsDbWrite ? 'true' : 'false');" in html
 
 
 def test_mssql_write_caches_tables_and_uses_atomic_upserts(tmp_path, monkeypatch):
