@@ -38,6 +38,47 @@ Every endpoint of the profile feature (resume autofill) on one page: who uses it
 
 **Accepted files.** PDF, Word (`.doc`, `.docx`), or a photo or scan (PNG, JPEG, TIFF, WEBP, BMP), up to 10 MB.
 
+### Calling from a browser (CORS)
+
+A web page can call this API only if its address (its *origin*, e.g. `https://www.boncnetwork.com`) is listed in `LEGAL_CORS_ORIGINS` on the API server. Calls from servers, such as the .NET backend or `curl`, don't need it.
+
+When the page's origin isn't listed, the browser blocks the answer. The page's JavaScript can't read why: it only gets `TypeError: Failed to fetch`. The reason shows up in four places:
+
+| Where | What you see |
+|---|---|
+| The page's code | Call `GET /api/cors-check` (any page may read it, no token): `allowed`, `code`, `message`, `how_to_fix` |
+| DevTools > Network > the `OPTIONS` request > Response | `{"error": {"code": "CORS_ORIGIN_NOT_ALLOWED", "message": "...", "details": {"origin": "...", "how_to_fix": "..."}}}` |
+| DevTools > Network > the call > Response headers | `X-CORS-Error: CORS_ORIGIN_NOT_ALLOWED` |
+| The server log | `WARNING app.cors: CORS CORS_ORIGIN_NOT_ALLOWED origin=https://... POST /svm/api/profile/resume-jobs (...)`, once per origin every 10 minutes |
+
+| `code` | Meaning | Who fixes it |
+|---|---|---|
+| `CORS_OK` | This page may call the API (only from `/api/cors-check`). | — |
+| `CORS_ORIGIN_NOT_ALLOWED` | The page's origin isn't in `LEGAL_CORS_ORIGINS`. It must match exactly: `https` vs `http`, `www` vs no `www`, and the port all count. `Origin: null` means the page was opened from a file. | Server: add the origin and restart the app |
+| `CORS_NOT_CONFIGURED` | `LEGAL_CORS_ORIGINS` is empty, so no web page may call the API. | Server: set it |
+| `CORS_HEADER_NOT_ALLOWED` | The page sends a header the API doesn't accept from browsers (`details.headers` names it). Allowed: `Authorization`, `Content-Type`, `Accept`, `Accept-Language`, `Content-Language`. | Frontend: stop sending it |
+| `CORS_METHOD_NOT_ALLOWED` | A method other than GET, POST, PUT, PATCH, DELETE or OPTIONS. | Frontend |
+| `NO_ORIGIN` | `/api/cors-check` was called without an `Origin` header (curl, a server), so CORS doesn't apply. | — |
+
+> **Watch out:** a plain upload (`multipart/form-data`, no `Authorization` header) from a page whose origin isn't listed **still runs on the server**. The resume is processed and the profile saved (`202` in the server log), but the page can't read the `job_id`. Check `/api/cors-check` before you trust the save.
+
+In the frontend, when a call fails with `TypeError`, ask why:
+
+```js
+async function corsReason(api) {             // api = 'https://boncaistageapi.boncnetwork.com/svm'
+  try {
+    const r = await fetch(api + '/api/cors-check?method=POST&headers=authorization');
+    return await r.json();                    // {allowed, code, message, how_to_fix}
+  } catch { return {code: 'API_UNREACHABLE', message: 'The API could not be reached at all (network, DNS or server down).'}; }
+}
+```
+
+From a terminal, test an origin without a browser:
+
+```bash
+curl -s -H "Origin: https://www.boncnetwork.com" https://boncaistageapi.boncnetwork.com/svm/api/cors-check
+```
+
 ---
 
 ## For the profile page: one resume

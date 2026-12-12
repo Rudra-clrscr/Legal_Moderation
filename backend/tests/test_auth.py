@@ -231,6 +231,78 @@ def test_cors_lets_listed_frontends_call_the_api(env):  # noqa: F811
         assert client.get("/api/documents", headers={"Origin": "https://admin.example.com"}).status_code == 401
 
 
+def _preflight(client, origin, method="POST", headers="authorization"):
+    return client.options("/api/profile/resume-jobs", headers={
+        "Origin": origin, "Access-Control-Request-Method": method, "Access-Control-Request-Headers": headers})
+
+
+def test_cors_refusals_say_why(env, caplog):  # noqa: F811
+    _, container = env
+    container.settings.serve_ui = False
+    container.settings.cors_origins = "https://admin.example.com"
+    with TestClient(create_app(container=container, admin_verifier=FakeVerifier())) as client:
+        # an origin that is not listed: JSON error with a code, not a bare "Disallowed CORS origin"
+        with caplog.at_level("WARNING", logger="app.cors"):
+            r = _preflight(client, "https://www.example.com")
+            _preflight(client, "https://www.example.com")              # same origin again: logged once
+        assert r.status_code == 400 and "access-control-allow-origin" not in r.headers
+        err = r.json()["error"]
+        assert err["code"] == "CORS_ORIGIN_NOT_ALLOWED" and "https://www.example.com" in err["message"]
+        assert err["details"]["origin"] == "https://www.example.com"
+        assert "LEGAL_CORS_ORIGINS" in err["details"]["how_to_fix"]
+        logged = [m for m in caplog.messages if "CORS_ORIGIN_NOT_ALLOWED" in m]
+        assert len(logged) == 1 and "origin=https://www.example.com" in logged[0] and "preflight" in logged[0]
+
+        # a listed origin sending a header the API does not take
+        r = _preflight(client, "https://admin.example.com", headers="authorization, x-client-version")
+        assert r.status_code == 400 and r.json()["error"]["code"] == "CORS_HEADER_NOT_ALLOWED"
+        assert r.json()["error"]["details"]["headers"] == ["x-client-version"]
+        assert _preflight(client, "https://admin.example.com", method="TRACE").json()["error"]["code"] == "CORS_METHOD_NOT_ALLOWED"
+        assert _preflight(client, "null").json()["error"]["code"] == "CORS_ORIGIN_NOT_ALLOWED"
+        ok = _preflight(client, "https://admin.example.com", headers="authorization, content-type, accept")
+        assert ok.status_code == 200 and ok.headers["access-control-allow-origin"] == "https://admin.example.com"
+
+        # a plain call (no preflight) from an unlisted origin still runs, but is marked and logged
+        with caplog.at_level("WARNING", logger="app.cors"):
+            r = client.get("/api/health", headers={"Origin": "https://other.example.com"})
+        assert r.status_code == 200 and r.headers["x-cors-error"] == "CORS_ORIGIN_NOT_ALLOWED"
+        assert "access-control-allow-origin" not in r.headers
+        assert any("origin=https://other.example.com" in m and "hides the answer" in m for m in caplog.messages)
+        # the same site, servers (no Origin) and listed origins are not marked
+        assert "x-cors-error" not in client.get("/api/health", headers={"Origin": "http://testserver"}).headers
+        assert "x-cors-error" not in client.get("/api/health").headers
+        assert "x-cors-error" not in client.get("/api/health", headers={"Origin": "https://admin.example.com"}).headers
+
+
+def test_cors_check_answers_any_page(env):  # noqa: F811
+    _, container = env
+    container.settings.serve_ui = False
+    container.settings.cors_origins = "https://admin.example.com"
+    with TestClient(create_app(container=container, admin_verifier=FakeVerifier())) as client:
+        r = client.get("/api/cors-check", headers={"Origin": "https://www.example.com"})   # no token needed
+        assert r.status_code == 200 and r.headers["access-control-allow-origin"] == "*"   # readable by the page
+        body = r.json()
+        assert body["allowed"] is False and body["code"] == "CORS_ORIGIN_NOT_ALLOWED"
+        assert body["origin"] == "https://www.example.com" and "LEGAL_CORS_ORIGINS" in body["how_to_fix"]
+        good = client.get("/api/cors-check?method=POST&headers=authorization", headers={"Origin": "https://admin.example.com"}).json()
+        assert good["allowed"] is True and good["code"] == "CORS_OK"
+        bad = client.get("/api/cors-check?headers=x-trace-id", headers={"Origin": "https://admin.example.com"}).json()
+        assert bad["allowed"] is False and bad["code"] == "CORS_HEADER_NOT_ALLOWED"
+        assert client.get("/api/cors-check").json()["code"] == "NO_ORIGIN"
+        pre = client.options("/api/cors-check", headers={"Origin": "https://www.example.com", "Access-Control-Request-Method": "GET"})
+        assert pre.status_code == 200 and pre.headers["access-control-allow-origin"] == "*"
+
+
+def test_cors_not_configured_says_so(env):  # noqa: F811
+    _, container = env
+    container.settings.serve_ui = False
+    container.settings.cors_origins = ""
+    with TestClient(create_app(container=container, admin_verifier=FakeVerifier())) as client:
+        r = _preflight(client, "https://www.example.com")
+        assert r.status_code == 400 and r.json()["error"]["code"] == "CORS_NOT_CONFIGURED"
+        assert client.get("/api/cors-check", headers={"Origin": "https://www.example.com"}).json()["code"] == "CORS_NOT_CONFIGURED"
+
+
 # --- Served under a path of a shared domain (deploy URL_PREFIX -> uvicorn --root-path), e.g. /svm ---
 
 def test_api_under_a_path_prefix(env):  # noqa: F811
@@ -248,6 +320,7 @@ def test_api_under_a_path_prefix(env):  # noqa: F811
 
     with TestClient(uvicorn_root_path) as client:
         assert client.get("/api/health").status_code == 200                       # still public
+        assert client.get("/api/cors-check").json()["code"] == "NO_ORIGIN"     # /svm/api/cors-check
         assert client.get("/api/documents").status_code == 401
         assert client.get("/api/documents", headers=bearer("admin-token")).status_code == 200
         docs = client.get("/docs")

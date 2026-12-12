@@ -79,7 +79,7 @@ Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`, and 
 
 **In Swagger:** click **Authorize**, paste the `AuthToken` (without the word `Bearer`), then use **Try it out**.
 
-**From a browser:** the BONC admin sites can call the API directly. CORS allows `https://admin.boncnetwork.com`, `https://stageadmin.boncnetwork.com` and `http://localhost:5173`, with the `Authorization` and `Content-Type` headers and no cookies. Calls from servers (e.g. the .NET backend) don't need CORS.
+**From a browser:** the BONC admin sites can call the API directly. CORS allows `https://admin.boncnetwork.com`, `https://stageadmin.boncnetwork.com` and `http://localhost:5173`, with the `Authorization` and `Content-Type` headers and no cookies. Calls from servers (e.g. the .NET backend) don't need CORS. When a browser blocks a call, `GET /api/cors-check` (readable from any page, no token) says why, with a code such as `CORS_ORIGIN_NOT_ALLOWED`. See [Calling from a browser (CORS)](profile-endpoints.md#calling-from-a-browser-cors).
 
 ## Errors
 

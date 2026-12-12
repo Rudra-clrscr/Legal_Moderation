@@ -16,6 +16,7 @@ from app.api.routes import router
 from app.auth import AdminVerifier, build_admin_verifier, require_admin
 from app.config import Settings, get_settings
 from app.container import Container, build_container
+from app.cors import CORS_ALLOW_HEADERS, CORS_ALLOW_METHODS, CorsDiagnostics
 from app.errors import LegalBotError
 
 logger = logging.getLogger(__name__)
@@ -151,11 +152,14 @@ def create_app(
         app.add_middleware(
             CORSMiddleware,
             allow_origins=s.cors_origin_list,
-            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-            allow_headers=["Authorization", "Content-Type"],
+            allow_methods=CORS_ALLOW_METHODS,
+            allow_headers=CORS_ALLOW_HEADERS,
             allow_credentials=False,
             max_age=600,
         )
+    # Added last, so it runs first: refused CORS calls get a code + message (JSON / X-CORS-Error / log),
+    # and GET /api/cors-check tells any page whether it may call the API (app/cors.py).
+    app.add_middleware(CorsDiagnostics, settings=s)
 
     # Every /api route except /api/health needs a BONC admin token when sign-in is on (app/auth.py).
     app.include_router(router, prefix="/api", dependencies=[Depends(require_admin)])
