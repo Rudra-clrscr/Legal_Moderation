@@ -90,6 +90,7 @@ Run these from `/opt/bonc-legal`:
 |---|---|
 | Update to the latest `main` | `sudo bash deploy/update.sh` |
 | Follow the app logs | `sudo docker compose -f deploy/docker-compose.yml logs -f app` |
+| Is the resume API being called? Uploads, finished/failed jobs, saves, CORS blocks | `sudo bash deploy/api-hits.sh` (last 24h; or `2h`, `30m`, `2026-12-12`, `all`). Logs only go back to the last deploy/restart |
 | Restart | `sudo docker compose -f deploy/docker-compose.yml restart app` |
 | Status | `sudo docker compose -f deploy/docker-compose.yml ps` |
 | Stop everything | `sudo docker compose -f deploy/docker-compose.yml down` (keeps the data volumes) |
