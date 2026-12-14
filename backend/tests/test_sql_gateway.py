@@ -413,6 +413,9 @@ def test_mssql_write_sends_one_insert_per_table(tmp_path, monkeypatch):
     assert skills_sql.count("(%s") == 11 and len(skills_params) == 11 * n_cols
     names = [skills_params[i * n_cols + 3] for i in range(11)]  # Id, UserId, Kind, Name, ...
     assert names[:2] == ["Skill 0", "Skill 1"] and names[-1] == "Other 5"
+    # Kind as the BONC website writes it: it shows no skills whose Kind is "primary"/"secondary"
+    kinds = [skills_params[i * n_cols + 2] for i in range(11)]
+    assert kinds == ["Primary"] * 5 + ["Secondary"] * 6
 
 
 def test_mssql_write_stops_when_the_user_does_not_exist(tmp_path, monkeypatch):
