@@ -966,3 +966,61 @@ def test_written_end_date_replaces_a_present_the_model_made_up():
         ("Pinegrove Testing", None, True),  # really ongoing; the certificate's range is not its own
         ("Thornfield Data Crafts", "Jan 2026", False),
     ]
+
+
+# A 3-column capability table read one cell per line (an executive resume with no "Skills" heading).
+CAPABILITY_TEXT = """EXECUTIVE CAPABILITY MATRIX
+
+Functional Expertise Strategic & Technical Domains Technologies & Tools Governed
+\u2022 Program Management (PMO)
+\u2022 Operational Excellence
+\u2022 Shared Services / Captive Setup
+\u2022 Vendor Management & SLA/KPI
+Redesign
+\u2022 SAP S/4HANA, SAP R/3, Oracle GFS
+\u2022 Siebel CRM, Ariba
+\u2022 Target Operating Model (TOM)
+\u2022 Pre-Sales, Farming & GTM Strategy
+\u2022 Entity-Level Strategic Roadmaps
+\u2022 ISO Compliance (9001, ISMT, BCP)
+\u2022 Cost Rationalization & Chargebacks
+\u2022 RPA Platforms, Custom Financial APIs
+
+PROFESSIONAL EXPERIENCE
+"""
+
+
+def test_capability_table_skills_are_cleaned_and_topped_up():
+    p = ground_profile(
+        _profile(education_and_experience={
+            "skills": ["Program Management", "Operational Excellence", "Shared Services / Captive Setup",
+                       "Vendor Management & SLA/KPI", "Redesign", "SAP S/4HANA", "Oracle GFS",
+                       "Siebel CRM Ariba Target Operating Model Pre-S\u552e"],  # a run-on ending in a stray letter
+            "tools": ["SAP S/4HANA", "Oracle GFS", "Siebel CRM", "Ariba", "Target Operating Model (TOM)"],
+        }),
+        CAPABILITY_TEXT,
+    )
+    ee = p.education_and_experience
+    # the wrapped bullet is rejoined; software also under tools and the run-on are dropped ...
+    assert [s.name for s in ee.skills.primary] == [
+        "Program Management", "Operational Excellence", "Shared Services / Captive Setup",
+        "Vendor Management & SLA/KPI Redesign", "Pre-Sales"]
+    # ... and with only 4 left, the free slots are filled from the table, in its order: no "(PMO)" repeat,
+    # no software ("SAP R/3"), and a bulleted row is never a label for the next one (else "Target
+    # Operating Model" would send "Pre-Sales" to tools, as a label like "Operating systems" would)
+    assert [s.name for s in ee.skills.secondary] == [
+        "Farming & GTM Strategy", "Entity-Level Strategic Roadmaps", "Cost Rationalization & Chargebacks",
+        "RPA Platforms", "Custom Financial APIs"]
+    assert ee.tools == ["SAP S/4HANA", "Oracle GFS", "Siebel CRM", "Ariba", "Target Operating Model (TOM)"]
+
+
+def test_run_on_and_foreign_letter_items_are_dropped():
+    text = "SKILLS\nPython, Django, PostgreSQL, Docker, Kubernetes, Linux\nAWS Lambda serverless event driven data pipelines\n"
+    p = ground_profile(_profile(education_and_experience={"skills": [
+        "Python", "Python Django PostgreSQL Docker Kubernetes Linux", "Django\u00e9",
+        "AWS Lambda serverless event driven data pipelines"]}), text)
+    names = [s.name for s in p.education_and_experience.skills.primary]
+    # a list written as one item, and a letter the resume never uses, are gone; a long item the
+    # resume writes as one phrase stays
+    assert names[:2] == ["Python", "AWS Lambda serverless event driven data pipelines"]
+    assert not any("Kubernetes Linux" in n or "\u00e9" in n for n in names)

@@ -18,6 +18,7 @@ from app.profile_schemas import (
     AUTOFILL_MAX_SECONDARY_SKILLS,
     EXP_EMPLOYMENT_OPTIONS,
     KEY_OUTCOMES_MAX_CHARS,
+    MAX_PRIMARY_SKILLS,
     MAX_TARGET_ROLES,
     BONCProfileExtraction,
     EducationItem,
@@ -251,6 +252,25 @@ def _mentioned(name: str, squashed_text: str) -> bool:
     return bool(words) and sum(w in squashed_text for w in words) * 2 >= len(words)
 
 
+_RUN_ON_MIN_WORDS = 6
+
+
+def _listed(name: str, squashed_text: str, text_lower: str) -> bool:
+    """A skill or tool the resume really names. Besides ``_mentioned``: no letters the resume never
+    uses (a small model can end a list item in another script: "Pre-S售"), and no run-on item, where
+    the model wrote several neighbouring items as one ("TIBCO Spotfire Hyperion ITSoft Target
+    Operating Model"): enough of its words occur in the resume, but not the item itself."""
+    if any(ch.isalpha() and not ch.isascii() and ch.lower() not in text_lower for ch in name):
+        return False
+    if not _mentioned(name, squashed_text):
+        return False
+    words = [w for w in _NON_ALNUM_RE.split(name.lower()) if w]
+    if len(words) < _RUN_ON_MIN_WORDS:
+        return True
+    pattern = r"(?<![a-z0-9])" + r"\s+".join(map(re.escape, name.lower().split())) + r"(?![a-z0-9])"
+    return re.search(pattern, text_lower) is not None
+
+
 _NO_EXPIRY_RE = re.compile(r"\b(?:no expiry|no expiration|does not expire|never expires|lifetime|non-expiring)\b", re.IGNORECASE)
 
 
@@ -264,7 +284,8 @@ def _merge_split_names(names: list[str], text_lower: str) -> list[str]:
             joined = f"{out[-1]} {name}"
             pattern = r"(?<![a-z0-9])" + r"[ \t]*\n?[ \t]*".join(map(re.escape, joined.lower().split())) + r"(?![a-z0-9])"
             for m in re.finditer(pattern, text_lower):
-                if "\n" not in m.group(0) or _is_wrapped_list_line(text_lower, m.start()):
+                if ("\n" not in m.group(0) or _is_wrapped_list_line(text_lower, m.start())
+                        or _is_wrapped_bullet(text_lower, m)):
                     out[-1] = joined
                     break
             else:
@@ -281,6 +302,20 @@ def _is_wrapped_list_line(text: str, pos: int) -> bool:
     line_start = text.rfind("\n", 0, pos) + 1
     line = text[line_start: text.find("\n", pos)].rstrip()
     return ", " in line and not line.endswith(",") and len(line) >= _WRAPPED_LINE_MIN_CHARS
+
+
+_BULLET_START_RE = re.compile(r"^\s*[•\-*–·▪●◦➢►✓]")
+
+
+def _is_wrapped_bullet(text: str, m: re.Match) -> bool:
+    """The match runs from a bullet line onto the next line, which has no bullet of its own and
+    ends where the match ends: one bulleted item wrapped at the page (or table cell) edge."""
+    nl = m.start() + m.group(0).index("\n")
+    prev_line = text[text.rfind("\n", 0, m.start()) + 1: nl]
+    line_end = text.find("\n", nl + 1)
+    next_line = text[nl + 1: line_end if line_end >= 0 else len(text)]
+    return (bool(_BULLET_START_RE.match(prev_line)) and not _BULLET_START_RE.match(next_line)
+            and not next_line[m.end() - nl - 1:].strip())
 
 
 def _first_of_squeezed_list(name: str) -> str:
@@ -372,12 +407,16 @@ def _ground_lists(profile: BONCProfileExtraction, text: str) -> None:
     _merge_split_skills(profile, text.lower())
     _ground_certifications(profile, text)
     ee = profile.education_and_experience
-    ee.skills.primary = [s for s in ee.skills.primary if _mentioned(s.name, squashed)]
-    ee.skills.secondary = [s for s in ee.skills.secondary if _mentioned(s.name, squashed)]
+    text_lower = text.lower()
+    ee.tools = [t for t in ee.tools if _listed(t, squashed, text_lower)]
+    # Each item once (the prompt asks for it): software the model also put under tools stays a tool.
+    tool_keys = {_squash(t) for t in ee.tools}
+    before = len(ee.skills.primary) + len(ee.skills.secondary)
+    ee.skills.primary = [s for s in ee.skills.primary if _listed(s.name, squashed, text_lower) and _squash(s.name) not in tool_keys]
+    ee.skills.secondary = [s for s in ee.skills.secondary if _listed(s.name, squashed, text_lower) and _squash(s.name) not in tool_keys]
     # Dropped primary skills leave room: promote from secondary to keep the top five full.
     while len(ee.skills.primary) < 5 and ee.skills.secondary:
         ee.skills.primary.append(ee.skills.secondary.pop(0))
-    ee.tools = [t for t in ee.tools if _mentioned(t, squashed)]
     ee.languages = [
         lang for lang in ee.languages
         if _is_spoken_language(lang.language) and _mentioned(lang.language, squashed)
@@ -389,7 +428,8 @@ def _ground_lists(profile: BONCProfileExtraction, text: str) -> None:
     prefs.target_roles = [r for r in prefs.target_roles if _mentioned(r, squashed)]
     prefs.preferred_locations = [loc for loc in prefs.preferred_locations if _mentioned(loc, squashed)]
     ee.sub_domains = [d for d in ee.sub_domains if _mentioned(d, squashed)]
-    _fill_from_sections(profile, text)
+    dropped = before - len(ee.skills.primary) - len(ee.skills.secondary)
+    _fill_from_sections(profile, text, dropped)
     _move_tools_out_of_skills(profile)
     _ground_domains(profile)
 
@@ -401,7 +441,8 @@ def _ground_lists(profile: BONCProfileExtraction, text: str) -> None:
 # resume's "Technical Skills" / "Languages Known" sections hold them in a predictable form.
 _LIST_BULLET_RE = re.compile(r"^\s*#*\s*(?:[•\-*–·▪●◦➢►✓]+|o(?=\s))?\s*")  # "## " from OCR markdown
 _SKILLS_HEAD_RE = re.compile(
-    r"\b(?:skills?|skill\s*set|competenc(?:y|ies)|expertise|tech(?:nical)?\s+stack|technologies)\b", re.IGNORECASE
+    r"\b(?:skills?|skill\s*set|competenc(?:y|ies)|capabilit(?:y|ies)|expertise|tech(?:nical)?\s+stack|technologies)\b",
+    re.IGNORECASE,
 )
 _LANG_HEAD_RE = re.compile(r"^(?:languages?\s+known|known\s+languages|spoken\s+languages|languages?)\b", re.IGNORECASE)
 _OTHER_HEAD_RE = re.compile(
@@ -520,7 +561,11 @@ def _section_lists(text: str) -> tuple[list[str], list[str], list[str]]:
             return "tools"
         return default
 
-    lines = [_LIST_BULLET_RE.sub("", ln).strip() for ln in text.splitlines()]
+    raw_lines = text.splitlines()
+    lines = [_LIST_BULLET_RE.sub("", ln).strip() for ln in raw_lines]
+    # A bulleted line is an item, never a label for the next line ("• Target Operating Model (TOM)"
+    # above "• Pre-Sales, Farming & GTM Strategy" in a capability table).
+    bulleted = [bool(_BULLET_START_RE.match(ln)) for ln in raw_lines]
     i = 0
     while i < len(lines):
         head = lines[i]
@@ -539,17 +584,18 @@ def _section_lists(text: str) -> tuple[list[str], list[str], list[str]]:
         else:
             body, filled = [], 0
             while j < len(lines) and filled < _SECTION_MAX_LINES and (
-                _is_sub_label(lines, j) or not _ends_section(lines[j])
+                (not bulleted[j] and _is_sub_label(lines, j)) or not _ends_section(lines[j])
             ):
                 body.append(lines[j])
                 filled += bool(lines[j])
                 j += 1
         current, continues, labelled = target, False, False
+        body_bulleted = bulleted[j - len(body): j]
         for k, line in enumerate(body):
             if not line:
                 continues = labelled = False
                 continue
-            if _is_sub_label(body, k):  # "Frameworks" on its own line, its list on the next
+            if not body_bulleted[k] and _is_sub_label(body, k):  # "Frameworks" on its own line, its list on the next
                 target = current = route(line, "skills")
                 labelled = True
                 continue
@@ -568,7 +614,8 @@ def _section_lists(text: str) -> tuple[list[str], list[str], list[str]]:
                     items = _split_items(line[bare.end():])
                 else:
                     current = target
-                    items = _split_items(line, strict=True) if ("," in line or len(line.split()) <= _ITEM_MAX_WORDS) else []
+                    short = len(line.split()) <= _ITEM_MAX_WORDS or (body_bulleted[k] and len(line) <= _ITEM_MAX_CHARS)
+                    items = _split_items(line, strict=True) if ("," in line or short) else []
             found[current].extend(items)
             continues = line.rstrip().endswith(",")
         i = j
@@ -611,7 +658,8 @@ def _profile_names(profile: BONCProfileExtraction) -> tuple[set[str], set[str]]:
 _SPARSE_SKILLS = 5
 
 
-def _fill_from_sections(profile: BONCProfileExtraction, text: str) -> None:
+def _fill_from_sections(profile: BONCProfileExtraction, text: str, dropped: int = 0) -> None:
+    """``dropped``: model skills grounding removed (invented, run-on, or also under tools)."""
     ee = profile.education_and_experience
     orgs, exact = _profile_names(profile)
 
@@ -621,12 +669,21 @@ def _fill_from_sections(profile: BONCProfileExtraction, text: str) -> None:
 
     skills, tools, domains = ([x for x in found if keep(x)] for found in _section_lists(text))
     current = ee.skills.primary + ee.skills.secondary
-    if len(current) < _SPARSE_SKILLS and skills:
-        # The model returned few or no skills: top up from the resume's own skills section.
+    sparse = len(current) < _SPARSE_SKILLS
+    # The model returned few skills, or grounding dropped some of its items: top up from the resume's
+    # own skills section, in its order, after the model's own ranking. A full, clean list stays as is.
+    room = min(MAX_PRIMARY_SKILLS + AUTOFILL_MAX_SECONDARY_SKILLS - len(current), 99 if sparse else dropped)
+    if room > 0 and skills:
         have = [_squash(s.name) for s in current]
-        # Skip pieces of a skill already listed ("Agentic AI" of a wrapped "Agentic AI Workflows").
-        extra = [x for x in skills if not any(_squash(x) in h for h in have)]
-        ee.skills = Skills.model_validate([s.model_dump() for s in current] + extra)
+        tool_keys = {_squash(t) for t in ee.tools}
+        # Skip pieces of a skill already listed ("Agentic AI" of a wrapped "Agentic AI Workflows"),
+        # and the items already under tools.
+        extra = [x for x in skills if not any(_squash(x) in h for h in have) and _squash(x) not in tool_keys
+                 and _squash(re.sub(r"\s*\([^)]*\)$", "", x)) not in have  # "Global Program Management (PMO)"
+                 and x.split()[0].lower() not in _SPOKEN_LANGUAGES]  # "English (fluent)" of a languages line
+        if not sparse or ee.tools:  # software ("SAP R/3", "Oracle GFS") stays out when tools has a list
+            extra = [x for x in extra if not _is_tool(x) and not _is_tool(x.split()[0])]
+        ee.skills = Skills.model_validate([s.model_dump() for s in current] + _dedupe(extra)[:room])
     taken = {_squash(s.name) for s in ee.skills.primary + ee.skills.secondary}
     if not ee.tools and tools:
         ee.tools = _dedupe([t for t in tools if _squash(t) not in taken])[:30]
