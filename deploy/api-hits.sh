@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# Is the resume API being called? Summarises the app logs: calls per endpoint, every upload,
-# finished / failed jobs, database saves, CORS blocks and stored-resumes batches. Run from the repo root:
+# Is the resume API being called, and did the profiles reach the database? Summarises the app logs for
+# the two upload APIs and the two APIs that check them:
+#   POST /api/profile/resume-jobs                    upload one resume (profile page)
+#   GET  /api/profile/resume-jobs/{job_id}[/events]  check that job
+#   POST /api/profile/stored-resumes/process         process stored resumes (backend team)
+#   GET  /api/profile/stored-resumes/batches/{id}    check that batch
+# Shows who called (IP), every upload with whether it was saved to the BONC database, CORS blocks and
+# stored-resumes batches. Run from the repo root:
 #   sudo bash deploy/api-hits.sh            # last 24 hours
 #   sudo bash deploy/api-hits.sh 2h         # last 2 hours (also 30m, 3d, or a date: 2026-12-12)
 #   sudo bash deploy/api-hits.sh all        # everything since the app last started
@@ -25,6 +31,21 @@ else
   started="$([[ -n "$cid" ]] && docker inspect -f '{{.State.StartedAt}}' "$cid" 2>/dev/null || true)"
 fi
 
+# Access-log lines of the four APIs, as "<ts> <ip> <METHOD> <api> <status>" (api: path without
+# prefix/query, ids replaced). Other calls (health, docs, admin...) are left out.
+awk '
+  match($0, /"(GET|POST) [^ ]*\/api\/profile\/(resume-jobs|stored-resumes)[^ ]* HTTP\/[0-9.]+" [0-9]+/) {
+    split(substr($0, RSTART + 1, RLENGTH - 1), p, /[" ]+/)      # p[1]=method p[2]=path p[4]=status
+    path = p[2]; sub(/\?.*/, "", path); sub(/.*\/api\//, "/api/", path)
+    gsub(/resume-jobs\/[^\/]+/, "resume-jobs/{job_id}", path); gsub(/batches\/[^\/]+/, "batches/{batch_id}", path)
+    ok = (p[1] == "POST" && (path == "/api/profile/resume-jobs" || path == "/api/profile/stored-resumes/process")) ||
+         (p[1] == "GET" && (path == "/api/profile/resume-jobs/{job_id}" || path == "/api/profile/resume-jobs/{job_id}/events" ||
+                            path == "/api/profile/stored-resumes/batches/{batch_id}"))
+    if (!ok) next
+    ip = $0; sub(/.*INFO: +/, "", ip); sub(/:[0-9]+ - ".*/, "", ip)
+    print $1, ip, p[1], path, p[4]
+  }' "$LOG" >"$LOG.calls"
+
 # "2026-12-12T11:40:01.123Z<TAB>rest" lines -> "12 Dec 17:10:01  rest" (IST)
 ist() {
   local t="$LOG.ist"; cat >"$t"
@@ -37,39 +58,54 @@ if [[ -n "$started" ]]; then
   echo "App running since $(TZ="$IST" date -d "$started" '+%d %b %H:%M') IST; nothing older is kept (cleared by the last deploy/restart)."
 fi
 
-echo; echo "-- Calls per endpoint (HTTP status: count)"
+echo; echo "-- Calls per API (HTTP status: count). 202 = accepted, 200 = answered, 4xx = refused, 5xx = server error"
+awk '{ key = sprintf("%-4s %s", $3, $4); n[key " " $5]++; keys[key] = 1; any = 1 }
+     END { for (k in keys) { line = sprintf("  %-52s", k); for (s in n) if (index(s, k " ") == 1) line = line "  " substr(s, length(k) + 2) ": " n[s]; print line }
+           if (!any) print "  (no calls)" }' "$LOG.calls" | sort -k2,2 -k1,1r
+
+echo; echo "-- Who called (IP), with the time of their last call"
+awk '{ calls[$2]++; last[$2] = $1
+       if ($3 == "POST" && $4 == "/api/profile/resume-jobs") up[$2]++
+       if ($3 == "POST" && $4 == "/api/profile/stored-resumes/process") bat[$2]++
+       if ($3 == "GET") chk[$2]++ }
+     END { for (ip in calls) printf "%s\t%-40s uploads: %-4d stored-resumes batches: %-3d checks: %d\n", last[ip], ip, up[ip], bat[ip], chk[ip] }' "$LOG.calls" \
+  | sort | ist
+
+echo; echo "-- Upload calls (POST). 202 = accepted; 422 = refused before any job (e.g. no user_id)"
+awk '$3 == "POST" { printf "%s\t%s  %-38s from %s\n", $1, $5, $4, $2 }' "$LOG.calls" | tail -n 50 | ist
+
+echo; echo "-- Was each accepted resume saved to the BONC database?"
 awk '
-  match($0, /"(GET|POST|PUT|PATCH|DELETE|OPTIONS) [^ ]*\/api\/(profile\/(resume-jobs|stored-resumes)|cors-check)[^ ]* HTTP\/[0-9.]+" [0-9]+/) {
-    split(substr($0, RSTART + 1, RLENGTH - 1), p, /[" ]+/)      # p[1]=method p[2]=path p[4]=status
-    path = p[2]; sub(/\?.*/, "", path); sub(/.*\/api\//, "/api/", path)
-    gsub(/resume-jobs\/[^\/]+/, "resume-jobs/{job_id}", path); gsub(/batches\/[^\/]+/, "batches/{batch_id}", path)
-    key = sprintf("%-7s %s", p[1], path); n[key " " p[4]]++; keys[key] = 1
+  function jobid(s) { sub(/.*esume[_ ]job /, "", s); sub(/ .*/, "", s); return s }
+  /resume_job [0-9a-f]+ accepted from / {
+    id = jobid($0); t[id] = $1
+    ip = $0; sub(/.* accepted from /, "", ip); sub(/ .*/, "", ip); who[id] = ip
+    src[id] = ($0 ~ /stored resume/) ? "stored resume" : "upload"
+    if (!(id in res)) res[id] = "not finished yet (still queued/running, or the app restarted)"
   }
-  END {
-    found = 0
-    for (k in keys) { line = sprintf("  %-58s", k); for (s in n) if (index(s, k " ") == 1) line = line "  " substr(s, length(k) + 2) ": " n[s]; print line; found = 1 }
-    if (!found) print "  (no calls)"
-  }' "$LOG" | sort -k2
+  /resume_job [0-9a-f]+ completed in / {
+    id = jobid($0); if (!(id in t)) { t[id] = $1; src[id] = "job" }
+    mode = $0; sub(/.* mode=/, "", mode); sub(/[ )].*/, "", mode)
+    if (!(id in who) && $0 ~ / ip=/) { ip = $0; sub(/.* ip=/, "", ip); sub(/\).*/, "", ip); who[id] = ip }
+    saved = (mode == "save")
+    if ($0 ~ / db_saved=/) { d = $0; sub(/.* db_saved=/, "", d); sub(/[ )].*/, "", d); saved = (d == "True") }
+    secs = $0; sub(/.* completed in /, "", secs); sub(/ .*/, "", secs)
+    if (saved) res[id] = "SAVED to the database (" secs ")"
+    else if (mode == "extract") res[id] = "read only, not saved: save=false (" secs ")"
+    else if (mode == "sandbox") res[id] = "saved to the TEST sandbox, not BONC (" secs ")"
+    else res[id] = "NOT saved: mode=" mode " (" secs ")"
+  }
+  /Resume job [0-9a-f]+ failed/ {
+    id = jobid($0); if (!(id in t)) { t[id] = $1; src[id] = "job" }
+    msg = $0; sub(/.*Resume job [0-9a-f]+ /, "", msg)
+    if (!(id in who) && msg ~ /\(ip=/) { ip = msg; sub(/.*\(ip=/, "", ip); sub(/\).*/, "", ip); who[id] = ip }
+    sub(/ \(ip=[^)]*\)$/, "", msg); res[id] = "NOT saved: " msg
+  }
+  END { for (id in t) printf "%s\t%-13s from %-16s job %s  %s\n", t[id], src[id], (id in who) ? who[id] : "?", id, res[id] }' "$LOG" \
+  | sort | tail -n 50 | ist
+echo "-- Database writes confirmed by the database: $(grep -c 'MSSQL direct DB write finished' "$LOG" || true)"
 
-echo; echo "-- Uploads (POST /api/profile/resume-jobs). 202 = accepted, 422 = refused (e.g. no user_id)"
-awk 'match($0, /"POST [^ ]*\/api\/profile\/resume-jobs[^ \/]* HTTP\/[0-9.]+" [0-9]+/) {
-       split(substr($0, RSTART + 1, RLENGTH - 1), p, /[" ]+/)
-       ip = $0; sub(/.*INFO: +/, "", ip); sub(/:[0-9]+ - ".*/, "", ip)
-       printf "%s\t%s  from %s\n", $1, p[4], ip }' "$LOG" | tail -n 50 | ist
-
-echo; echo "-- Finished jobs (mode=save means the profile was saved; extract = save=false)"
-awk '/resume_job [0-9a-f]+ completed in/ {
-       id = $0; sub(/.*resume_job /, "", id); sub(/ .*/, "", id)
-       secs = $0; sub(/.* completed in /, "", secs); sub(/ .*/, "", secs)
-       mode = $0; sub(/.* mode=/, "", mode); sub(/\).*/, "", mode)
-       printf "%s\tjob %s  %s  mode=%s\n", $1, id, secs, mode }' "$LOG" | tail -n 50 | ist
-
-echo; echo "-- Failed jobs"
-awk '/Resume job [0-9a-f]+ failed/ { ts = $1; sub(/.*Resume job /, "job "); printf "%s\t%s\n", ts, $0 }' "$LOG" | tail -n 30 | ist
-
-echo; echo "-- Saved to the BONC database: $(grep -c 'MSSQL direct DB write finished' "$LOG" || true) writes"
-
-echo; echo "-- Browser calls blocked by CORS (the origin= is the page's address)"
+echo; echo "-- Browser calls blocked by CORS (origin= is the page's address, ip= the caller)"
 awk '/WARNING app\.cors: CORS / { ts = $1; sub(/.*app\.cors: CORS /, ""); sub(/ Fix: .*/, ""); printf "%s\t%s\n", ts, $0 }' "$LOG" | tail -n 20 | ist
 
 echo; echo "-- Stored-resumes batches"

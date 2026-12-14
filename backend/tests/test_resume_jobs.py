@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 import time
 
@@ -117,7 +118,8 @@ def test_job_upload_problems_are_plain_http_errors(tmp_path):
     assert list(container.settings.tmp_dir.iterdir()) == []
 
 
-def test_upload_without_user_id_is_rejected_unless_it_only_extracts(tmp_path):
+def test_upload_without_user_id_is_rejected_unless_it_only_extracts(tmp_path, caplog):
+    caplog.set_level("INFO", logger="app.api.routes")
     db_file = tmp_path / "bonc_staging.db"
     container = build_test_container(tmp_path, llm=StubLLM(reply=REPLY))
     container.settings.profile_db_url = f"sqlite:///{db_file.as_posix()}"
@@ -142,6 +144,10 @@ def test_upload_without_user_id_is_rejected_unless_it_only_extracts(tmp_path):
         done = _wait_finished(client, saved["job_id"])
         assert done["sql"]["saved"] is True
         assert done["outcome"] == {"code": "SAVED", "message": f"Profile saved to BONC user {UID}."}
+        # deploy/api-hits.sh reads these lines: who uploaded, and whether the database confirmed the save
+        logged = "\n".join(caplog.messages)
+        assert f"resume_job {saved['job_id']} accepted from testclient (mode=save" in logged
+        assert re.search(rf"resume_job {saved['job_id']} completed in .* mode=save db_saved=True ip=testclient\)", logged)
 
         # Turned off: a missing id only skips the save (the old behaviour), and the outcome says so.
         container.settings.resume_jobs_require_user_id = False
