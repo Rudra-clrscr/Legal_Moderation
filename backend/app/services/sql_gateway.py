@@ -406,7 +406,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 columns=[
                     _col("Id", "uniqueidentifier", nullable=False, pk=True, source="$uuid"),
                     _col("UserId", "uniqueidentifier", nullable=False, fk="CandidateProfiles", source="$user_id"),
-                    _col("Kind", "nvarchar", max_chars=20, nullable=False, source="tier", default="primary"),
+                    _col("Kind", "nvarchar", max_chars=20, nullable=False, source="tier", default="Primary"),
                     _col("Name", "nvarchar", max_chars=100, nullable=False, source="name"),
                     _col("Proficiency", "int", nullable=False, source="proficiency", default=5),
                     _col("Years", "decimal", source="years"),
@@ -1224,7 +1224,9 @@ def _resolve_collection(canonical: dict[str, Any], source: str) -> list[dict[str
         for tier in ("primary", "secondary"):
             for item in skills.get(tier) or []:
                 if isinstance(item, dict) and item.get("name"):
-                    out.append({**item, "tier": tier})
+                    # "Primary" / "Secondary", as the BONC website writes them: it does not show
+                    # skills whose Kind is "primary" (its check is case-sensitive, SQL Server's is not).
+                    out.append({**item, "tier": tier.capitalize()})
         return out
     items = _dot_get(canonical, source)
     return [i for i in items if isinstance(i, dict)] if isinstance(items, list) else []
