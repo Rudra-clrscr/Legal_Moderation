@@ -494,6 +494,11 @@ def _shape(profile: BONCProfileExtraction, custom: dict[str, Any] | None, fields
     return data if layout == "canonical" else apply_layout(data, custom or {}, fields)
 
 
+def _client_ip(request: Request) -> str | None:
+    """The caller's IP (the real one behind nginx: uvicorn runs with --proxy-headers)."""
+    return request.client.host if request.client else None
+
+
 def _actor(request: Request) -> str | None:
     admin = getattr(request.state, "admin", None)
     return str(admin.get("adminId")) if isinstance(admin, dict) and admin.get("adminId") else None
@@ -917,7 +922,10 @@ async def start_resume_job(
         cleanup=lambda: _remove_upload(tmp_path),
         save_mode=_save_mode(do_save, sandbox, save, effective_user_id),
         user_id=effective_user_id,
+        client_ip=_client_ip(request),
     )
+    logger.info("resume_job %s accepted from %s (mode=%s, %d ahead)", job.id, job.client_ip or "?", job.save_mode,
+                jobs.snapshot(job).get("ahead") or 0)
     return JSONResponse(jobs.snapshot(job), status_code=202)
 
 
@@ -1029,7 +1037,7 @@ def _resume_job_work(
         t_read, t_model = stage_at.get("reading", t_ext), stage_at.get("extracting", t_done)
         logger.info(
             "resume_job %s completed in %.2fs (queued=%.2fs extract=%.2fs [warm=%.2fs read=%.2fs model=%.2fs] "
-            "sql=%.3fs save=%s mode=%s)",
+            "sql=%.3fs save=%s mode=%s db_saved=%s ip=%s)",
             job.id,
             time.time() - job.created_at,
             (job.started_at or job.created_at) - job.created_at,
@@ -1040,6 +1048,8 @@ def _resume_job_work(
             sql_s,
             plan.do_save,
             job.save_mode,
+            bool((job.sql or {}).get("saved")),
+            job.client_ip or "?",
         )
 
     return work
@@ -1266,26 +1276,30 @@ async def process_stored_resumes(
             422,
         )
     owner = _actor(request)
+    caller_ip = _client_ip(request)
     jobs = _resume_jobs(c)
 
     def start_job(item: BatchItem, path: Path) -> ResumeJob:
         user_id = item.resume.user_id
         plan = _SqlPlan(user_id, writer, body.save, False, body.schema_id, sql_spec, False)
         work = _resume_job_work(c, path, file_name=item.file_name, primary_phone=None, layout=body.layout, plan=plan)
-        return jobs.submit(
+        job = jobs.submit(
             work,
             file_name=item.file_name or "resume",
             owner=owner,
             save_requested=body.save,
             cleanup=lambda: _remove_upload(path),
             user_id=user_id,
+            client_ip=caller_ip,
         )
+        logger.info("resume_job %s accepted from %s (mode=%s, stored resume)", job.id, caller_ip or "?", job.save_mode)
+        return job
 
     batches = _resume_batches(c)
     batch = batches.start(items, fetch=source.fetch, start_job=start_job, owner=owner, save_requested=body.save)
     logger.info(
-        "resume_batch %s started: %d stored resumes, %d to process (save=%s overwrite=%s)",
-        batch.id, len(items), to_run, body.save, body.overwrite,
+        "resume_batch %s started from %s: %d stored resumes, %d to process (save=%s overwrite=%s)",
+        batch.id, caller_ip or "?", len(items), to_run, body.save, body.overwrite,
     )
     if body.wait:
         await batches.wait(batch)

@@ -80,6 +80,11 @@ def cors_problem(settings: Settings, origin: str, method: str = "GET",
     return None
 
 
+def _ip(scope) -> str:
+    client = scope.get("client")
+    return client[0] if client else "?"
+
+
 def _split_headers(value: str) -> list[str]:
     return [h.strip() for h in value.split(",") if h.strip()]
 
@@ -116,7 +121,7 @@ class CorsDiagnostics:
             if problem is None:
                 await self.app(scope, receive, send)
                 return
-            self._log(problem, origin, f"{headers['access-control-request-method']} {path}",
+            self._log(problem, origin, _ip(scope), f"{headers['access-control-request-method']} {path}",
                       "preflight refused, the browser did not send the call")
             details = {k: v for k, v in problem.items() if k not in ("code", "message")}
             await _send_json(send, 400, {"error": {"code": problem["code"], "message": problem["message"],
@@ -127,7 +132,7 @@ class CorsDiagnostics:
         if problem is None:
             await self.app(scope, receive, send)
             return
-        self._log(problem, origin, f"{method} {path}",
+        self._log(problem, origin, _ip(scope), f"{method} {path}",
                   "the call ran, but the browser hides the answer from the page")
         code = problem["code"].encode()
 
@@ -145,14 +150,14 @@ class CorsDiagnostics:
         host = headers.get("host", "")
         return bool(host) and origin.rstrip("/") == f"{scope.get('scheme', 'http')}://{host}"
 
-    def _log(self, problem: dict[str, Any], origin: str, call: str, effect: str) -> None:
+    def _log(self, problem: dict[str, Any], origin: str, ip: str, call: str, effect: str) -> None:
         key = (origin, problem["code"])
         now = time.monotonic()
         if now - self._last_logged.get(key, -_LOG_EVERY_S) < _LOG_EVERY_S:
             return
         self._last_logged[key] = now
-        logger.warning("CORS %s origin=%s %s (%s): %s Fix: %s (allowed origins: %s; repeats from this origin "
-                       "are not logged for 10 min)", problem["code"], origin, call, effect, problem["message"],
+        logger.warning("CORS %s origin=%s ip=%s %s (%s): %s Fix: %s (allowed origins: %s; repeats from this origin "
+                       "are not logged for 10 min)", problem["code"], origin, ip, call, effect, problem["message"],
                        problem["how_to_fix"], ", ".join(self.settings.cors_origin_list) or "none")
 
     async def _cors_check(self, scope, send, origin: str | None, headers: dict[str, str]) -> None:

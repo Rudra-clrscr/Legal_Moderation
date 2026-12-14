@@ -85,6 +85,7 @@ class ResumeJob:
     version: int = 0
     save_mode: SaveMode = "extract"
     user_id: str | None = None  # the BONC user the profile is saved to (save_mode "save")
+    client_ip: str | None = None  # who called, for the server log only (never in the API answer)
 
     @property
     def finished(self) -> bool:
@@ -174,6 +175,7 @@ class ResumeJobManager:
         cleanup: Callable[[], None] | None = None,
         save_mode: SaveMode | None = None,
         user_id: str | None = None,
+        client_ip: str | None = None,
     ) -> ResumeJob:
         """Queue ``work(job)``. ``cleanup`` runs when the job ends however it ends (e.g. deletes the upload).
         ``save_mode`` (default: from ``save_requested``) and ``user_id`` only shape ``outcome``."""
@@ -191,6 +193,7 @@ class ResumeJobManager:
             save_requested=save_requested,
             save_mode=save_mode or ("save" if save_requested else "extract"),
             user_id=user_id,
+            client_ip=client_ip,
         )
         self._jobs[job.id] = job
         task = asyncio.get_running_loop().create_task(self._run(job, work, cleanup))
@@ -214,9 +217,9 @@ class ResumeJobManager:
         except LegalBotError as exc:
             job.status = "failed"
             job.error = {**exc.to_dict(), "status": exc.status_code, "stage": job.stage}
-            logger.warning("Resume job %s failed at %s: %s", job.id, job.stage, exc.message)
+            logger.warning("Resume job %s failed at %s: %s (ip=%s)", job.id, job.stage, exc.message, job.client_ip or "?")
         except Exception:
-            logger.exception("Resume job %s failed unexpectedly at %s", job.id, job.stage)
+            logger.exception("Resume job %s failed unexpectedly at %s (ip=%s)", job.id, job.stage, job.client_ip or "?")
             job.status = "failed"
             job.error = {
                 "code": "INTERNAL_ERROR",
