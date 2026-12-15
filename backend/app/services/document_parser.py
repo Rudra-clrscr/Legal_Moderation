@@ -260,16 +260,51 @@ class SvmStrategy:
             "disable_image_extraction": True,
         }
         converter = PdfConverter(artifact_dict=self._artifacts(), config=config)
-        if resume:
-            from app.services.resume_layout import fix_resume_reading_order
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            # Marker stops on a blank page ("'NoneType' object is not iterable": no blocks on it),
+            # and the whole file then falls back to a reader that mixes two-column layouts.
+            pdf_path = without_blank_pages(pdf_path, Path(tmp) / "pages.pdf")
+            if resume:
+                from app.services.resume_layout import fix_resume_reading_order
 
-            document = converter.build_document(str(pdf_path))
-            fix_resume_reading_order(document)
-            rendered = converter.resolve_dependencies(converter.renderer)(document)
-        else:
-            rendered = converter(str(pdf_path))
+                document = converter.build_document(str(pdf_path))
+                fix_resume_reading_order(document)
+                rendered = converter.resolve_dependencies(converter.renderer)(document)
+            else:
+                rendered = converter(str(pdf_path))
         text, _, _ = text_from_rendered(rendered)
         return split_svm_pages(text)
+
+
+_BLANK_RENDER_SCALE = 0.25  # 18 dpi is enough to see any ink
+_BLANK_MIN_LEVEL = 250  # the darkest pixel of a blank page (0 black, 255 white)
+
+
+def without_blank_pages(src: Path, dst: Path) -> Path:
+    """``src`` without its blank pages (no text and no ink), written to ``dst``; ``src`` itself
+    when no page is blank, or when every page is (the caller then reports an empty file)."""
+    import pypdfium2 as pdfium
+
+    pdf = pdfium.PdfDocument(str(src))
+    try:
+        keep = []
+        for index in range(len(pdf)):
+            page = pdf[index]
+            if page.get_textpage().count_chars() > 0:
+                keep.append(index)
+                continue
+            darkest, _ = page.render(scale=_BLANK_RENDER_SCALE, grayscale=True).to_pil().convert("L").getextrema()
+            if darkest < _BLANK_MIN_LEVEL:
+                keep.append(index)
+        if not keep or len(keep) == len(pdf):
+            return src
+        out = pdfium.PdfDocument.new()
+        out.import_pages(pdf, keep)
+        out.save(str(dst))
+        out.close()
+        return dst
+    finally:
+        pdf.close()
 
 
 def render_enhanced_pdf(src: Path, dst: Path, dpi: int) -> None:

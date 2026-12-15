@@ -219,6 +219,33 @@ def _ground_ongoing(items: list, name_attr: str, flag_attr: str, text: str, all_
             setattr(item, flag_attr, True)
 
 
+_STILL_STUDYING_RE = re.compile(
+    r"\b(?:present|current(?:ly)?|pursuing|ongoing|expected|anticipated|appearing|in\s+progress|till\s+date|to\s+date|now)\b",
+    re.IGNORECASE,
+)
+
+
+def _fix_false_studying(profile: BONCProfileExtraction, text: str, all_names: list[str]) -> None:
+    """The model writes "Present" for a finished degree ("Swami Vivekananda Institute ... 2017").
+    A school stays "currently studying" only when its part of the resume (the two lines above
+    its name, through to the next entry) says so, or shows a year still to come. An entry
+    without a school is looked up by its degree."""
+    lines = text.lower().splitlines()
+    this_year = date.today().year
+    for edu in profile.education_and_experience.education:
+        name = (edu.institute_name or edu.degree or "").lower()
+        if not edu.currently_studying_here or len(name) < 4:
+            continue
+        at = next((i for i, ln in enumerate(lines) if name in ln), None)
+        window = _entry_window(text.lower(), name, [n for n in all_names if n.lower() != name])
+        if at is None or window is None:
+            continue
+        nearby = "\n".join([*lines[max(0, at - 2):at], window, edu.degree or "", edu.field_of_study or ""])
+        future = any(int(y) > this_year for y in re.findall(r"\b(?:19|20)\d{2}\b", window))
+        if not (_STILL_STUDYING_RE.search(nearby) or future):
+            edu.currently_studying_here = False
+
+
 # ---------------------------------------------------------------------------
 # Skills, tools, languages, certifications: keep only what the resume mentions
 # ---------------------------------------------------------------------------
@@ -1060,6 +1087,122 @@ def _page_footer_re(profile: BONCProfileExtraction) -> re.Pattern[str] | None:
     return re.compile(r"^\s*" + r"\s+".join(map(re.escape, parts)) + r"\s*(?:\d{1,2}|page\s*\d+.*)?\s*$", re.IGNORECASE)
 
 
+_MONTH_NAME = (
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|"
+    r"sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?"
+)
+_DATE_LINE_PARTS_RE = re.compile(
+    rf"{_MONTH_NAME}|(?:19|20)\d{{2}}|\b\d{{1,2}}\b|\b(?:present|current|now|till|to|until|date|ongoing|today)\b"
+    r"|[\s'’`.,/|()–—-]",
+    re.IGNORECASE,
+)
+_HEADER_MAX_LINES = 2
+_HEADER_MAX_WORDS = 8
+
+
+_ONE_DATE = rf"(?:{_MONTH_NAME}[\s,'’]*(?:19|20)?\d{{2}}|\d{{1,2}}[/.-](?:19|20)\d{{2}}|(?:19|20)\d{{2}})"
+# An entry's header ending in its date range: "Management Executive (Contractual) | Jun 2022 – Dec 2022".
+_RANGE_AT_END_RE = re.compile(
+    rf"{_ONE_DATE}\s*(?:-|–|—|\bto\b|\btill\b|\buntil\b)\s*"
+    rf"(?:{_ONE_DATE}|present|current(?:ly)?|now|today|ongoing|till\s+date|to\s+date|date)\s*\)?\s*$",
+    re.IGNORECASE,
+)
+_HEADER_MAX_CHARS = 160
+
+
+def _is_date_line(line: str) -> bool:
+    """A line holding only a date or a date range ("Nov'2020 - Mar'2024", "Jan 2021 – Present")."""
+    return bool(_YEAR_RE.search(line)) and not _DATE_LINE_PARTS_RE.sub("", line)
+
+
+def _is_dated_header(line: str) -> bool:
+    """An entry's dates, alone or at the end of its title line ("Founder | Jun 2023 – till date"):
+    not a bullet and not a sentence."""
+    s = line.strip()
+    if _is_date_line(s):
+        return True
+    return (
+        0 < len(s) <= _HEADER_MAX_CHARS
+        and not _HAS_BULLET_RE.match(s)
+        and not s.endswith(".")
+        and bool(_RANGE_AT_END_RE.search(s))
+    )
+
+
+_PLACE_AFTER_RE = re.compile(
+    r"^\s*(?:\(\s*(?P<paren>[^()]+?)\s*\)|[|,–—-]\s*(?P<plain>[^|()]+?)|\s+(?P<spaced>[A-Z][^|(),]*,[^|(),]+?))"
+    r"\s*(?:[|,–—-]\s*)?$"
+)
+_PLACE_MAX_WORDS = 5
+_NOT_A_PLACE_RE = re.compile(
+    r"\b(?:contract\w*|freelanc\w*|intern\w*|full[\s-]?time|part[\s-]?time|permanent|temporary|consult\w*|"
+    r"client|project|division|group|subsidiary|formerly|acquired|startup|present|current)\b",
+    re.IGNORECASE,
+)
+
+
+def _place_after(line: str, company: str) -> str | None:
+    """The place written right after the company on its line: "BONC NETWORK (Gurgaon, India)",
+    "ShipFast Logistics, Jaipur", "Acme Corp | Pune"; nothing when anything else follows."""
+    at = line.lower().find(company.lower())
+    if at < 0:
+        return None
+    m = _PLACE_AFTER_RE.match(line[at + len(company):])
+    return _as_place(m.group("paren") or m.group("plain") or m.group("spaced")) if m else None
+
+
+def _as_place(text: str) -> str | None:
+    """``text`` when it reads as a place ("Gurgaon, India", "Pune", "Riga, Latvia"): a few
+    capitalised words, no digits, no dates, no job title or employment type."""
+    place = text.strip(" ,.")
+    words = place.replace(",", " ").replace("&", " ").split()
+    if not words or len(words) > _PLACE_MAX_WORDS or re.search(r"\d", place):
+        return None
+    if not all(w[0].isupper() for w in words) or _MONTH_YEAR_RE.search(place):
+        return None
+    if _COMPANY_SUFFIX_RE.match(place) or _NOT_A_PLACE_RE.search(place) or _ROLE_WORD_RE.search(place):
+        return None  # "(Pvt Ltd)", "(Contractual)", "| Front End Developer"
+    return place
+
+
+def _place_line(line: str) -> str | None:
+    """A line holding only a place, as written under a role's dates ("Cologne, Germany")."""
+    s = line.strip().lstrip("#").strip()
+    listed = s.endswith(",")  # a list that goes on ("MVC, SQL Server,")
+    return _as_place(s) if "," in s and not listed and not _HAS_BULLET_RE.match(s) and "|" not in s else None
+
+
+def _role_start(lines: list[str], key: str, designation: str | None) -> int | None:
+    """The line where the role's entry starts: the company named at the start of a line, or
+    followed by the role's title, rather than a mention in the summary ("(BONC Network) before…")."""
+    hits = [i for i, ln in enumerate(lines) if key in ln]
+    if not hits:
+        return None
+    title = (designation or "").lower()
+    for i in hits:
+        if lines[i].strip().lstrip("#*•-–· |").startswith(key):
+            return i
+        if title and any(title in ln for ln in lines[i : i + 3]):
+            return i
+    return hits[0]
+
+
+def _drop_next_header(body: list[str]) -> None:
+    """Remove the next entry's company and title lines ("1ne Click Online Pvt Ltd.") read just
+    before its dates: short lines that start with a capital. A line starting in lower case is the
+    end of the role's last bullet, wrapped on the page."""
+    while body and not body[-1].strip():
+        body.pop()
+    for _ in range(_HEADER_MAX_LINES):
+        last = body[-1].strip() if body else ""
+        starts_entry = bool(last) and (last[0].isupper() or last[0].isdigit())
+        if not starts_entry or len(last.split()) > _HEADER_MAX_WORDS or _HAS_BULLET_RE.match(last):
+            return
+        body.pop()
+        while body and not body[-1].strip():
+            body.pop()
+
+
 def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[str]) -> None:
     ee = profile.education_and_experience
     footer = _page_footer_re(profile)
@@ -1069,15 +1212,27 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
     # Another role's title ends this role only where a line starts with it: titles like
     # "Software Developer" also appear inside bullets ("Designation – Consultant (Software Developer)").
     titles = [e.designation.lower() for e in ee.experience if e.designation and len(e.designation) >= 6]
+    # A "place" that is a skill or tool ("MVC, SQL Server") or the job title is not one.
+    listed = {_squash(n) for n in [*ee.tools, *(s.name for s in [*ee.skills.primary, *ee.skills.secondary])] if n}
+
+    def real_place(place: str | None, designation: str | None) -> str | None:
+        parts = {_squash(x) for x in place.split(",")} if place else set()
+        if not place or parts & listed or _squash(place) == _squash(designation or ""):
+            return None
+        return place
+
     for exp in ee.experience:
         if not exp.company_name:
             continue
         key = exp.company_name.lower()
-        start = next((i for i, ln in enumerate(lines) if key in ln), None)
+        start = _role_start(lines, key, exp.designation)
         if start is None:
             continue
+        if not exp.location:
+            exp.location = real_place(_place_after(raw[start], exp.company_name), exp.designation)
         own = {key} | ({exp.designation.lower()} if exp.designation else set())
         body: list[str] = []
+        dated = False
         for i in range(start + 1, min(len(raw), start + 1 + _ROLE_MAX_LINES)):
             low, line = lines[i].strip(), raw[i].strip()
             bare = low.lstrip(" •-*–·")
@@ -1088,6 +1243,16 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
                 break
             if i > start + 1 and _EMPLOYER_HEADER_RE.match(line):
                 break  # the next employer starts (one the model left out)
+            wrote = any(re.search(r"[A-Za-z]{2}", b) for b in body)  # table rules ("|---|") don't count
+            if _is_dated_header(line):
+                if any(len(b.strip()) >= 40 for b in body) or (dated and wrote):
+                    _drop_next_header(body)  # a later entry's dates: its company/title lines came just before
+                    break
+                dated = True
+                continue  # the role's own dates (and title), or their year on the next table row
+            if not wrote and (place := real_place(_place_line(line), exp.designation)):
+                exp.location = exp.location or place
+                continue  # "Cologne, Germany" under the dates
             if exp.designation and low.strip(" •-*") == exp.designation.lower():
                 continue  # the title line under the company
             body.append(raw[i])
@@ -1628,7 +1793,7 @@ def _has_month(value: str | None) -> bool:
     return first is not None and first == _parse_ym(value, default_month=7)
 
 
-_MONTH_YEAR = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(?:(?:19|20)\d{2}|['’]\s*\d{2}\b)"  # "Jul 2022", "Jul'22"
+_MONTH_YEAR = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s*(?:(?:19|20)\d{2}|['’]\s*(?:(?:19|20)\d{2}|\d{2})\b)"  # "Jul 2022", "Jul'22", "Jul'2022"
 _DATE_TOKEN = rf"(?:{_MONTH_YEAR}|\d{{1,2}}[/.-](?:19|20)\d{{2}}|(?:19|20)\d{{2}}[/.-]\d{{1,2}}|(?:19|20)\d{{2}})"
 # The start of a date range: "Nov 2019 – Mar 2021", "03/2018 - Present", and "Aug 2019 - Nov" whose
 # end year went to the next line (or the next table row) when the PDF was read.
@@ -1639,19 +1804,22 @@ _RANGE_START_RE = re.compile(
     re.IGNORECASE,
 )
 _EXP_HEAD_RE = re.compile(
-    r"^(?:(?:professional|work|relevant)\s+)?(?:experience|employment(?:\s+history)?|work\s+history|career\s+history)$",
+    r"^(?:(?:professional|work|relevant)\s*)?(?:experience|employment(?:\s*history)?|work\s*history|career\s*history)$",
     re.IGNORECASE,
 )
 # Sections whose own dates are not jobs. Other headings (skills, languages, preferences) do not
 # end the job list: in two-column resumes the side column's headings sit between the jobs.
 _DATED_HEAD_RE = re.compile(
-    r"^(?:education|academics?|qualifications?|(?:academic\s+|personal\s+|key\s+)?projects?|"
+    r"^(?:education|academics?|qualifications?|(?:academic\s*|personal\s*|key\s*)?projects?|"
     r"certifications?|certificates?|courses|trainings?|awards|achievements|publications|volunteering)$",
     re.IGNORECASE,
 )
 
 
 _INTERN_LINE_RE = re.compile(r"\b(?:intern(?:ship)?s?|trainee|apprentice(?:ship)?)\b", re.IGNORECASE)
+
+
+_SPLIT_CAPS_RE = re.compile(r"[A-Z]+(?: [A-Z]+)+")
 
 
 def _heading_cells(line: str) -> list[tuple[int | None, str]]:
@@ -1661,8 +1829,11 @@ def _heading_cells(line: str) -> list[tuple[int | None, str]]:
     s = line.strip()
     clean = lambda c: c.strip().lstrip("#* ").rstrip(": ").strip()  # noqa: E731
     if not s.startswith("|"):
-        return [(None, clean(s))] if 0 < len(s) <= 40 else []
-    return [(i, clean(c)) for i, c in enumerate(s.strip("|").split("|")) if 0 < len(c.strip()) <= 40]
+        cells = [(None, clean(s))] if 0 < len(s) <= 40 else []
+    else:
+        cells = [(i, clean(c)) for i, c in enumerate(s.strip("|").split("|")) if 0 < len(c.strip()) <= 40]
+    # A heading the PDF reader split inside its words ("EXPERI E N CE", "EDUCATIO N") is tried joined up.
+    return cells + [(i, w.replace(" ", "")) for i, w in cells if " " in w and _SPLIT_CAPS_RE.fullmatch(w)]
 
 
 def _experience_section_starts(text: str) -> list[str]:
@@ -2105,15 +2276,18 @@ def _fill_education_years(profile: BONCProfileExtraction, text: str) -> None:
 
 
 _SHORT_YEAR_RE = re.compile(
-    r"^\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?\s*['’`]\s*(\d{2})\s*$", re.IGNORECASE
+    r"^\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\.?\s*['’`]\s*((?:19|20)?\d{2})\s*$", re.IGNORECASE
 )
 
 
 def _full_year(value: str | None) -> str | None:
-    """"Jul'24" -> "Jul 2024": a two-digit year after an apostrophe (never in the future)."""
+    """"Jul'24" -> "Jul 2024": a two-digit year after an apostrophe (never in the future), and
+    "Nov'2020" -> "Nov 2020"."""
     m = _SHORT_YEAR_RE.match(value or "")
     if not m:
         return value
+    if len(m.group(2)) == 4:
+        return f"{m.group(1)} {m.group(2)}"
     year = 2000 + int(m.group(2))
     return f"{m.group(1)} {year if year <= date.today().year + 1 else year - 100}"
 
@@ -2159,7 +2333,7 @@ def _clean_dates_and_order(profile: BONCProfileExtraction) -> None:
     def span(e) -> tuple[int, int]:
         start = _parse_ym(e.from_date, default_month=1) or 0
         end = 10**9 if (not e.to_date or e.currently_working_here) else (_parse_ym(e.to_date, default_month=12) or start)
-        return start, end
+        return start, max(start, end)  # an end before the start is a typo ("April'2024 - Feb'2024")
 
     kept: list = []
     for e in ee.experience:
@@ -2177,6 +2351,13 @@ def _clean_dates_and_order(profile: BONCProfileExtraction) -> None:
     ee.experience = sorted(kept, key=lambda e: (-span(e)[1] if span(e)[0] else 0, -span(e)[0]))
 
 
+_GRADE_ONLY_RE = re.compile(
+    r"(?:(?:[cdsy]?gpa|cpi|spi|ogpa|percentage|marks|grade|score|aggregate|division)\s*[-:–]?\s*)?"
+    r"\d{1,3}(?:\.\d+)?\s*(?:%|/\s*\d{1,3}(?:\.\d+)?|cgpa|gpa|percent)?",
+    re.IGNORECASE,
+)
+
+
 def _clean_education_places(profile: BONCProfileExtraction, text: str) -> None:
     """A location written as the school ("Vadodara, Gujarat") or as the field of study
     ("Chennai, Tamil nadu"), and an employer from the experience list written as a school."""
@@ -2184,6 +2365,8 @@ def _clean_education_places(profile: BONCProfileExtraction, text: str) -> None:
     employers = {_squash(e.company_name or "") for e in ee.experience} - {""}
     kept = []
     for edu in ee.education:
+        if _GRADE_ONLY_RE.fullmatch((edu.institute_name or "").strip()):
+            edu.institute_name = None  # a grade ("DGPA - 7.28") read as the school in a two-column layout
         name = edu.institute_name or ""
         if name and _squash(name) in employers and not _INSTITUTE_WORD_RE.search(name):
             continue  # an employer, not a school
@@ -2253,6 +2436,7 @@ def ground_profile(
     all_names += [e.institute_name for e in ee.education if e.institute_name]
     _ground_ongoing(ee.experience, "company_name", "currently_working_here", resume_text, all_names)
     _ground_ongoing(ee.education, "institute_name", "currently_studying_here", resume_text, all_names)
+    _fix_false_studying(profile, resume_text, all_names)
     _ground_entry_details(profile, resume_text, all_names)
     _ground_outcomes(profile, resume_text, all_names)
     _fill_role_text(profile, resume_text, all_names)

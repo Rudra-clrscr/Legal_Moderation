@@ -241,3 +241,28 @@ def test_old_marker_strategy_names_in_env_files_still_work(monkeypatch):
     strategies = build_strategies(settings)
     assert [type(s) for s in strategies[:2]] == [SvmStrategy, SvmEnhancedStrategy]
     assert Settings(_env_file=None, parser_strategies=["unstructured"]).parser_strategies == ["unstructured"]
+
+
+def test_blank_pages_are_left_out_for_the_vision_model(tmp_path):
+    """Marker stops on a page with nothing on it; a resume's empty second page made the whole file
+    fall back to the plain reader, which mixes two-column layouts."""
+    import pypdfium2 as pdfium
+    from PIL import Image, ImageDraw
+
+    from app.services.document_parser import without_blank_pages
+
+    def page(ink: bool) -> Image.Image:
+        img = Image.new("RGB", (400, 560), "white")
+        if ink:
+            ImageDraw.Draw(img).rectangle((40, 40, 200, 80), fill="black")
+        return img
+
+    src = tmp_path / "scan.pdf"
+    first, *rest = [page(True), page(False), page(True)]
+    first.save(src, save_all=True, append_images=rest)
+    out = without_blank_pages(src, tmp_path / "pages.pdf")
+    assert out != src and len(pdfium.PdfDocument(str(out))) == 2
+
+    whole = tmp_path / "whole.pdf"
+    page(True).save(whole)
+    assert without_blank_pages(whole, tmp_path / "unused.pdf") == whole  # nothing to drop

@@ -1024,3 +1024,132 @@ def test_run_on_and_foreign_letter_items_are_dropped():
     # resume writes as one phrase stays
     assert names[:2] == ["Python", "AWS Lambda serverless event driven data pipelines"]
     assert not any("Kubernetes Linux" in n or "\u00e9" in n for n in names)
+
+
+# A two-column resume read column by column: "Month'Year" dates on their own line, a side
+# column's skills between the jobs, headings split inside their words ("EXPERI E N CE"), and a
+# third, older job that autofill does not keep.
+APOSTROPHE_DATES_TEXT = """PRIYA DAS
+EXPERI E N CE
+
+Northwind Card Services
+April'2024 - Feb'2025
+Business Analyst
+
+Vendor: Talentbridge Staffing Pvt Ltd.
+
+Corporate card sales, Lead generation, Cold calling, Team handling, New client
+acquisition, Achieving monthly targets.
+Eastern Fuels Corporation Ltd.
+Nov'2020 - Mar'2024
+Forecourt Sales Assistant
+
+Customer Relationship Management
+
+Vendor: Talentbridge Staffing Pvt Ltd.
+
+Fleet customer visits, Organizing campaigns, B2B Sales, Handling the lubricants
+channel business, Maintaining the customer database for effective relationship
+management.
+2ndLeaf Online Pvt Ltd.
+Dec'2017 - June'2020
+Business Development Manager
+
+Bringing sales and generation of revenue, Establishing new accounts, Cold calling.
+EDUCATIO N
+
+Hooghly Institute of Management
+2017
+
+Master of Business Administration
+"""
+
+
+def test_apostrophe_dates_end_each_role_at_the_next_one():
+    from datetime import date
+
+    model = {"education_and_experience": {
+        "experience": [
+            {"company_name": "Eastern Fuels Corporation Ltd.", "designation": "Forecourt Sales Assistant",
+             "from_date": "Nov'2020", "to_date": "Mar'2024"},
+            {"company_name": "Northwind Card Services", "designation": "Business Analyst",
+             "from_date": "April'2024", "to_date": "Feb'2025"},
+        ],
+        "education": [{"institute_name": "Hooghly Institute of Management",
+                       "degree": "Master of Business Administration", "to_date": "Present"}],
+    }}
+    p = ground_profile(_profile(**model), APOSTROPHE_DATES_TEXT)
+    jobs = p.education_and_experience.experience
+    assert [(j.company_name, j.from_date, j.to_date) for j in jobs] == [
+        ("Northwind Card Services", "April 2024", "Feb 2025"),
+        ("Eastern Fuels Corporation Ltd.", "Nov 2020", "Mar 2024"),
+    ]
+    fuels = jobs[1]
+    # the date line is not description, and the older job (its name, dates, title) is not this one's
+    assert "Nov" not in (fuels.description or "") and "2ndLeaf" not in (fuels.description or "")
+    assert "Bringing sales" not in (fuels.description or "") + (fuels.key_outcomes or "")
+    assert "Vendor: Talentbridge Staffing Pvt Ltd." in fuels.description
+    # total experience runs from the older job's start (Dec 2017), read from the split heading's section
+    today = date.today()
+    assert p.job_profile.total_experience_years == round((today.year * 12 + today.month - 1 - (2017 * 12 + 11) + 1) / 12, 1)
+    # "Present" for a degree the resume dates 2017
+    edu = p.education_and_experience.education[0]
+    assert (edu.to_date, edu.currently_studying_here) == ("2017", False)
+
+
+def test_a_degree_the_resume_says_is_ongoing_stays_ongoing():
+    text = "EDUCATION\nDrexel University, Philadelphia\nAnticipated Graduation: June 20XX\nB.S. Finance\n"
+    model = {"education_and_experience": {"education": [
+        {"institute_name": "Drexel University", "degree": "B.S. Finance", "to_date": "Present"}]}}
+    edu = ground_profile(_profile(**model), text).education_and_experience.education[0]
+    assert edu.currently_studying_here
+
+
+def test_a_grade_is_not_a_school():
+    text = "EDUCATION\nTechno Valley Institute\n2015\nBachelor of Business Administration\nDGPA - 7.28\n"
+    model = {"education_and_experience": {"education": [
+        {"institute_name": "DGPA - 7.28", "degree": "Bachelor of Business Administration", "to_date": "Present"},
+        {"institute_name": "Techno Valley Institute", "degree": "Higher Secondary", "to_date": "2015"},
+    ]}}
+    edu = ground_profile(_profile(**model), text).education_and_experience.education
+    assert [(e.institute_name, e.currently_studying_here) for e in edu] == [
+        (None, False), ("Techno Valley Institute", False)]
+
+
+# Dates at the end of each title line, the company first named in the summary, the place in
+# brackets after the company, and a third, older job right after the second.
+TITLE_DATES_TEXT = """MEERA NAIR
+EXECUTIVE OVERVIEW
+Built a networking platform (Kestrel Labs) before returning to corporate leadership.
+
+PROFESSIONAL EXPERIENCE
+
+KESTREL LABS (Pune, India)
+Founder & Business Lead | Jun 2023 – till date
+• Product Execution: Conceptualized and built a business networking platform for small companies.
+• MVP Delivery: Led product architecture and go-to-market execution from scratch across regions.
+
+Harbourline Pharma (Bengaluru, India)
+Head of Transformation | Dec 2022 – May 2023
+• Enterprise Strategy: Formulated the company's growth roadmap and a shared business setup model.
+• Centre of Excellence: Built a central CoE for business excellence and project management.
+GLOBAL RETAIL CLIENT (Bengaluru, India)
+Management Executive (Contractual) | Jun 2022 – Dec 2022
+• Operating Models: Performed operational due diligence across captive and outsourced setups.
+"""
+
+
+def test_title_line_dates_end_each_role_and_the_place_is_read():
+    model = {"education_and_experience": {"experience": [
+        {"company_name": "KESTREL LABS", "designation": "Founder & Business Lead", "from_date": "Jun 2023", "to_date": "Present"},
+        {"company_name": "Harbourline Pharma", "designation": "Head of Transformation", "from_date": "Dec 2022", "to_date": "May 2023"},
+    ]}}
+    jobs = ground_profile(_profile(**model), TITLE_DATES_TEXT).education_and_experience.experience
+    kestrel, harbour = jobs
+    # read from the entry, not from the summary that names the company first
+    assert "networking platform" in (kestrel.description or "") + (kestrel.key_outcomes or "")
+    text = (harbour.description or "") + (harbour.key_outcomes or "")
+    assert "Enterprise Strategy" in text and "Centre of Excellence" in text
+    # the title/date line is not description, and the next (older) entry is not this one's
+    assert "Dec 2022" not in text and "GLOBAL RETAIL" not in text and "Operating Models" not in text
+    assert (kestrel.location, harbour.location) == ("Pune, India", "Bengaluru, India")
