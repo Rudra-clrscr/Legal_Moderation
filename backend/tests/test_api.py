@@ -210,6 +210,13 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
         "/api/admin/sql-schemas/{schema_id}/activate": {"post"},
         "/api/admin/sql-schemas/{schema_id}": {"delete"},
         "/api/admin/sql-schemas/preview": {"post"},
+        "/api/admin/field-memory": {"get"},
+        "/api/admin/field-memory/terms": {"get", "post"},
+        "/api/admin/field-memory/terms/{term_id}": {"patch"},
+        "/api/admin/field-memory/industry-terms": {"get", "post"},
+        "/api/admin/field-memory/industry-terms/{term_id}": {"patch"},
+        "/api/admin/field-memory/sync": {"post"},
+        "/api/admin/field-memory/preview": {"post"},
     }
     paths = spec["paths"]
     assert set(paths.keys()) == set(expected_operations.keys())

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import date
 import re
+from typing import TYPE_CHECKING
 from difflib import SequenceMatcher
 from urllib.parse import urlparse
 
@@ -29,6 +30,9 @@ from app.profile_schemas import (
     platform_from_url,
     sync_job_profile,
 )
+
+if TYPE_CHECKING:  # pragma: no cover
+    from app.services.field_memory import FieldMemory
 
 _MAX_SOCIAL_LINKS = 10
 _NAME_SCAN_LINES = 15
@@ -2396,10 +2400,13 @@ def ground_profile(
     resume_text: str,
     primary_phone: str | None = None,
     earlier_starts: list[str] | None = None,
+    memory: FieldMemory | None = None,
 ) -> BONCProfileExtraction:
     """Correct names, links and ongoing flags in place using evidence from ``resume_text``, and
     clear the alternate phone number when it is the user's primary (registered) number.
-    ``earlier_starts``: start dates of the older roles autofill left out (for total experience)."""
+    ``earlier_starts``: start dates of the older roles autofill left out (for total experience).
+    ``memory``: the known skills, tools and industries (spelling, skill or tool, industry from
+    the employers' names; see app.services.field_memory)."""
     _drop_primary_phone(profile, primary_phone)
     earlier_starts = [d for d in (_full_year(x) for x in earlier_starts or []) if d]
     if not resume_text:
@@ -2445,6 +2452,8 @@ def ground_profile(
     _ground_address(profile, resume_text)
     _clean_address_levels(profile)
     _ground_job_profile(profile, resume_text, earlier_starts)
+    if memory is not None:
+        memory.apply(profile, resume_text)
     # Autofill stops at 6 secondary skills (after the section top-up and the tools move); the
     # user adds any others by hand.
     ee.skills.secondary = ee.skills.secondary[:AUTOFILL_MAX_SECONDARY_SKILLS]
