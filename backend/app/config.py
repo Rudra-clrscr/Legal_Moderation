@@ -143,6 +143,17 @@ class Settings(BaseSettings):
     # server-to-server calls (the .NET backend) never need it.
     cors_origins: str = ""
 
+    # --- Field memory: known skills, tools and industries (app/services/field_memory.py) ----------
+    field_memory_enabled: bool = True
+    # List the known skills and tools a resume contains in the model's prompt (else only the
+    # after-model check uses the memory). Off: with qwen3.5:2b the list made skills+tools worse
+    # (F1 92.5% -> 78.6% on 20 vision resumes, 2026-12-15): the model copied names from it or
+    # stopped listing its own. Worth a new test with a bigger model.
+    field_memory_prompt_hint: bool = False
+    # Read BONC's lists (CandidateTaxonomy) and users' edits after autofill this often, read only
+    # (0 = only when an admin asks: POST /api/admin/field-memory/sync).
+    field_memory_sync_minutes: float = 360.0
+
     @field_validator("auth_style", mode="before")
     @classmethod
     def _normalise_auth_style(cls, v: object) -> object:
@@ -192,6 +203,11 @@ class Settings(BaseSettings):
     def sql_schemas_file(self) -> Path:
         """Uploaded/configured target SQL schemas for the gateway & sandbox."""
         return self.data_dir / "sql_schemas.json"
+
+    @property
+    def field_memory_file(self) -> Path:
+        """The field memory's SQLite database (see app.services.field_memory)."""
+        return self.data_dir / "field_memory.db"
 
     @property
     def sandbox_db_file(self) -> Path:

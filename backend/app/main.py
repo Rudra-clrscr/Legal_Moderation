@@ -61,6 +61,13 @@ _OPENAPI_TAGS = [
         "give the model extra instructions, and add new fields the model fills.",
     },
     {
+        "name": "Admin: Field memory",
+        "description": "The skills, tools and industries autofill knows: BONC's lists, a starting taxonomy, and what users "
+        "change after autofill. The known names a resume contains are listed in the model's prompt, and its answer is "
+        "checked against them (spelling, skill or tool, industry from the employers' names). Review names users added, "
+        "block wrong ones, add your own.",
+    },
+    {
         "name": "Admin: SQL Gateway & Sandbox",
         "description": "Manage target SQL schemas (including the pre-loaded BONC MSSQL preset), import SQL DDL / CSV schemas, "
         "and test SQL mapping in an isolated sandbox database.",
@@ -96,6 +103,28 @@ async def _warm_up(container: Container, app: FastAPI | None = None) -> None:
         logger.warning("Embedding model warm-up failed", exc_info=True)
 
 
+_FIELD_MEMORY_FIRST_SYNC_S = 60.0  # after start-up, once the model has loaded
+
+
+async def _field_memory_sync_loop(c: Container) -> None:
+    """Teach the field memory BONC's lists and users' edits after autofill (read only), now and then."""
+    await asyncio.sleep(_FIELD_MEMORY_FIRST_SYNC_S)
+    while True:
+        writer = c.profile_db_writer
+        if c.field_memory is not None and writer is not None and writer.is_configured:
+            try:
+                report = await asyncio.to_thread(c.field_memory.sync_from_bonc, writer)
+                logger.info(
+                    "Field memory sync: %d BONC names (%d new), %d users checked, %d changed, %d names added, "
+                    "%d activated%s",
+                    report.taxonomy_terms, report.taxonomy_added, report.users_checked, report.users_changed,
+                    report.names_added, report.names_activated, f", error: {report.error}" if report.error else "",
+                )
+            except Exception:
+                logger.warning("Field memory sync failed", exc_info=True)
+        await asyncio.sleep(max(60.0, c.settings.field_memory_sync_minutes * 60.0))
+
+
 def create_app(
     settings: Settings | None = None,
     container: Container | None = None,
@@ -112,10 +141,14 @@ def create_app(
         if container is None and c.settings.llm_load_on_startup:
             app.state.llm_warming = True
             warm_task = asyncio.create_task(_warm_up(c, app))
+        sync_task = None
+        if container is None and c.field_memory is not None and c.settings.field_memory_sync_minutes > 0:
+            sync_task = asyncio.create_task(_field_memory_sync_loop(c))
         yield
         app.state.llm_warming = False
-        if warm_task and not warm_task.done():
-            warm_task.cancel()
+        for task in (warm_task, sync_task):
+            if task and not task.done():
+                task.cancel()
         if container is None:
             c.llm.close()  # stop the LLM worker process
 
