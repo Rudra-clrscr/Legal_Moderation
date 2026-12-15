@@ -9,6 +9,7 @@ from app.services.analysis_service import AnalysisService
 from app.services.chunker import MarkdownChunker
 from app.services.document_parser import DocumentParser
 from app.services.document_registry import DocumentRegistry
+from app.services.field_memory import FieldMemory
 from app.services.ingestion_service import IngestionService
 from app.services.llm_generator import LLMGenerator
 from app.services.profile_extractor import ProfileExtractionService
@@ -37,6 +38,7 @@ class Container:
     profile_db_writer: ProfileDbWriter | None = None
     resume_jobs: ResumeJobManager | None = None  # background resume autofill jobs
     resume_batches: ResumeBatchManager | None = None  # bulk processing of resumes stored by the profile page
+    field_memory: FieldMemory | None = None  # known skills, tools and industries
 
 
 def build_container(settings: Settings) -> Container:
@@ -53,7 +55,12 @@ def build_container(settings: Settings) -> Container:
     embedder = Embedder(settings.embedding_model, settings.embedding_device, settings.embedding_batch_size)
     vector_store = VectorStore(settings.chroma_dir, settings.chroma_collection, embedder)
     llm = LLMGenerator.from_settings(settings)
-    profile_extractor = ProfileExtractionService(parser, llm, settings)
+    field_memory = (
+        FieldMemory(settings.field_memory_file, prompt_hint=settings.field_memory_prompt_hint)
+        if settings.field_memory_enabled
+        else None
+    )
+    profile_extractor = ProfileExtractionService(parser, llm, settings, field_memory)
 
     return Container(
         settings=settings,
@@ -70,4 +77,5 @@ def build_container(settings: Settings) -> Container:
         sandbox_runner=SqliteSandboxRunner(settings.sandbox_db_file),
         profile_db_writer=ProfileDbWriter(settings),
         resume_jobs=ResumeJobManager(),
+        field_memory=field_memory,
     )

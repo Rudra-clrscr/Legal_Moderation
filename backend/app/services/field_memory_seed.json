@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "about": "Starting values of the autofill field memory (app/services/field_memory.py). A name is a string, or a list: the name first, then other spellings of the same thing (aliases). kind: skill or tool (a tool is software, a framework, a platform or a language, as in BONC's CandidateTaxonomy). Industries map words in an employer's name to one of the 17 industry clusters; isic lists the UN ISIC Rev. 4 sections that belong to the cluster.",
+  "terms": [
+    {"domain": "IT, Software & AI", "category": "Technical", "kind": "tool", "names": [
+      "Python", ["JavaScript", "JS"], "TypeScript", "Java", "C#", "C++", ["Golang", "Go lang"], "Rust", "Ruby", "PHP", "Swift", "Kotlin", "Dart", "Scala", ["Bash", "Shell Scripting", "Bash/Shell"], "PowerShell", "SQL", "PL/SQL", "T-SQL", "VB.NET", "MATLAB",
+      ["React", "ReactJS", "React.js", "React JS"], ["Angular", "AngularJS", "Angular JS"], ["Vue.js", "VueJS", "Vue JS"], ["Next.js", "NextJS", "Next JS"], ["HTML5", "HTML"], ["CSS3", "CSS"], ["Tailwind CSS", "TailwindCSS", "Tailwind"], "Bootstrap", "jQuery", "Redux", "Flutter", "React Native", "SwiftUI", "Jetpack Compose", ["WebAssembly", "Wasm"],
+      ["Node.js", "NodeJS", "Node JS"], ["Express.js", "ExpressJS"], ".NET", ".NET Core", ["ASP.NET", "ASP .NET"], "ASP.NET Core", "ASP.NET MVC", "Entity Framework", "Spring Boot", "Spring", "Hibernate", "Django", "Flask", "FastAPI", ["Ruby on Rails", "Rails"], "Laravel", "GraphQL", "gRPC",
+      ["PostgreSQL", "Postgres"], "MySQL", ["SQL Server", "Microsoft SQL Server", "MS SQL Server", "MSSQL"], ["Oracle Database", "Oracle DB"], "MongoDB", "Redis", "Elasticsearch", "Cassandra", "DynamoDB", "Snowflake", "BigQuery", "SQLite", "Firebase", ["Amazon S3", "AWS S3"],
+      ["AWS", "Amazon Web Services"], ["Microsoft Azure", "Azure"], ["Google Cloud", "GCP", "Google Cloud Platform"], "Docker", ["Kubernetes", "K8s"], "Terraform", "Ansible", "Jenkins", "GitHub Actions", ["GitLab CI/CD", "GitLab CI"], "Linux", "Nginx", "Cloudflare", "Git", "GitHub", "GitLab", "Bitbucket", "Jira", "Confluence", "Visual Studio", ["VS Code", "Visual Studio Code"], "Postman", ["Swagger", "OpenAPI"], "IIS",
+      ["Apache Spark", "PySpark"], ["Apache Kafka", "Kafka"], ["Apache Airflow", "Airflow"], ["Power BI", "PowerBI"], "Tableau", "Looker", ["Microsoft Excel", "MS Excel", "Excel"], "Pandas", "NumPy",
+      "PyTorch", "TensorFlow", ["Scikit-learn", "sklearn"], "Keras", "LangChain", "Hugging Face", ["ChatGPT", "Chat GPT"], "Claude",
+      "Selenium", "Cypress", "Playwright", "Appium", ["JMeter", "Apache JMeter"],
+      "SAP", ["SAP S/4HANA", "S/4HANA", "SAP S4HANA", "S4 HANA"], "SAP FICO", "SAP MM", "SAP SD", ["Oracle NetSuite", "NetSuite"], ["Microsoft Dynamics 365", "Dynamics 365", "D365"], "Salesforce", ["Zoho", "Zoho CRM"], "HubSpot", "ServiceNow", "Workday", ["Tally", "Tally Prime", "Tally ERP 9", "TallyPrime"], "Odoo"
+    ]},
+    {"domain": "IT, Software & AI", "category": "Technical", "kind": "skill", "names": [
+      ["Progressive Web Apps", "PWA"], ["Microservices", "Microservices Architecture"], ["REST APIs", "REST API", "RESTful APIs", "RESTful API", "Web API", "Web APIs"], "Event-Driven Architecture", ["Serverless", "Serverless Architecture"], "Software Development", "Web Development", "Mobile App Development", "Full Stack Development", "Object-Oriented Programming", "Data Structures", "Algorithms", "System Design",
+      "Data Warehousing", ["ETL", "ETL Pipelines", "ELT"], "Statistical Modeling", "A/B Testing", "Data Governance", "Data Analysis", ["Data Analytics", "Data Analysis & Reporting"], "Data Science", "Data Engineering", "Data Visualization", "Business Intelligence", "Advanced Excel", "KPI Reporting",
+      "Artificial Intelligence", "Machine Learning", "Deep Learning", ["Natural Language Processing", "NLP"], "Computer Vision", ["Large Language Models", "LLMs", "LLM"], ["Retrieval-Augmented Generation", "RAG"], "Prompt Engineering", "MLOps", ["Model Fine-Tuning", "Fine-Tuning"], "Agentic AI Workflows", "Generative AI",
+      ["Cyber Security", "Cybersecurity"], "Network Security", ["Identity & Access Management", "Identity and Access Management"], "Penetration Testing", "SIEM", "SOC Operations", "Cryptography", "Cloud Security", "Zero Trust Architecture", "ISO 27001", ["GDPR Compliance", "GDPR"], "DPDP Compliance", "TCP/IP", "DNS", ["VPN", "VPNs"], "Cloud Computing", "DevOps", ["CI/CD", "CI/CD Pipelines"], "Linux Administration", "Infrastructure as Code",
+      "Manual Testing", ["Automation Testing", "Automated Testing", "Test Automation"], ["Performance Testing", "Load Testing"], "API Testing", ["Test-Driven Development", "TDD"], "Regression Testing", "Functional Testing", ["Quality Assurance", "QA Testing"]
+    ]},
+    {"domain": "Finance, Accounting, Banking & Legal", "category": "Domain", "kind": "skill", "names": [
+      "Accounting", "General Ledger", ["Accounts Payable", "AP"], ["Accounts Receivable", "AR"], "Bank Reconciliation", ["Financial Modeling", "Financial Modelling"], ["Budgeting & Forecasting", "Budgeting and Forecasting"], "Budgeting", "Cost Accounting", "IFRS", ["US GAAP", "GAAP"], "Ind AS", ["Auditing", "Audit"], "Financial Analysis", ["Financial Planning & Analysis", "FP&A"], "Financial Reporting",
+      "Taxation", "Corporate Tax", "Direct Taxation", "Indirect Taxation", ["GST", "GST Filing"], "VAT", "Sales Tax", "Transfer Pricing", ["Payroll Processing", "Payroll"], "Statutory Compliance", ["Anti-Money Laundering", "AML"], "KYC",
+      ["Credit Risk Analysis", "Credit Risk"], "Underwriting", "Treasury Management", "Corporate Finance", ["M&A Valuation", "Valuation"], "Portfolio Management", "Algorithmic Trading", "Payment Gateways", "SWIFT", "ISO 20022", "Risk Management",
+      ["Contract Drafting", "Contract Drafting & Negotiation"], "Contract Negotiation", "Corporate Law", "Intellectual Property", ["Labour Law", "Labor Law", "Employment Law"], "Regulatory Affairs", "Dispute Resolution", "Company Secretarial Practice", "Data Privacy Law", "Legal Compliance", "Corporate Governance"
+    ]},
+    {"domain": "Sales, Marketing, Product & Design", "category": "Domain", "kind": "skill", "names": [
+      "Sales", "B2B Sales", ["B2C Sales", "B2C Retail Sales"], "Sales Management", "B2B Sales Management", ["Enterprise Account Management", "Account Management"], "Lead Generation", "Cold Calling", "Cold Outreach", "Pipeline Management", "Consultative Selling", ["Channel Sales", "Partner Sales"], ["Key Account Management", "KAM"], ["Bid Management", "Tender Management"], "Business Development", ["Customer Relationship Management", "CRM"], "New Client Acquisition", "Client Acquisition", "Inside Sales", "Field Sales", "Pre-Sales", "Go-To-Market Strategy",
+      "Digital Marketing", "SEO", "SEM", "PPC", "Content Marketing", "Email Marketing", "Marketing Automation", ["Conversion Rate Optimization", "CRO"], "Affiliate Marketing", "Social Media Management", "Social Media Marketing", "Public Relations", "Brand Management", "Market Research", "Performance Marketing",
+      "Product Strategy", ["Roadmap Planning", "Product Roadmap"], "User Stories", "PRD", ["Agile", "Agile Methodology", "Agile Methodologies"], "Scrum", "Kanban", "Waterfall", "Six Sigma", "Stakeholder Management", "Project Management", "Program Management", "Product Management", "Operations Management", "Business Transformation", "Process Optimization", "Process Improvement", "Business Analysis", "Requirements Gathering",
+      ["UI/UX Design", "UI/UX", "UX/UI Design"], "UX Design", "UI Design", "Wireframing", "Prototyping", "User Research", "Design Systems", "Graphic Design", "Video Editing", "Copywriting", "3D Modeling"
+    ]},
+    {"domain": "Sales, Marketing, Product & Design", "category": "Technical", "kind": "tool", "names": [
+      "Google Ads", ["Meta Ads", "Facebook Ads"], "Google Analytics", "Mailchimp", "Canva", "SEMrush", "Ahrefs", "LinkedIn Sales Navigator", "Apollo.io", "ZoomInfo",
+      "PMP", "Lean Six Sigma", "Asana", "Notion", "Trello", "Miro", ["MS Project", "Microsoft Project"], "Smartsheet",
+      "Figma", "FigJam", ["Adobe Photoshop", "Photoshop"], ["Adobe Illustrator", "Illustrator"], ["Adobe Premiere Pro", "Premiere Pro"], ["Adobe After Effects", "After Effects"], ["Adobe XD"], "Adobe Creative Suite", "Blender", "Sketch"
+    ]},
+    {"domain": "Engineering, Manufacturing, Supply Chain & Trades", "category": "Technical", "kind": "tool", "names": [
+      "AutoCAD", "SolidWorks", "CATIA", "Revit", ["STAAD.Pro", "STAAD Pro"], "ANSYS", "Creo", "Primavera P6", "MS Office"
+    ]},
+    {"domain": "Engineering, Manufacturing, Supply Chain & Trades", "category": "Domain", "kind": "skill", "names": [
+      "Mechanical Design", "Electrical Engineering", "Civil Engineering", "Structural Engineering", ["Chemical Process Engineering", "Process Engineering"], "Industrial Engineering", "Embedded Systems", "PCB Design", ["PLC Programming", "PLC"], "SCADA", "Robotics",
+      "Lean Manufacturing", "DMAIC", ["Total Quality Management", "TQM"], "ISO 9001", ["Root Cause Analysis", "RCA"], ["CNC Machining", "CNC"], "Welding", "Preventive Maintenance", "Industrial Safety", "OSHA", "HSE", "Quality Control", ["QA/QC", "QA QC"],
+      "Supply Chain Management", "Demand Forecasting", "Inventory Management", ["Warehouse Management", "WMS"], "Freight Management", "Customs Clearance", "Incoterms", "Vendor Management", "Strategic Sourcing", "Procurement", "Cold Chain Logistics", "Fleet Management", "Last-Mile Delivery", "Logistics Management",
+      "Electrical Wiring", "HVAC", "Plumbing", "Carpentry", "Heavy Machinery Operation", "Commercial Driving", ["Facility Management", "Facilities Management"], ["Construction Site Supervision", "Site Supervision"]
+    ]},
+    {"domain": "Healthcare, Life Sciences, Education & Hospitality", "category": "Domain", "kind": "skill", "names": [
+      "Patient Care", "Triage", ["Electronic Health Records", "EHR", "EMR"], "Phlebotomy", "Radiology", "Pharmacy Dispensing", "Clinical Trials", "Medical Coding", "ICD-10", "Telemedicine", ["HIPAA Compliance", "HIPAA"],
+      ["Good Manufacturing Practice", "GMP"], ["Good Laboratory Practice", "GLP"], "HPLC", "Chromatography", "Molecular Biology", "Regulatory Submissions",
+      "Curriculum Development", "Instructional Design", "Classroom Management", ["Learning Management Systems", "LMS"], "Corporate Training", "Educational Assessment", "Special Education",
+      "POS Operations", "Merchandising", "Visual Merchandising", "Food Safety", "HACCP", "Culinary Arts", "Front Desk Operations", "Event Management", "Customer Support", "Customer Service", "Complaint Resolution", "Recruitment", "Talent Acquisition", "Human Resources", "Employee Engagement", "Onboarding"
+    ]},
+    {"domain": "Healthcare, Life Sciences, Education & Hospitality", "category": "Technical", "kind": "tool", "names": [
+      "Zendesk", "Freshdesk"
+    ]},
+    {"domain": "Non-technical", "category": "Non-Technical", "kind": "skill", "names": [
+      "Critical Thinking", ["Analytical Reasoning", "Analytical Skills", "Analytical Thinking"], ["Problem Solving", "Complex Problem Solving", "Problem-Solving"], ["Decision Making", "Structured Decision Making", "Decision-Making"], "Systems Thinking", "Strategic Planning", "Strategic Thinking", "Data Literacy", "Design Thinking", "Creative Thinking", "Research", "Attention to Detail",
+      "Communication", "Verbal Communication", "Written Communication", "Communication Skills", "Active Listening", ["Public Speaking", "Public Speaking & Presentation"], "Presentation Skills", ["Storytelling", "Business Storytelling"], "Cross-Cultural Communication", "Negotiation", "Persuasion", ["Conflict Resolution", "Conflict Resolution & Mediation"], ["Emotional Intelligence", "EQ"], "Relationship Building", "Interpersonal Skills",
+      "Leadership", "Team Leadership", "Team Handling", "Team Management", "People Management", "Coaching", "Mentoring", "Delegation", "Performance Management", "Change Management", "Executive Presence", "Interviewing", ["Diversity, Equity & Inclusion", "DEI"], "Succession Planning",
+      "Adaptability", "Resilience", "Time Management", "Prioritization", "Accountability", "Self-Motivation", "Continuous Learning", "Integrity", "Reliability", "Remote Collaboration", "Teamwork", "Collaboration", "Multitasking", "Goal Orientation", "Product Knowledge", "Work Ethic"
+    ]}
+  ],
+  "industries": {
+    "Technology & Software": {
+      "keywords": ["software", "softwares", "technology", "technologies", "tech", "infotech", "infosystems", "it services", "it solutions", "saas", "cloud", "cyber", "data", "digital labs", "computer", "computers", "internet"],
+      "isic": ["Information & Communication (IT, Telecom, Media)"]
+    },
+    "Healthcare & Pharma": {
+      "keywords": ["pharma", "pharmaceutical", "pharmaceuticals", "hospital", "hospitals", "healthcare", "health care", "health", "clinic", "clinics", "medical", "life sciences", "lifesciences", "biotech", "biotechnology", "diagnostics", "biologics"],
+      "isic": ["Human Health & Social Work Activities"]
+    },
+    "Consumer & Retail": {
+      "keywords": ["retail", "retailers", "fashion", "apparel", "apparels", "fmcg", "consumer", "consumer products", "supermarket", "hypermarket", "mart", "store", "stores", "garments", "cosmetics", "jewellers", "jewellery"],
+      "isic": ["Wholesale & Retail Trade; Repair of Motor Vehicles"]
+    },
+    "Logistics & Supply Chain": {
+      "keywords": ["logistics", "shipping", "freight", "courier", "couriers", "cargo", "supply chain", "warehousing", "transport", "transportation", "movers", "forwarding"],
+      "isic": ["Transportation & Storage"]
+    },
+    "Banking, Financial Services & Insurance": {
+      "keywords": ["bank", "banking", "finance", "financial", "financial services", "finserv", "capital", "insurance", "credit", "securities", "fintech", "nbfc", "payments", "wealth", "investments", "investment", "mutual fund", "lending", "broking", "stock exchange"],
+      "isic": ["Financial & Insurance Activities"]
+    },
+    "Manufacturing & Industrial": {
+      "keywords": ["manufacturing", "manufacturers", "industrial", "steel", "cement", "chemicals", "chemical", "textiles", "textile", "plastics", "polymers", "engineering works", "machinery", "fabrication", "foundry", "metals", "paper mills", "electricals", "electronics manufacturing"],
+      "isic": ["Manufacturing", "Mining & Quarrying"]
+    },
+    "Energy & Utilities": {
+      "keywords": ["petroleum", "oil", "oil and gas", "oil & gas", "gas", "energy", "power", "solar", "electricity", "utilities", "refinery", "refineries", "renewable", "renewables", "wind energy", "lubricants", "petrochemicals"],
+      "isic": ["Electricity, Gas, Steam & Air Conditioning Supply", "Water Supply, Sewerage & Waste Management"]
+    },
+    "Education & EdTech": {
+      "keywords": ["school", "schools", "university", "college", "academy", "education", "educational", "edtech", "learning", "tutorials", "coaching centre", "vidyalaya", "vidyamandir"],
+      "isic": ["Education"]
+    },
+    "Media, Entertainment & Gaming": {
+      "keywords": ["media", "entertainment", "games", "gaming", "music", "films", "pictures", "broadcasting", "broadcast", "radio", "publishing", "publications", "news", "television", "advertising"],
+      "isic": ["Arts, Entertainment & Recreation"]
+    },
+    "Real Estate & Construction": {
+      "keywords": ["construction", "constructions", "realty", "real estate", "builders", "properties", "infrastructure", "infra", "housing", "developers and builders", "interiors"],
+      "isic": ["Construction", "Real Estate Activities"]
+    },
+    "Telecom": {
+      "keywords": ["telecom", "telecommunications", "communications", "telematics", "wireless", "broadband", "telecoms", "mobile networks"],
+      "isic": []
+    },
+    "Automotive & Mobility": {
+      "keywords": ["automotive", "motors", "auto", "automobile", "automobiles", "cars", "mobility", "vehicles", "tyres", "tires"],
+      "isic": []
+    },
+    "Travel, Hospitality & Food Services": {
+      "keywords": ["hotel", "hotels", "resort", "resorts", "airlines", "airline", "airways", "aviation", "travel", "travels", "tours", "hospitality", "restaurant", "restaurants", "cruises", "cruise", "catering", "cafe", "foods and beverages"],
+      "isic": ["Accommodation & Food Service Activities"]
+    },
+    "Professional Services & Consulting": {
+      "keywords": ["consulting", "consultancy", "consultants", "advisory", "advisors", "legal", "law firm", "solicitors", "chartered accountants", "associates", "staffing", "recruitment", "outsourcing", "bpo", "business services", "manpower"],
+      "isic": ["Professional, Scientific & Technical Activities", "Administrative & Support Service Activities"]
+    },
+    "Government & Public Sector": {
+      "keywords": ["government", "govt", "ministry", "municipal", "municipality", "corporation of india", "public sector", "police", "army", "navy", "air force", "railways", "state government", "central government"],
+      "isic": ["Public Administration & Defense", "Activities of Extraterritorial Organizations (NGOs/UN)"]
+    },
+    "Agriculture & Food Processing": {
+      "keywords": ["agri", "agro", "agriculture", "agricultural", "farm", "farms", "dairy", "foods", "food processing", "seeds", "fertilizer", "fertilizers", "fisheries", "poultry", "plantations"],
+      "isic": ["Agriculture, Forestry & Fishing"]
+    },
+    "Non-Profit & Social Impact": {
+      "keywords": ["foundation", "ngo", "charity", "charitable", "non-profit", "nonprofit", "welfare", "social enterprise"],
+      "isic": ["Other Service Activities", "Activities of Households as Employers"]
+    }
+  }
+}

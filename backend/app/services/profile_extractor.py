@@ -44,6 +44,7 @@ from app.services.profile_fields import (
     custom_output_schema,
     prompt_additions,
 )
+from app.services.field_memory import FieldMemory
 from app.services.profile_grounding import ground_profile
 from app.services.profile_image_extractor import extract_profile_image
 
@@ -220,9 +221,11 @@ _NOTES_END = "\n\nAllowed enum values"
 _ENUMS_END = "\n\n<resume_text>"
 
 
-def build_profile_prompt(resume_text: str, fields: ProfileFieldConfig | None = None) -> str:
+def build_profile_prompt(resume_text: str, fields: ProfileFieldConfig | None = None, hint: str | None = None) -> str:
     """The user prompt. Admin hints and custom fields (``fields``) are added at fixed points;
-    without them the prompt is exactly the tuned default."""
+    without them the prompt is exactly the tuned default. ``hint``: the known skills and tools
+    this resume contains (field memory), just before the resume, so the fixed part before it
+    stays in the model's prompt cache."""
     prompt = _base_profile_prompt(resume_text)
     block, notes, enums = prompt_additions(fields)
     if block:
@@ -231,6 +234,8 @@ def build_profile_prompt(resume_text: str, fields: ProfileFieldConfig | None = N
         prompt = prompt.replace(_NOTES_END, "\n" + "\n".join(notes) + _NOTES_END, 1)
     if enums:
         prompt = prompt.replace(_ENUMS_END, "\n" + "\n".join(enums) + _ENUMS_END, 1)
+    if hint:
+        prompt = prompt.replace(_ENUMS_END, "\n\n" + hint.strip() + _ENUMS_END, 1)
     return _compact_shape(prompt)
 
 
@@ -705,12 +710,18 @@ class ExtractionEvent:
     custom: dict[str, Any] | None = None  # the admin's custom fields, by slug
 
 
-def _profile_messages(resume_text: str, fields: ProfileFieldConfig | None = None) -> list[ChatMessage]:
-    return [ChatMessage("system", PROFILE_SYSTEM_PROMPT), ChatMessage("user", build_profile_prompt(resume_text, fields))]
+def _profile_messages(
+    resume_text: str, fields: ProfileFieldConfig | None = None, hint: str | None = None
+) -> list[ChatMessage]:
+    return [ChatMessage("system", PROFILE_SYSTEM_PROMPT), ChatMessage("user", build_profile_prompt(resume_text, fields, hint))]
 
 
 def _partial_profile(
-    raw: str, resume_text: str, primary_phone: str | None = None, fields: ProfileFieldConfig | None = None
+    raw: str,
+    resume_text: str,
+    primary_phone: str | None = None,
+    fields: ProfileFieldConfig | None = None,
+    memory: FieldMemory | None = None,
 ) -> tuple[BONCProfileExtraction, dict[str, Any]] | None:
     """The profile (and custom fields) from a reply still being written, cut after its last
     finished value: its last line break or its last comma outside a string (the reply is written
@@ -724,7 +735,7 @@ def _partial_profile(
         profile = BONCProfileExtraction.model_validate(payload)
     except (LLMGenerationError, ValidationError):
         return None
-    grounded = ground_profile(profile, resume_text, primary_phone, earlier_starts)
+    grounded = ground_profile(profile, resume_text, primary_phone, earlier_starts, memory)
     return grounded, clean_custom_values(custom_raw, fields, resume_text)
 
 
@@ -750,10 +761,13 @@ def _log_model_call(llm: Any, seconds: float, first_token_s: float | None) -> No
 class ProfileExtractionService:
     """Extracts structured BONC profile data (and optional photo) from resumes without persistence."""
 
-    def __init__(self, parser: DocumentParser, llm: LLMGenerator, settings: Settings) -> None:
+    def __init__(
+        self, parser: DocumentParser, llm: LLMGenerator, settings: Settings, memory: FieldMemory | None = None
+    ) -> None:
         self._parser = parser
         self._llm = llm
         self._settings = settings
+        self.memory = memory  # known skills, tools and industries (app.services.field_memory)
         self._warmed_key: tuple[str | None, int | None] | None = None
         self._warm_lock: asyncio.Lock | None = None
 
@@ -818,10 +832,10 @@ class ProfileExtractionService:
             await gen.aclose()
         return text
 
-    def _fit_to_context(self, resume_text: str, fields: ProfileFieldConfig | None = None) -> str:
+    def _fit_to_context(self, resume_text: str, fields: ProfileFieldConfig | None = None, hint: str | None = None) -> str:
         fixed_tokens = self._llm.count_tokens(
             self._llm.render_prompt(
-                [ChatMessage("system", PROFILE_SYSTEM_PROMPT), ChatMessage("user", build_profile_prompt("", fields))]
+                [ChatMessage("system", PROFILE_SYSTEM_PROMPT), ChatMessage("user", build_profile_prompt("", fields, hint))]
             )
         )
         budget = self._llm.context_window - self._settings.profile_max_new_tokens - fixed_tokens - _SAFETY_MARGIN_TOKENS
@@ -993,7 +1007,8 @@ class ProfileExtractionService:
             if not resume_text:
                 raise DocumentUnreadableError("No readable text could be extracted from the resume.")
 
-            messages = _profile_messages(self._fit_to_context(resume_text, fields), fields)
+            hint = self.memory.prompt_hint(resume_text) if self.memory is not None else None
+            messages = _profile_messages(self._fit_to_context(resume_text, fields, hint), fields, hint)
             options = self._options(fields)
 
             # Extract profile photo concurrently while the LLM runs so it adds zero wall-clock overhead.
@@ -1019,7 +1034,9 @@ class ProfileExtractionService:
                         or time.monotonic() - last_emit < _PARTIAL_INTERVAL_S
                     ):
                         continue
-                    partial = await asyncio.to_thread(_partial_profile, raw_output, resume_text, primary_phone, fields)
+                    partial = await asyncio.to_thread(
+                        _partial_profile, raw_output, resume_text, primary_phone, fields, self.memory
+                    )
                     if partial is None:
                         continue
                     partial_profile, partial_custom = partial
@@ -1047,6 +1064,6 @@ class ProfileExtractionService:
         except ValidationError as exc:
             logger.warning("Profile schema validation failed: %s", exc)
             raise LLMGenerationError("Extracted resume data did not match the profile schema.") from exc
-        ground_profile(profile, resume_text, primary_phone, earlier_starts)
+        ground_profile(profile, resume_text, primary_phone, earlier_starts, self.memory)
         profile.profile_image = profile_image
         yield ExtractionEvent("result", profile=profile, custom=clean_custom_values(custom_raw, fields, resume_text))

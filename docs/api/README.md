@@ -22,6 +22,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | [**Profile endpoints**](profile-endpoints.md) | Every profile endpoint in one place: what each does, who calls it, sign-in |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
 | [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
+| [Admin: skills memory](field-memory.md) | The skills, tools and industries autofill knows: review names users added, block wrong ones, learn from BONC |
 | [System](system.md) | Health check, engine setting |
 
 ## All endpoints
@@ -53,6 +54,13 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | PUT | `/api/admin/profile-fields` | Save the field layout | Admin |
 | POST | `/api/admin/profile-fields/prompt-preview` | Preview the model prompt for a layout | Admin |
 | POST | `/api/admin/profile-fields/reset` | Back to the built-in layout | Admin |
+| GET | `/api/admin/field-memory` | Skills memory summary | Admin |
+| GET, POST | `/api/admin/field-memory/terms` | List or add known skills and tools | Admin |
+| PATCH | `/api/admin/field-memory/terms/{term_id}` | Rename, make a skill or tool, approve or block | Admin |
+| GET, POST | `/api/admin/field-memory/industry-terms` | List or add employer → industry mappings | Admin |
+| PATCH | `/api/admin/field-memory/industry-terms/{term_id}` | Change or approve an industry mapping | Admin |
+| POST | `/api/admin/field-memory/sync` | Learn from BONC's lists and users' edits now (read only) | Admin |
+| POST | `/api/admin/field-memory/preview` | The known names a resume text contains | Admin |
 | GET | `/api/admin/sql-schemas` | List registered target SQL schemas (including `bonc_mssql` preset) and DB configuration status | Admin |
 | POST | `/api/admin/sql-schemas/import` | Import a custom SQL DDL, MSSQL CSV, or JSON schema and auto-map columns | Admin |
 | POST | `/api/admin/sql-schemas/{schema_id}/activate` | Set the active target SQL schema | Admin |

@@ -727,7 +727,7 @@
     <div role="tabpanel" id="panel-career" aria-labelledby="tab-career" hidden></div>
   </form>
   <div role="tabpanel" id="panel-sandbox" aria-labelledby="tab-sandbox" hidden></div>
-  <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden><div id="adm-stored"></div><div id="adm-main"></div></div>
+  <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden><div id="adm-stored"></div><div id="adm-memory"></div><div id="adm-main"></div></div>
 </main>
 
 <div class="actions">
@@ -3275,7 +3275,7 @@ async function admFetch(url, opts = {}) {
   return body;
 }
 
-function openAdmin() { srOpen(); if (!adm.cfg && !adm.busy) admLoad(); else renderAdmin(); }
+function openAdmin() { srOpen(); fmOpen(); if (!adm.cfg && !adm.busy) admLoad(); else renderAdmin(); }
 async function admLoad() {
   adm.busy = true; adm.error = null; renderAdmin();
   try {
@@ -3617,6 +3617,129 @@ async function admRunTest() {
   adm.test.running = false;
   renderAdmin();
 }
+
+/* ---------- Field memory: known skills, tools and industries ----------
+   GET /api/admin/field-memory (summary), GET/POST/PATCH …/terms, POST …/sync.
+   Renders into #adm-memory. Names users added come first (pending): approve or block them. */
+const FM = { base: '/api/admin/field-memory', pageSize: 50 };
+const fm = { summary: null, page: null, error: null, busy: false, query: '', status: 'pending', kind: '', offset: 0 };
+const FM_SOURCE = { seed: 'Starting list', bonc_taxonomy: 'BONC list', user_edit: 'Users', admin: 'Admin' };
+
+function fmOpen() {
+  const el = document.getElementById('adm-memory');
+  if (!el) return;
+  if (!el.dataset.ready) {
+    el.dataset.ready = '1';
+    el.innerHTML = `<section class="card section">
+      ${sectionHead('Skills memory', 'The skills, tools and industries autofill knows: a starting list, BONC\'s own lists (CandidateTaxonomy) and what job seekers change after autofill. After the model answers, a known name gets its usual capitals, moves to Skills or Tools as BONC lists it, and a blocked name is removed; the industry comes from the employers\' names. Names job seekers added wait here (pending) until a second job seeker adds them or you approve them.')}
+      <div id="fm-summary" class="sr-counts"></div>
+      <div class="sr-bar" style="margin-top:6px">
+        <input class="input" id="fm-q" placeholder="Search a name or spelling" style="max-width:240px">
+        <select class="input" id="fm-status" style="max-width:150px"><option value="pending">Waiting (pending)</option><option value="">Any status</option><option value="active">Active</option><option value="blocked">Blocked</option></select>
+        <select class="input" id="fm-kind" style="max-width:120px"><option value="">Skills & tools</option><option value="skill">Skills</option><option value="tool">Tools</option></select>
+        <button type="button" class="btn btn-outline btn-sm" data-fm="sync" style="margin-left:auto" title="Read BONC's lists and job seekers' edits now (read only)">Learn from BONC now</button>
+      </div>
+      <div id="fm-list"></div>
+      <div class="sr-bar">
+        <input class="input" id="fm-new-name" placeholder="Add a name, e.g. Forecourt Operations" style="max-width:260px">
+        <select class="input" id="fm-new-kind" style="max-width:110px"><option value="skill">Skill</option><option value="tool">Tool</option></select>
+        <input class="input" id="fm-new-aliases" placeholder="Other spellings, comma-separated (optional)" style="max-width:300px">
+        <button type="button" class="btn btn-primary btn-sm" data-fm="add">Add</button>
+      </div>
+    </section>`;
+  }
+  fmLoad();
+}
+
+async function fmLoad() {
+  fm.busy = true; fm.error = null; fmRender();
+  const q = new URLSearchParams({ limit: FM.pageSize, offset: fm.offset });
+  if (fm.query) q.set('query', fm.query);
+  if (fm.status) q.set('status', fm.status);
+  if (fm.kind) q.set('kind', fm.kind);
+  try {
+    [fm.summary, fm.page] = await Promise.all([admFetch(FM.base), admFetch(`${FM.base}/terms?${q}`)]);
+  } catch (e) {
+    fm.error = e.status === 404 && !e.body?.error ? 'This server has no skills memory yet. Deploy the latest version.' : e.message;
+  } finally { fm.busy = false; fmRender(); }
+}
+
+function fmRender() {
+  const sum = document.getElementById('fm-summary'), list = document.getElementById('fm-list');
+  if (!sum || !list) return;
+  const s = fm.summary;
+  const chip = (n, label, cls = '') => `<span class="sr-st ${cls}">${n} ${esc(label)}</span>`;
+  sum.innerHTML = s ? [
+    chip(s.terms.active || 0, 'active', 'done'), chip(s.terms.pending || 0, 'waiting', 'skipped'), chip(s.terms.blocked || 0, 'blocked', 'failed'),
+    chip(s.by_kind.skill || 0, 'skills'), chip(s.by_kind.tool || 0, 'tools'),
+    chip(Object.values(s.industry_terms || {}).reduce((a, b) => a + b, 0), 'industry words'),
+    chip(s.users_tracked, 'job seekers followed'),
+    `<span class="hint" style="margin:0">${s.last_sync ? `Last learned ${esc((s.last_sync.started_at || '').replace('T', ' ').slice(0, 16))} UTC${s.last_sync.error ? ` — <span class="sr-err">${esc(s.last_sync.error)}</span>` : ''}` : 'Not synced with BONC yet.'}</span>`,
+  ].join('') : (fm.busy ? '<span class="hint" style="margin:0">Loading…</span>' : '');
+  if (fm.error) { list.innerHTML = `<p class="sr-err">${esc(fm.error)}</p>`; return; }
+  const items = fm.page?.items || [];
+  if (!items.length) { list.innerHTML = fm.busy ? '' : `<p class="hint">${fm.status === 'pending' ? 'No names waiting for review.' : 'No names match.'}</p>`; return; }
+  const rows = items.map(t => `<tr>
+      <td><strong>${esc(t.name)}</strong>${t.aliases.length ? `<div class="sub">also: ${esc(t.aliases.join(', '))}</div>` : ''}</td>
+      <td><select class="input" data-fm-kind="${t.id}" style="max-width:96px"><option value="skill"${t.kind === 'skill' ? ' selected' : ''}>Skill</option><option value="tool"${t.kind === 'tool' ? ' selected' : ''}>Tool</option></select></td>
+      <td><span class="sr-st ${t.status === 'active' ? 'done' : t.status === 'blocked' ? 'failed' : 'skipped'}">${esc(t.status)}</span><div class="sub">${esc(FM_SOURCE[t.source] || t.source)}${t.locked ? ' · set by an admin' : ''}</div></td>
+      <td class="sub">${t.users_added} added · ${t.users_kept} kept · ${t.users_removed} removed</td>
+      <td style="white-space:nowrap">${t.status !== 'active' ? `<button type="button" class="btn btn-outline btn-sm" data-fm-status="active" data-id="${t.id}">Approve</button>` : ''}
+        ${t.status !== 'blocked' ? `<button type="button" class="btn btn-ghost btn-sm" data-fm-status="blocked" data-id="${t.id}" title="Autofill removes it from profiles">Block</button>` : ''}</td>
+    </tr>`).join('');
+  const total = fm.page.total, from = fm.offset + 1, to = fm.offset + items.length;
+  list.innerHTML = `<div class="sr-table-wrap" style="margin-top:10px"><table class="sr-table">
+      <thead><tr><th>Name</th><th>Kind</th><th>Status</th><th>Job seekers</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="sr-bar"><span class="hint" style="margin:0">${from}–${to} of ${total}</span>
+      ${fm.offset > 0 ? '<button type="button" class="btn btn-ghost btn-sm" data-fm="prev">Previous</button>' : ''}
+      ${to < total ? '<button type="button" class="btn btn-ghost btn-sm" data-fm="next">Next</button>' : ''}</div>`;
+}
+
+async function fmPatch(id, body, done) {
+  try { await admFetch(`${FM.base}/terms/${id}`, { method: 'PATCH', body: JSON.stringify(body) }); toast(done); fmLoad(); }
+  catch (e) { toast(e.message, true); }
+}
+
+(function initMemory() {
+  const el = document.getElementById('adm-memory');
+  if (!el) return;
+  let typing = null;
+  el.addEventListener('input', e => {
+    if (e.target.id !== 'fm-q') return;
+    clearTimeout(typing);
+    typing = setTimeout(() => { fm.query = e.target.value.trim(); fm.offset = 0; fmLoad(); }, 300);
+  });
+  el.addEventListener('change', e => {
+    if (e.target.id === 'fm-status') { fm.status = e.target.value; fm.offset = 0; fmLoad(); }
+    else if (e.target.id === 'fm-kind') { fm.kind = e.target.value; fm.offset = 0; fmLoad(); }
+    else if (e.target.dataset.fmKind) fmPatch(e.target.dataset.fmKind, { kind: e.target.value }, `Now a ${e.target.value}.`);
+  });
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fm], [data-fm-status]');
+    if (!b || b.disabled) return;
+    if (b.dataset.fmStatus) return fmPatch(b.dataset.id, { status: b.dataset.fmStatus }, b.dataset.fmStatus === 'active' ? 'Approved: autofill uses it from the next resume.' : 'Blocked: autofill removes it from profiles.');
+    const act = b.dataset.fm;
+    if (act === 'prev') { fm.offset = Math.max(0, fm.offset - FM.pageSize); fmLoad(); }
+    else if (act === 'next') { fm.offset += FM.pageSize; fmLoad(); }
+    else if (act === 'sync') {
+      b.disabled = true;
+      try {
+        const r = await admFetch(`${FM.base}/sync`, { method: 'POST' });
+        toast(r.error ? `Could not learn from BONC: ${r.error}` : `Learned: ${r.taxonomy_added} new from BONC's list, ${r.users_changed} job seeker${r.users_changed === 1 ? '' : 's'} changed their profile, ${r.names_added} new name${r.names_added === 1 ? '' : 's'} waiting.`, !!r.error);
+        fmLoad();
+      } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+    } else if (act === 'add') {
+      const name = document.getElementById('fm-new-name').value.trim();
+      if (!name) { toast('Type the name to add.', true); return; }
+      const aliases = document.getElementById('fm-new-aliases').value.split(',').map(x => x.trim()).filter(Boolean);
+      try {
+        await admFetch(`${FM.base}/terms`, { method: 'POST', body: JSON.stringify({ name, kind: document.getElementById('fm-new-kind').value, aliases }) });
+        document.getElementById('fm-new-name').value = ''; document.getElementById('fm-new-aliases').value = '';
+        toast(`Added “${name}”.`); fmLoad();
+      } catch (err) { toast(err.message, true); }
+    }
+  });
+})();
 
 /* ---------- Process stored resumes (backend team) ----------
    POST /api/profile/stored-resumes/process, then poll GET …/batches/{id}; DELETE cancels.

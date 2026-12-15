@@ -1730,6 +1730,634 @@
         ]
       }
     },
+    "/api/admin/field-memory": {
+      "get": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "Field memory summary",
+        "description": "How many names it knows (by status, skill or tool, and source), industry words, users whose autofill it follows, and the last sync with BONC.",
+        "operationId": "field_memory_summary_api_admin_field_memory_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySummary"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/field-memory/terms": {
+      "get": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "List known skills and tools",
+        "description": "Filter by `query` (name or spelling), `kind` (skill, tool), `status` (active, pending, blocked) and `source` (seed, bonc_taxonomy, user_edit, admin). Names users added (pending) come first, then names users removed most often.",
+        "operationId": "field_memory_terms_api_admin_field_memory_terms_get",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Query"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "skill",
+                    "tool"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "pending",
+                    "blocked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "seed",
+                    "bonc_taxonomy",
+                    "user_edit",
+                    "admin"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TermPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "Add a skill or tool",
+        "description": "With its other spellings (`aliases`). Used from the next resume.",
+        "operationId": "field_memory_add_term_api_admin_field_memory_terms_post",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryTermInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryTerm"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The name, or one of its spellings, is already known (`TERM_EXISTS`, `ALIAS_TAKEN`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/field-memory/terms/{term_id}": {
+      "patch": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "Change a skill or tool",
+        "description": "Rename it, make it a skill or a tool, approve (`active`) or block it (`blocked`: autofill removes it from profiles), or replace its spellings. An admin's change is never overwritten by a sync.",
+        "operationId": "field_memory_update_term_api_admin_field_memory_terms__term_id__patch",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Term Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryTermUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryTerm"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such name (`TERM_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Name or spelling already known.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/field-memory/industry-terms": {
+      "get": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "List industry words and employers",
+        "description": "Words in an employer's name (`keyword`), whole employer names (`employer`, learned from users or added by admins) and the UN ISIC sections (`isic`, for reference) mapped to the 17 industry clusters.",
+        "operationId": "field_memory_industry_terms_api_admin_field_memory_industry_terms_get",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "industry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Industry"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "keyword",
+                    "employer",
+                    "isic"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "pending",
+                    "blocked"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Query"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/IndustryTerm"
+                  },
+                  "title": "Response Field Memory Industry Terms Api Admin Field Memory Industry Terms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "Map an employer or a word to an industry",
+        "operationId": "field_memory_add_industry_term_api_admin_field_memory_industry_terms_post",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndustryTermInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndustryTerm"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already mapped (`TERM_EXISTS`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Not an industry cluster (`UNKNOWN_INDUSTRY`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/field-memory/industry-terms/{term_id}": {
+      "patch": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "Change an industry mapping",
+        "description": "Move it to another industry, approve (`active`) or block it.",
+        "operationId": "field_memory_update_industry_term_api_admin_field_memory_industry_terms__term_id__patch",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "term_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Term Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndustryTermUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IndustryTerm"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such mapping (`TERM_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/field-memory/sync": {
+      "post": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "Learn from BONC now",
+        "description": "Reads BONC's skill and tool lists (`CandidateTaxonomy`) and, for each user autofill saved, what they changed since (read only). Also runs by itself every `LEGAL_FIELD_MEMORY_SYNC_MINUTES`.",
+        "operationId": "field_memory_sync_api_admin_field_memory_sync_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemorySyncReport"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No BONC database is configured (`DB_NOT_CONFIGURED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/admin/field-memory/preview": {
+      "post": {
+        "tags": [
+          "Admin: Field memory"
+        ],
+        "summary": "What the memory finds in a text",
+        "description": "The prompt lines the memory would add for this resume text, and the known names it contains.",
+        "operationId": "field_memory_preview_api_admin_field_memory_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryHintPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryHintPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
     "/api/admin/sql-schemas": {
       "get": {
         "tags": [
@@ -3579,6 +4207,148 @@
         ],
         "title": "HealthResponse"
       },
+      "IndustryTerm": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "industry": {
+            "type": "string",
+            "title": "Industry"
+          },
+          "term": {
+            "type": "string",
+            "title": "Term"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "keyword",
+              "employer",
+              "isic"
+            ],
+            "title": "Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "blocked"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "seed",
+              "bonc_taxonomy",
+              "user_edit",
+              "admin"
+            ],
+            "title": "Source"
+          },
+          "users": {
+            "type": "integer",
+            "title": "Users",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "industry",
+          "term",
+          "kind",
+          "status",
+          "source"
+        ],
+        "title": "IndustryTerm"
+      },
+      "IndustryTermInput": {
+        "properties": {
+          "industry": {
+            "type": "string",
+            "title": "Industry"
+          },
+          "term": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Term"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "keyword",
+              "employer"
+            ],
+            "title": "Kind",
+            "default": "employer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "blocked"
+            ],
+            "title": "Status",
+            "default": "active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "industry",
+          "term"
+        ],
+        "title": "IndustryTermInput"
+      },
+      "IndustryTermUpdate": {
+        "properties": {
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "pending",
+                  "blocked"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "title": "IndustryTermUpdate"
+      },
       "JobProfile": {
         "properties": {
           "resume_file_name": {
@@ -3973,6 +4743,474 @@
           "language"
         ],
         "title": "LanguageItem"
+      },
+      "MemoryHintPreview": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hint",
+            "description": "The lines added to the model's prompt for this text (null: none)."
+          },
+          "found": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Found",
+            "description": "Known names in the text: name, kind, as written."
+          }
+        },
+        "type": "object",
+        "required": [
+          "hint",
+          "found"
+        ],
+        "title": "MemoryHintPreview"
+      },
+      "MemoryHintPreviewRequest": {
+        "properties": {
+          "resume_text": {
+            "type": "string",
+            "maxLength": 200000,
+            "minLength": 1,
+            "title": "Resume Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "resume_text"
+        ],
+        "title": "MemoryHintPreviewRequest"
+      },
+      "MemorySummary": {
+        "properties": {
+          "terms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Terms"
+          },
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Kind"
+          },
+          "by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Source"
+          },
+          "industry_terms": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Industry Terms"
+          },
+          "users_tracked": {
+            "type": "integer",
+            "title": "Users Tracked"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "seed_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Version"
+          },
+          "prompt_hint": {
+            "type": "boolean",
+            "title": "Prompt Hint"
+          },
+          "max_hint_terms": {
+            "type": "integer",
+            "title": "Max Hint Terms",
+            "default": 30
+          },
+          "active_after_users": {
+            "type": "integer",
+            "title": "Active After Users",
+            "default": 2
+          }
+        },
+        "type": "object",
+        "required": [
+          "terms",
+          "by_kind",
+          "by_source",
+          "industry_terms",
+          "users_tracked",
+          "prompt_hint"
+        ],
+        "title": "MemorySummary"
+      },
+      "MemorySyncReport": {
+        "properties": {
+          "started_at": {
+            "type": "string",
+            "title": "Started At"
+          },
+          "seconds": {
+            "type": "number",
+            "title": "Seconds"
+          },
+          "taxonomy_terms": {
+            "type": "integer",
+            "title": "Taxonomy Terms",
+            "default": 0
+          },
+          "taxonomy_added": {
+            "type": "integer",
+            "title": "Taxonomy Added",
+            "default": 0
+          },
+          "users_checked": {
+            "type": "integer",
+            "title": "Users Checked",
+            "default": 0
+          },
+          "users_changed": {
+            "type": "integer",
+            "title": "Users Changed",
+            "default": 0
+          },
+          "names_added": {
+            "type": "integer",
+            "title": "Names Added",
+            "default": 0
+          },
+          "names_activated": {
+            "type": "integer",
+            "title": "Names Activated",
+            "default": 0
+          },
+          "names_kept": {
+            "type": "integer",
+            "title": "Names Kept",
+            "default": 0
+          },
+          "names_removed": {
+            "type": "integer",
+            "title": "Names Removed",
+            "default": 0
+          },
+          "employers_learned": {
+            "type": "integer",
+            "title": "Employers Learned",
+            "default": 0
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "started_at",
+          "seconds"
+        ],
+        "title": "MemorySyncReport"
+      },
+      "MemoryTerm": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "tool"
+            ],
+            "title": "Kind"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "blocked"
+            ],
+            "title": "Status"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "seed",
+              "bonc_taxonomy",
+              "user_edit",
+              "admin"
+            ],
+            "title": "Source"
+          },
+          "locked": {
+            "type": "boolean",
+            "title": "Locked",
+            "default": false
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aliases"
+          },
+          "users_added": {
+            "type": "integer",
+            "title": "Users Added",
+            "default": 0
+          },
+          "users_kept": {
+            "type": "integer",
+            "title": "Users Kept",
+            "default": 0
+          },
+          "users_removed": {
+            "type": "integer",
+            "title": "Users Removed",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "status",
+          "source"
+        ],
+        "title": "MemoryTerm"
+      },
+      "MemoryTermInput": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "skill",
+              "tool"
+            ],
+            "title": "Kind",
+            "default": "skill"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "blocked"
+            ],
+            "title": "Status",
+            "default": "active"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Aliases"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "MemoryTermInput"
+      },
+      "MemoryTermUpdate": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "skill",
+                  "tool"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "domain": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Domain"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "pending",
+                  "blocked"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "aliases": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array",
+                "maxItems": 30
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aliases"
+          }
+        },
+        "type": "object",
+        "title": "MemoryTermUpdate"
       },
       "Networking": {
         "properties": {
@@ -5220,6 +6458,27 @@
         ],
         "title": "TableWriteSummary"
       },
+      "TermPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryTerm"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "TermPage"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -5293,6 +6552,10 @@
     {
       "name": "Admin: Autofill fields",
       "description": "Control resume autofill without a code change: rename fields, move them between tabs, turn them off, give the model extra instructions, and add new fields the model fills."
+    },
+    {
+      "name": "Admin: Field memory",
+      "description": "The skills, tools and industries autofill knows: BONC's lists, a starting taxonomy, and what users change after autofill. The known names a resume contains are listed in the model's prompt, and its answer is checked against them (spelling, skill or tool, industry from the employers' names). Review names users added, block wrong ones, add your own."
     },
     {
       "name": "Admin: SQL Gateway & Sandbox",

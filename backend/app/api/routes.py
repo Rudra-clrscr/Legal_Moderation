@@ -49,6 +49,19 @@ from app.services.profile_extractor import (
 )
 from app.services.resume_jobs import ResumeJob, ResumeJobManager, SaveMode
 from app.services.stored_resumes import MAX_BATCH_SIZE, BatchItem, ResumeBatchManager, StoredResumes
+from app.services.field_memory import (
+    FieldMemory,
+    FieldMemoryError,
+    IndustryTerm,
+    IndustryTermInput,
+    IndustryTermUpdate,
+    MemorySummary,
+    MemorySyncReport,
+    MemoryTerm,
+    MemoryTermInput,
+    MemoryTermUpdate,
+    TermPage,
+)
 from app.services.profile_fields import (
     FormLayout,
     ProfileFieldConfig,
@@ -531,7 +544,13 @@ def _persist_or_preview_sql(
     canonical = profile.model_dump(mode="json", exclude={"profile_image"})
     uid = user_id or "00000000-0000-0000-0000-000000000001"
     if do_save:
-        return _db_writer(c).write(canonical, custom, resolved_spec, user_id=uid)
+        result = _db_writer(c).write(canonical, custom, resolved_spec, user_id=uid)
+        if result.saved and user_id and c.field_memory is not None:
+            try:  # what autofill saved: the field memory learns from what the user changes later
+                c.field_memory.record_autofill(user_id, profile)
+            except Exception:
+                logger.warning("Field memory: could not record the saved profile", exc_info=True)
+        return result
     if sandbox:
         return _sandbox_runner(c).execute(canonical, custom, resolved_spec, user_id=uid)
     summaries, statements, warnings = map_profile_to_tables(canonical, custom, resolved_spec, user_id=uid)
@@ -1433,6 +1452,162 @@ async def preview_field_prompt(body: ProfileFieldConfigUpdate) -> PromptPreview:
         system=PROFILE_SYSTEM_PROMPT,
         user=build_profile_prompt("<the resume text goes here>", config),
         output_schema=profile_output_schema(config),
+    )
+
+
+# --- Field memory (admin) -----------------------------------------------------------------------
+_MEMORY_TAG = "Admin: Field memory"
+
+
+def _memory(c: Container) -> FieldMemory:
+    if c.field_memory is None:
+        raise FieldMemoryError("FIELD_MEMORY_OFF", "The field memory is turned off (LEGAL_FIELD_MEMORY_ENABLED=false).", 503)
+    return c.field_memory
+
+
+class MemoryHintPreviewRequest(BaseModel):
+    resume_text: str = Field(min_length=1, max_length=200_000)
+
+
+class MemoryHintPreview(BaseModel):
+    hint: str | None = Field(description="The lines added to the model's prompt for this text (null: none).")
+    found: list[dict[str, str]] = Field(description="Known names in the text: name, kind, as written.")
+
+
+@router.get(
+    "/admin/field-memory",
+    tags=[_MEMORY_TAG],
+    summary="Field memory summary",
+    description="How many names it knows (by status, skill or tool, and source), industry words, users whose "
+    "autofill it follows, and the last sync with BONC.",
+    response_model=MemorySummary,
+)
+async def field_memory_summary(c: Container = Depends(get_container)) -> MemorySummary:
+    return _memory(c).summary()
+
+
+@router.get(
+    "/admin/field-memory/terms",
+    tags=[_MEMORY_TAG],
+    summary="List known skills and tools",
+    description="Filter by `query` (name or spelling), `kind` (skill, tool), `status` (active, pending, blocked) and "
+    "`source` (seed, bonc_taxonomy, user_edit, admin). Names users added (pending) come first, then names users "
+    "removed most often.",
+    response_model=TermPage,
+)
+async def field_memory_terms(
+    query: str | None = Query(default=None, max_length=100),
+    kind: Literal["skill", "tool"] | None = None,
+    status: Literal["active", "pending", "blocked"] | None = None,
+    source: Literal["seed", "bonc_taxonomy", "user_edit", "admin"] | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    c: Container = Depends(get_container),
+) -> TermPage:
+    return _memory(c).list_terms(query=query, kind=kind, status=status, source=source, limit=limit, offset=offset)
+
+
+@router.post(
+    "/admin/field-memory/terms",
+    tags=[_MEMORY_TAG],
+    summary="Add a skill or tool",
+    description="With its other spellings (`aliases`). Used from the next resume.",
+    response_model=MemoryTerm,
+    status_code=201,
+    responses={409: _err("The name, or one of its spellings, is already known (`TERM_EXISTS`, `ALIAS_TAKEN`).")},
+)
+async def field_memory_add_term(body: MemoryTermInput, c: Container = Depends(get_container)) -> MemoryTerm:
+    return _memory(c).add_term(body)
+
+
+@router.patch(
+    "/admin/field-memory/terms/{term_id}",
+    tags=[_MEMORY_TAG],
+    summary="Change a skill or tool",
+    description="Rename it, make it a skill or a tool, approve (`active`) or block it (`blocked`: autofill removes it "
+    "from profiles), or replace its spellings. An admin's change is never overwritten by a sync.",
+    response_model=MemoryTerm,
+    responses={404: _err("No such name (`TERM_NOT_FOUND`)."), 409: _err("Name or spelling already known.")},
+)
+async def field_memory_update_term(
+    body: MemoryTermUpdate, term_id: int = ApiPath(ge=1), c: Container = Depends(get_container)
+) -> MemoryTerm:
+    return _memory(c).update_term(term_id, body)
+
+
+@router.get(
+    "/admin/field-memory/industry-terms",
+    tags=[_MEMORY_TAG],
+    summary="List industry words and employers",
+    description="Words in an employer's name (`keyword`), whole employer names (`employer`, learned from users or added "
+    "by admins) and the UN ISIC sections (`isic`, for reference) mapped to the 17 industry clusters.",
+    response_model=list[IndustryTerm],
+)
+async def field_memory_industry_terms(
+    industry: str | None = None,
+    kind: Literal["keyword", "employer", "isic"] | None = None,
+    status: Literal["active", "pending", "blocked"] | None = None,
+    query: str | None = Query(default=None, max_length=100),
+    c: Container = Depends(get_container),
+) -> list[IndustryTerm]:
+    return _memory(c).list_industry_terms(industry=industry, kind=kind, status=status, query=query)
+
+
+@router.post(
+    "/admin/field-memory/industry-terms",
+    tags=[_MEMORY_TAG],
+    summary="Map an employer or a word to an industry",
+    response_model=IndustryTerm,
+    status_code=201,
+    responses={409: _err("Already mapped (`TERM_EXISTS`)."), 422: _err("Not an industry cluster (`UNKNOWN_INDUSTRY`).")},
+)
+async def field_memory_add_industry_term(body: IndustryTermInput, c: Container = Depends(get_container)) -> IndustryTerm:
+    return _memory(c).add_industry_term(body)
+
+
+@router.patch(
+    "/admin/field-memory/industry-terms/{term_id}",
+    tags=[_MEMORY_TAG],
+    summary="Change an industry mapping",
+    description="Move it to another industry, approve (`active`) or block it.",
+    response_model=IndustryTerm,
+    responses={404: _err("No such mapping (`TERM_NOT_FOUND`).")},
+)
+async def field_memory_update_industry_term(
+    body: IndustryTermUpdate, term_id: int = ApiPath(ge=1), c: Container = Depends(get_container)
+) -> IndustryTerm:
+    return _memory(c).update_industry_term(term_id, body)
+
+
+@router.post(
+    "/admin/field-memory/sync",
+    tags=[_MEMORY_TAG],
+    summary="Learn from BONC now",
+    description="Reads BONC's skill and tool lists (`CandidateTaxonomy`) and, for each user autofill saved, what they "
+    "changed since (read only). Also runs by itself every `LEGAL_FIELD_MEMORY_SYNC_MINUTES`.",
+    response_model=MemorySyncReport,
+    responses={503: _err("No BONC database is configured (`DB_NOT_CONFIGURED`).")},
+)
+async def field_memory_sync(c: Container = Depends(get_container)) -> MemorySyncReport:
+    memory, writer = _memory(c), _db_writer(c)
+    if not writer.is_configured:
+        raise SqlGatewayError("No BONC database is configured (LEGAL_PROFILE_DB_URL).", "DB_NOT_CONFIGURED", 503)
+    return await asyncio.to_thread(memory.sync_from_bonc, writer)
+
+
+@router.post(
+    "/admin/field-memory/preview",
+    tags=[_MEMORY_TAG],
+    summary="What the memory finds in a text",
+    description="The prompt lines the memory would add for this resume text, and the known names it contains.",
+    response_model=MemoryHintPreview,
+)
+async def field_memory_preview(body: MemoryHintPreviewRequest, c: Container = Depends(get_container)) -> MemoryHintPreview:
+    memory = _memory(c)
+    found = memory.index().find(body.resume_text)
+    return MemoryHintPreview(
+        hint=memory.prompt_hint(body.resume_text),
+        found=[{"name": t.name, "kind": t.kind, "written": w} for t, w in found],
     )
 
 
