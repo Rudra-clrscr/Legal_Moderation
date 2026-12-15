@@ -1113,7 +1113,7 @@ def coerce_sql_date(value: Any) -> str | None:
         mo, y = int(m.group(1)), int(m.group(2))
         if 1 <= mo <= 12:
             return f"{y:04d}-{mo:02d}-01"
-    if m := re.fullmatch(r"([A-Za-z]+)[.,]?\s+((?:19|20)\d{2})", s):
+    if m := re.fullmatch(r"([A-Za-z]+)(?:[.,]?\s+|\.?\s*['’]\s*)((?:19|20)\d{2})", s):  # "Oct 2022", "Nov'2020"
         mo = _MONTHS.get(m.group(1).lower())
         if mo:
             return f"{int(m.group(2)):04d}-{mo:02d}-01"

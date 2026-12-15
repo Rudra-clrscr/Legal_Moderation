@@ -22,6 +22,8 @@ def test_parse_mssql_url_handles_special_chars_in_password():
 def test_date_coercion_handles_resume_formats():
     assert coerce_sql_date("2021") == "2021-01-01"
     assert coerce_sql_date("Oct 2022") == "2022-10-01"
+    assert coerce_sql_date("Nov'2020") == "2020-11-01"  # "Nov'2020 - Mar'2024" on the resume
+    assert coerce_sql_date("June\u20192020") == "2020-06-01"
     assert coerce_sql_date("September 2019") == "2019-09-01"
     assert coerce_sql_date("05/2020") == "2020-05-01"
     assert coerce_sql_date("2023-07-15") == "2023-07-15"
