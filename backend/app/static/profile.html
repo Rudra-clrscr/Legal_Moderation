@@ -655,7 +655,7 @@
           Replace fields I've already filled
         </label>
         <div class="af-db-bar" id="afDbBar" hidden>
-          <label class="af-db-target" title="Which BONC database the profile is saved to: Staging (/api/profile/resume-jobs) or Production (/api/prod/profile/resume-jobs)">
+          <label class="af-db-target" title="Which BONC database the profile is saved to. The names come from this server's own settings.">
             Database
             <select id="afDbTarget" class="input">
               <option value="staging">Staging</option>
@@ -2665,19 +2665,44 @@ function syncAfUidVisibility() {
   els.dbUidWrap.hidden = !show;
 }
 let dbConfiguredBy = { staging: false, prod: false };
-function applyDbStatus(configured, schemaId, prodConfigured = dbConfiguredBy.prod) {
+// The database each choice saves to, as this server reports it (e.g. "RN_BoncNetwork_Prod").
+// "staging" is this server's own /api/profile endpoint: on the production copy it saves to production.
+let dbNames = { staging: null, prod: null };
+const isProdTarget = t => t === 'prod' || /prod/i.test(dbNames[t] || '');
+function dbChoiceLabel(t) {
+  const name = dbNames[t];
+  return (isProdTarget(t) ? 'Production' : 'Staging') + (name ? ` (${name})` : '');
+}
+function applyDbStatus(configured, schemaId, prodConfigured = dbConfiguredBy.prod, names = dbNames) {
   dbConfiguredBy = { staging: Boolean(configured), prod: Boolean(prodConfigured) };
+  dbNames = { staging: names?.staging || null, prod: names?.prod || null };
+  // The /api/prod choice only where it adds a second database: not on the production copy itself.
+  const offerProd = dbConfiguredBy.prod || !isProdTarget('staging');
+  if (!offerProd && dbTarget === 'prod') {
+    dbTarget = 'staging';
+    if (CONFIG.jobsUrl) CONFIG.jobsUrl = DB_JOBS_URL[dbTarget];
+  }
+  if (els.dbTarget) {
+    for (const opt of els.dbTarget.options) {
+      opt.textContent = dbChoiceLabel(opt.value);
+      opt.hidden = opt.value === 'prod' && !offerProd;
+    }
+    els.dbTarget.disabled = !offerProd;  // one database only: shown, not chosen
+    els.dbTarget.value = dbTarget;
+  }
   dbConfigured = dbConfiguredBy[dbTarget];
   activeSqlSchema = schemaId || null;
-  if (els.dbTarget) els.dbTarget.value = dbTarget;
-  els.dbBar?.classList.toggle('prod', dbTarget === 'prod');
+  const prod = isProdTarget(dbTarget);
+  els.dbBar?.classList.toggle('prod', prod);
   if (els.dbBadge) {
+    const where = dbNames[dbTarget] || activeSqlSchema;
     els.dbBadge.hidden = !dbConfigured && CONFIG.saveToDb !== true;
     els.dbBadge.className = 'adm-badge ' + (dbConfigured ? 'hinted' : 'custom');
     els.dbBadge.textContent = dbConfigured
-      ? `${dbTarget === 'prod' ? 'PRODUCTION DB' : 'Staging DB'} Ready${activeSqlSchema ? ' · ' + activeSqlSchema : ''}`
+      ? `${prod ? 'PRODUCTION DB' : 'Staging DB'} Ready${where ? ' · ' + where : ''}`
       : (dbTarget === 'prod' ? 'No production DB on this server' : 'Autofill Only');
   }
+  clearDemoUidForProd();
   const showBar = dbConfiguredBy.staging || dbConfiguredBy.prod || CONFIG.saveToDb === true || Boolean(CONFIG.userId);
   if (els.dbBar) els.dbBar.hidden = !showBar;
   if (els.saveDirectDb) {
@@ -2689,7 +2714,7 @@ function applyDbStatus(configured, schemaId, prodConfigured = dbConfiguredBy.pro
 }
 // The built-in demo UserRowId is a staging user: never send it to the production database.
 function clearDemoUidForProd() {
-  if (dbTarget !== 'prod' || !els.userId) return;
+  if (!isProdTarget(dbTarget) || !els.userId) return;
   if (els.userId.value.trim().toLowerCase() === LOCAL_DEMO_USER_ID.toLowerCase()) {
     els.userId.value = '';
     try { sessionStorage.removeItem(AF_UID_KEY); } catch { /* ignore */ }
@@ -2719,7 +2744,7 @@ function clearDemoUidForProd() {
     if (CONFIG.jobsUrl) CONFIG.jobsUrl = DB_JOBS_URL[dbTarget];
     clearDemoUidForProd();
     applyDbStatus(dbConfiguredBy.staging, activeSqlSchema, dbConfiguredBy.prod);
-    toast(dbTarget === 'prod'
+    toast(isProdTarget(dbTarget)
       ? 'Uploads now save to the PRODUCTION database. Use a production UserRowId.'
       : 'Uploads now save to the staging database.');
   });
@@ -2735,7 +2760,10 @@ function clearDemoUidForProd() {
   if (!MOCK) {
     fetch('/api/admin/sql-schemas')
       .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d) applyDbStatus(Boolean(d.db_configured), d.active_schema_id, Boolean(d.prod_db_configured)); })
+      .then(d => {
+        if (d) applyDbStatus(Boolean(d.db_configured), d.active_schema_id, Boolean(d.prod_db_configured),
+                             { staging: d.db_name, prod: d.prod_db_name });
+      })
       .catch(() => {});
   }
 })();
@@ -2866,7 +2894,7 @@ function startExtraction(file) {
     els.userId?.focus();
     return;
   }
-  if (!MOCK && wantsDbWrite && dbTarget === 'prod' && CONFIG.jobsUrl
+  if (!MOCK && wantsDbWrite && isProdTarget(dbTarget) && CONFIG.jobsUrl
       && !confirm(`Save this resume to the PRODUCTION database?\n\nUser (UserRowId): ${targetUid}\n\nIts experience, education, skills and other profile sections are replaced with what the AI reads from the resume.`)) {
     return;
   }

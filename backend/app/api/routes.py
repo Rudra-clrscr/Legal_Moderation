@@ -1664,6 +1664,10 @@ class SqlSchemasListResponse(BaseModel):
     active_schema_id: str
     db_configured: bool
     prod_db_configured: bool = False  # LEGAL_PROD_PROFILE_DB_URL: /api/prod/profile/resume-jobs can save
+    # The databases themselves (names only, e.g. "RN_BoncNetwork_Prod"): the profile page labels
+    # Staging / Production from them, so the production copy's own endpoint shows as production.
+    db_name: str | None = None  # what /api/profile/resume-jobs saves to (LEGAL_PROFILE_DB_URL)
+    prod_db_name: str | None = None  # what /api/prod/profile/resume-jobs saves to
     schemas: list[SqlSchemaSpec]
 
 
@@ -1697,6 +1701,8 @@ async def list_sql_schemas(c: Container = Depends(get_container)) -> SqlSchemasL
         active_schema_id=data.active_schema_id,
         db_configured=_db_writer(c).is_configured,
         prod_db_configured=_prod_db_writer(c).is_configured,
+        db_name=_db_writer(c).database_name,
+        prod_db_name=_prod_db_writer(c).database_name,
         schemas=data.schemas,
     )
 
@@ -1738,6 +1744,8 @@ async def activate_sql_schema(schema_id: str, c: Container = Depends(get_contain
         active_schema_id=data.active_schema_id,
         db_configured=_db_writer(c).is_configured,
         prod_db_configured=_prod_db_writer(c).is_configured,
+        db_name=_db_writer(c).database_name,
+        prod_db_name=_prod_db_writer(c).database_name,
         schemas=data.schemas,
     )
 
@@ -1758,6 +1766,8 @@ async def delete_sql_schema(schema_id: str, c: Container = Depends(get_container
         active_schema_id=data.active_schema_id,
         db_configured=_db_writer(c).is_configured,
         prod_db_configured=_prod_db_writer(c).is_configured,
+        db_name=_db_writer(c).database_name,
+        prod_db_name=_prod_db_writer(c).database_name,
         schemas=data.schemas,
     )
 

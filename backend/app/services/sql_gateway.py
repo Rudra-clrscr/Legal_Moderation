@@ -1657,6 +1657,20 @@ class ProfileDbWriter:
     def is_configured(self) -> bool:
         return bool(self._settings.profile_db_url and self._settings.profile_db_url.strip())
 
+    @property
+    def database_name(self) -> str | None:
+        """The database this writer saves to ("RN_BoncNetwork_Prod"; a SQLite file's name), without
+        the login, password or host: safe to show, so a page can say which database it writes."""
+        url = (self._settings.profile_db_url or "").strip()
+        if not url:
+            return None
+        if url.startswith("sqlite:///"):
+            return Path(url[len("sqlite:///") :]).stem or None
+        try:
+            return _parse_mssql_url(url)[4] or None
+        except Exception:
+            return None
+
     def _validate_mssql_user_id(self, spec: SqlSchemaSpec, user_id: str) -> str:
         bonc_tbl = next((t for t in spec.tables if t.table_name == "BoncUser"), None)
         if bonc_tbl is not None:
