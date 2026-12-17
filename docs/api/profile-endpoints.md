@@ -2,7 +2,7 @@
 
 Every endpoint of the profile feature (resume autofill) on one page: who uses it, what it does, what to send and what comes back. The details of the profile object are in [Profile: resume autofill](profile.md). The admin field layout is described fully in [Admin: autofill fields](admin.md).
 
-[Back to the overview](README.md) · Staging `https://boncaistageapi.boncnetwork.com/svm` · Production `https://boncaiprodapi.boncnetwork.com/svm` · Try them in Swagger: https://boncaistageapi.boncnetwork.com/svm/docs
+[Back to the overview](README.md) · Staging `https://boncaistageapi.boncnetwork.com/svm` · Production `https://boncaiprodapi.boncnetwork.com/svm` (same paths) · Try them in Swagger: https://boncaistageapi.boncnetwork.com/svm/docs, https://boncaiprodapi.boncnetwork.com/svm/docs
 
 ## At a glance
 
@@ -12,10 +12,7 @@ Every endpoint of the profile feature (resume autofill) on one page: who uses it
 | GET | `/api/profile/resume-jobs/{job_id}` | Profile page | The job's status and the profile so far (poll) | **Open** |
 | GET | `/api/profile/resume-jobs/{job_id}/events` | Profile page | The same job, live: fields arrive while the AI writes them (SSE) | **Open** |
 | DELETE | `/api/profile/resume-jobs/{job_id}` | Profile page | Cancels the job | **Open** |
-| POST | `/api/prod/profile/resume-jobs` | Profile page (production site) | The same, but saves to the **production** database | **Open** |
-| GET | `/api/prod/profile/resume-jobs/{job_id}` | Profile page (production site) | Status of a production job (poll) | **Open** |
-| GET | `/api/prod/profile/resume-jobs/{job_id}/events` | Profile page (production site) | A production job, live (SSE) | **Open** |
-| DELETE | `/api/prod/profile/resume-jobs/{job_id}` | Profile page (production site) | Cancels a production job | **Open** |
+| POST, GET, DELETE | `/api/prod/profile/resume-jobs[/{job_id}[/events]]` | Staging server only, **temporary** | The old way to reach production from the staging server; turned off after the production site switches to `boncaiprodapi` | **Open** |
 | POST | `/api/profile/stored-resumes/process` | Backend team | Processes the resumes job seekers already uploaded and saves them to their profiles | **Open** |
 | GET | `/api/profile/stored-resumes/batches/{batch_id}` | Backend team | The batch's progress and results (poll) | **Open** |
 | DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Backend team | Cancels the batch | **Open** |
@@ -34,7 +31,7 @@ Every endpoint of the profile feature (resume autofill) on one page: who uses it
 **Sign-in.** *Open* endpoints need no token for now. Every other endpoint needs `Authorization: Bearer <AuthToken>` from a BONC Admin or SuperAdmin account (see [Sign-in](README.md#sign-in)). The open ones can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
 
 **Which one should I call?**
-- A job seeker uploads a resume on the profile page: `POST /api/profile/resume-jobs` from the staging site (saves to the staging database), `POST /api/prod/profile/resume-jobs` from the production site (saves to the production database). See [Production](#production-apiprodprofileresume-jobs).
+- A job seeker uploads a resume on the profile page: `POST /api/profile/resume-jobs`. From stage.boncnetwork.com on `boncaistageapi` (saves to the staging database), from www.boncnetwork.com on `boncaiprodapi` (saves to the production database). See [Production](#production-boncaiprodapiboncnetworkcom).
 - The backend team wants profiles filled from resumes that are already stored: `POST /api/profile/stored-resumes/process`.
 - Everything under `/api/admin/...` is set up once by an admin; the other two don't depend on it changing.
 
@@ -213,27 +210,21 @@ The stream ends when the job ends. Lines starting with `:` are keep-alives; igno
 
 Stops a queued or running job. Nothing is saved if it hadn't reached `saving`. A finished job is left as it is. Answers `202` with the job object.
 
-### Production: `/api/prod/profile/resume-jobs`
+### Production: `boncaiprodapi.boncnetwork.com`
 
-A copy of the four endpoints above that saves to the BONC **production** database instead of staging. The full guide for frontend and backend developers is [Production resume autofill](prod-resume-jobs.md). Use it from www.boncnetwork.com; keep `/api/profile/resume-jobs` for stage.boncnetwork.com.
+Production has its own address with the **same four endpoints** as above, saving to the BONC **production** database. The full guide for frontend and backend developers is [Production resume autofill](prod-resume-jobs.md).
 
-| Staging (stage.boncnetwork.com) | Production (www.boncnetwork.com) |
-|---|---|
-| `POST /api/profile/resume-jobs` | `POST /api/prod/profile/resume-jobs` |
-| `GET /api/profile/resume-jobs/{job_id}` | `GET /api/prod/profile/resume-jobs/{job_id}` |
-| `GET /api/profile/resume-jobs/{job_id}/events` | `GET /api/prod/profile/resume-jobs/{job_id}/events` |
-| `DELETE /api/profile/resume-jobs/{job_id}` | `DELETE /api/prod/profile/resume-jobs/{job_id}` |
+| Site | Base URL | Upload |
+|---|---|---|
+| stage.boncnetwork.com | `https://boncaistageapi.boncnetwork.com/svm` | `POST /api/profile/resume-jobs` → staging database |
+| www.boncnetwork.com | `https://boncaiprodapi.boncnetwork.com/svm` | `POST /api/profile/resume-jobs` → production database |
 
-- **Same request and answers:** form fields, job object, events, outcome codes and errors are all the same.
-- **Messages name production:** the outcome message says so ("Profile saved to BONC production user …").
-- **`user_id` is the production `UserRowId`:** a user's id in staging may not exist in production; then the job fails at `saving` with `USER_NOT_FOUND` and nothing is written.
-- **A job belongs to its database:** check a production job through the `/api/prod/...` endpoints. Through `/api/profile/...` it is `404 JOB_NOT_FOUND`, and the other way round.
-- **Production goes first:** production jobs run before waiting staging jobs. The AI still handles one resume at a time.
+- **Same request and answers:** form fields, job object, events, outcome codes and errors are all the same. Only the base URL changes.
+- **`user_id` is the production `UserRowId`:** a user's id in staging may not exist in production. Then the job fails at `saving` with `USER_NOT_FOUND`, and nothing is written.
+- **A job belongs to the address it was uploaded to:** check a production job on `boncaiprodapi`. On `boncaistageapi` it is `404 JOB_NOT_FOUND`.
 - **Sign-in:** open, like the staging endpoints.
-- **Server setting:** the production database is `LEGAL_PROD_PROFILE_DB_URL` in the server's `.env`.
-  - Without it, `save=true` gets `503 DB_NOT_CONFIGURED`.
-  - An upload with a `user_id` but without `save=true` is read but not saved (outcome `NOT_SAVED_NO_DATABASE`).
-- **Bulk processing:** there is no production version of the stored-resumes endpoints, and they are turned off on the production copy (`LEGAL_STORED_RESUMES_ENABLED=false` → `404`).
+- **Bulk processing:** the stored-resumes endpoints are turned off on production (`404 STORED_RESUMES_DISABLED`).
+- **Old path, temporary:** `https://boncaistageapi.boncnetwork.com/svm/api/prod/profile/resume-jobs` also saves to production, from the staging server. It is turned off once www.boncnetwork.com uses `boncaiprodapi`; don't build on it.
 
 ---
 

@@ -32,20 +32,21 @@ _API_DESCRIPTION = """BONC Astra AI - Structural Vision Model (SVM): document re
 - **Skills memory**: The skills, tools and industries autofill knows, learned from BONC's lists and from what users change after autofill (`/api/admin/field-memory`).
 
 ### Resume autofill: staging or production
-The same four endpoints exist for each BONC database. The request, answers and outcome codes are the same; only the database the profile is saved to differs.
+Staging and production each have their own address with the **same paths**. The request, answers and outcome codes are the same; only the base URL, and so the database the profile is saved to, differs.
 
 | | Staging (stage.boncnetwork.com) | Production (www.boncnetwork.com) |
 |---|---|---|
-| Upload a resume | `POST /api/profile/resume-jobs` | `POST /api/prod/profile/resume-jobs` |
-| Job status (poll) | `GET /api/profile/resume-jobs/{job_id}` | `GET /api/prod/profile/resume-jobs/{job_id}` |
-| Job live (SSE) | `GET /api/profile/resume-jobs/{job_id}/events` | `GET /api/prod/profile/resume-jobs/{job_id}/events` |
-| Cancel | `DELETE /api/profile/resume-jobs/{job_id}` | `DELETE /api/prod/profile/resume-jobs/{job_id}` |
-| Saves to | `LEGAL_PROFILE_DB_URL` | `LEGAL_PROD_PROFILE_DB_URL` |
+| Base URL | `https://boncaistageapi.boncnetwork.com/svm` | `https://boncaiprodapi.boncnetwork.com/svm` |
+| Upload a resume | `POST /api/profile/resume-jobs` | `POST /api/profile/resume-jobs` |
+| Job status (poll) | `GET /api/profile/resume-jobs/{job_id}` | `GET /api/profile/resume-jobs/{job_id}` |
+| Job live (SSE) | `GET /api/profile/resume-jobs/{job_id}/events` | `GET /api/profile/resume-jobs/{job_id}/events` |
+| Cancel | `DELETE /api/profile/resume-jobs/{job_id}` | `DELETE /api/profile/resume-jobs/{job_id}` |
+| Saves to | Staging database | Production database |
 
-- `user_id` is the user's `UserRowId` in that database.
-- A job is only found through the endpoints of its own database.
-- Production jobs run before waiting staging jobs.
+- `user_id` is the user's `UserRowId` in that database (staging and production ids differ).
+- A job is only found at the address it was uploaded to.
 - Both are open (no token needed) while `LEGAL_RESUME_ENDPOINTS_OPEN` is on.
+- **Temporary:** `/api/prod/profile/resume-jobs/...` on the staging address also saves to production. It is the old way, turned off once www.boncnetwork.com uses the production address; don't build on it.
 
 ### Error Envelope
 Domain errors return JSON in the form `{"error": {"code": "...", "message": "...", "details": {...}}}`.
@@ -70,15 +71,16 @@ _OPENAPI_TAGS = [
     },
     {
         "name": "BONC Profile",
-        "description": "Resume autofill saved to the BONC **staging** database (`LEGAL_PROFILE_DB_URL`): upload, status, "
-        "live events and cancel, plus the one-shot extract endpoint and the form layout. For production, see "
-        "**BONC Profile (production)**.",
+        "description": "Resume autofill saved to this server's BONC database (`LEGAL_PROFILE_DB_URL`): the staging "
+        "database on boncaistageapi.boncnetwork.com, the production database on boncaiprodapi.boncnetwork.com. "
+        "Upload, status, live events and cancel, plus the one-shot extract endpoint and the form layout.",
     },
     {
         "name": "BONC Profile (production)",
-        "description": "Resume autofill that saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`): the "
-        "same upload, status, live events and cancel as `/api/profile/resume-jobs` (which saves to staging). "
-        "Production jobs go before waiting staging jobs.",
+        "description": "**Temporary, staging address only.** The old way to reach production: these save to the BONC "
+        "production database (`LEGAL_PROD_PROFILE_DB_URL`) from the staging server. Use "
+        "`https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` instead; these are turned off once "
+        "www.boncnetwork.com has switched.",
     },
     {
         "name": "Admin: Autofill fields",

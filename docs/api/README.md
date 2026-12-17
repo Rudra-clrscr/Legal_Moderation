@@ -21,7 +21,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | [**Resume autofill guide**](../resume-autofill.md) | The whole feature on one page: every profile and admin endpoint, the result layout, admin how-tos |
 | [**Profile endpoints**](profile-endpoints.md) | Every profile endpoint in one place: what each does, who calls it, sign-in |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
-| [**Production resume autofill**](prod-resume-jobs.md) | `/api/prod/profile/resume-jobs` for www.boncnetwork.com: upload, follow, outcome codes, what a save replaces, examples |
+| [**Production resume autofill**](prod-resume-jobs.md) | `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` for www.boncnetwork.com: upload, follow, outcome codes, what a save replaces, examples |
 | [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
 | [Admin: skills memory](field-memory.md) | The skills, tools and industries autofill knows: review names users added, block wrong ones, learn from BONC |
 | [System](system.md) | Health check, engine setting |
@@ -46,9 +46,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | GET | `/api/profile/resume-jobs/{job_id}` | Resume job status and the profile so far (poll) | **Open** |
 | GET | `/api/profile/resume-jobs/{job_id}/events` | The resume job live: fields arrive while the AI writes (SSE) | **Open** |
 | DELETE | `/api/profile/resume-jobs/{job_id}` | Cancel a resume job | **Open** |
-| POST | `/api/prod/profile/resume-jobs` | The same resume upload, saved to the **production** database | **Open** |
-| GET, DELETE | `/api/prod/profile/resume-jobs/{job_id}` | Status or cancel of a production job | **Open** |
-| GET | `/api/prod/profile/resume-jobs/{job_id}/events` | A production job, live (SSE) | **Open** |
+| POST, GET, DELETE | `/api/prod/profile/resume-jobs[/{job_id}[/events]]` | Staging server only, **temporary**: the old way to reach production. Production uses `boncaiprodapi` with the normal `/api/profile/resume-jobs` paths | **Open** |
 | POST | `/api/profile/stored-resumes/process` | Backend team: process the resumes job seekers already uploaded and save them to their profiles (staging; off on prod when `LEGAL_STORED_RESUMES_ENABLED=false`) | **Open** |
 | GET | `/api/profile/stored-resumes/batches/{batch_id}` | Stored-resume batch progress and results (poll; off on prod when `LEGAL_STORED_RESUMES_ENABLED=false`) | **Open** |
 | DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel a stored-resume batch (off on prod when `LEGAL_STORED_RESUMES_ENABLED=false`) | **Open** |
@@ -87,7 +85,7 @@ Each token is checked with BONC .NET (`getUserDetail`). A request is allowed onl
 | 403 | `{"detail": "Admin access required."}` | Signed in, but not Admin or SuperAdmin |
 | 503 | `{"detail": "Authentication service unavailable."}` | BONC .NET could not be reached, or answered unexpectedly. Retry later |
 
-Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`, and for now the resume endpoints marked **Open** above (`/api/profile/resume-jobs/...`, `/api/prod/profile/resume-jobs/...` and `/api/profile/stored-resumes/...`). Those can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
+Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`, and for now the resume endpoints marked **Open** above (`/api/profile/resume-jobs/...`, `/api/profile/stored-resumes/...` and, temporarily on the staging server, `/api/prod/profile/resume-jobs/...`). Those can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
 
 **In Swagger:** click **Authorize**, paste the `AuthToken` (without the word `Bearer`), then use **Try it out**.
 
