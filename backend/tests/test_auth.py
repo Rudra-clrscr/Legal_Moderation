@@ -386,3 +386,12 @@ def test_resume_endpoints_are_open_while_the_setting_is_on(env, open_endpoints):
         # Everything else still needs a token.
         assert client.get("/api/documents").status_code == 401
         assert client.post("/api/profile/extract-resume").status_code == 401
+
+
+def test_disabled_stored_resumes_are_404_even_with_sign_in(env):  # noqa: F811
+    _, container = env
+    container.settings.stored_resumes_enabled = False
+    with TestClient(create_app(container=container, admin_verifier=FakeVerifier())) as client:
+        assert client.post("/api/profile/stored-resumes/process", json={}).status_code == 404
+        assert client.get("/api/profile/stored-resumes/batches/" + "0" * 32).status_code == 404
+        assert client.delete("/api/profile/stored-resumes/batches/" + "0" * 32).status_code == 404

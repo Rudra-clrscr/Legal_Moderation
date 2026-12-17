@@ -4,11 +4,11 @@ SVM Astra AI is BONC's document AI: **BONC Astra AI - Structural Vision Model (S
 
 This folder describes every endpoint: what it does, what to send, what comes back, and when to use it. It follows the live Swagger docs, which also let you try each call:
 
-| | |
-|---|---|
-| **Base URL** | `https://boncaistageapi.boncnetwork.com/svm` |
-| **Swagger (try it)** | https://boncaistageapi.boncnetwork.com/svm/docs |
-| **OpenAPI spec** | https://boncaistageapi.boncnetwork.com/svm/openapi.json (snapshot: [openapi.json](openapi.json); import it into Postman) |
+| | Staging | Production |
+|---|---|---|
+| **Base URL** | `https://boncaistageapi.boncnetwork.com/svm` | `https://boncaiprodapi.boncnetwork.com/svm` |
+| **Swagger (try it)** | https://boncaistageapi.boncnetwork.com/svm/docs | https://boncaiprodapi.boncnetwork.com/svm/docs |
+| **OpenAPI spec** | https://boncaistageapi.boncnetwork.com/svm/openapi.json (snapshot: [openapi.json](openapi.json); import it into Postman) | https://boncaiprodapi.boncnetwork.com/svm/openapi.json |
 
 Every path below is relative to the base URL. For example, `GET /api/documents` means `GET https://boncaistageapi.boncnetwork.com/svm/api/documents`.
 
@@ -21,6 +21,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | [**Resume autofill guide**](../resume-autofill.md) | The whole feature on one page: every profile and admin endpoint, the result layout, admin how-tos |
 | [**Profile endpoints**](profile-endpoints.md) | Every profile endpoint in one place: what each does, who calls it, sign-in |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
+| [**Production resume autofill**](prod-resume-jobs.md) | `/api/prod/profile/resume-jobs` for www.boncnetwork.com: upload, follow, outcome codes, what a save replaces, examples |
 | [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
 | [Admin: skills memory](field-memory.md) | The skills, tools and industries autofill knows: review names users added, block wrong ones, learn from BONC |
 | [System](system.md) | Health check, engine setting |
@@ -48,9 +49,9 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | POST | `/api/prod/profile/resume-jobs` | The same resume upload, saved to the **production** database | **Open** |
 | GET, DELETE | `/api/prod/profile/resume-jobs/{job_id}` | Status or cancel of a production job | **Open** |
 | GET | `/api/prod/profile/resume-jobs/{job_id}/events` | A production job, live (SSE) | **Open** |
-| POST | `/api/profile/stored-resumes/process` | Backend team: process the resumes job seekers already uploaded and save them to their profiles | **Open** |
-| GET | `/api/profile/stored-resumes/batches/{batch_id}` | Stored-resume batch progress and results (poll) | **Open** |
-| DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel a stored-resume batch | **Open** |
+| POST | `/api/profile/stored-resumes/process` | Backend team: process the resumes job seekers already uploaded and save them to their profiles (staging; off on prod when `LEGAL_STORED_RESUMES_ENABLED=false`) | **Open** |
+| GET | `/api/profile/stored-resumes/batches/{batch_id}` | Stored-resume batch progress and results (poll; off on prod when `LEGAL_STORED_RESUMES_ENABLED=false`) | **Open** |
+| DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel a stored-resume batch (off on prod when `LEGAL_STORED_RESUMES_ENABLED=false`) | **Open** |
 | POST | `/api/profile/extract-resume` | Unified endpoint: auto-warmup + resume → BONC profile fields (JSON or SSE via `stream=true` / `Accept: text/event-stream`), plus optional SQL DB save / sandbox | Admin |
 | GET | `/api/profile/fields` | The autofill form layout: tabs and fields in order | Admin |
 | GET | `/api/admin/profile-fields` | The full field layout, including fields that are off | Admin |

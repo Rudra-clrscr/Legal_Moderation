@@ -156,3 +156,23 @@ def test_needs_the_bonc_database(tmp_path):
     with TestClient(create_app(container=container)) as client:
         res = client.post(URL, json={})
         assert res.status_code == 503 and res.json()["error"]["code"] == "DB_NOT_CONFIGURED"
+
+
+def test_stored_resumes_can_be_disabled(tmp_path, monkeypatch):
+    from app.config import Settings
+
+    assert Settings().stored_resumes_enabled is True
+    monkeypatch.setenv("LEGAL_STORED_RESUMES_ENABLED", "false")
+    assert Settings().stored_resumes_enabled is False
+
+    container, _ = _setup(tmp_path)
+    container.settings.stored_resumes_enabled = False
+    with TestClient(create_app(container=container)) as client:
+        assert client.post(URL, json={}).status_code == 404
+        assert client.get("/api/profile/stored-resumes/batches/" + "0" * 32).status_code == 404
+        assert client.delete("/api/profile/stored-resumes/batches/" + "0" * 32).status_code == 404
+        paths = client.get("/openapi.json").json()["paths"]
+        assert not any(p.startswith("/api/profile/stored-resumes") for p in paths)
+        assert "/api/profile/resume-jobs" in paths
+        # Normal resume upload still works when bulk stored-resumes is off.
+        assert client.get("/api/profile/resume-jobs/" + "0" * 32).status_code == 404

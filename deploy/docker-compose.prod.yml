@@ -1,0 +1,49 @@
+# SVM Astra AI production copy on the same CPU Linux server as staging.
+# Shares the staging copy's Ollama container/model (over bonc-legal_default) instead of running a
+# second Ollama, so only one model sits in RAM (~2 GB) and only one request uses the CPU at a time.
+# Run from the repo root (/opt/bonc-legal-prod) through deploy/setup.sh or deploy/update.sh, or:
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env up -d --build
+name: bonc-legal-prod
+
+services:
+  app:
+    build:
+      context: ../backend
+    image: bonc-legal-prod:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      LEGAL_SERVE_UI: ${SERVE_UI:-true}
+      LEGAL_DEMO_PAGES_OPEN: ${DEMO_OPEN:-false}
+      LEGAL_STORED_RESUMES_ENABLED: ${LEGAL_STORED_RESUMES_ENABLED:-false}
+      LEGAL_LLM_PROVIDER: ollama
+      # Connects to staging's Ollama container on bonc-legal_default (no port published on the host).
+      LEGAL_OLLAMA_BASE_URL: ${LEGAL_OLLAMA_BASE_URL:-http://bonc-legal-ollama-1:11434}
+      LEGAL_OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3.5:2b-q4_K_M}
+      LEGAL_OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
+      LEGAL_OLLAMA_NUM_THREAD: ${OLLAMA_NUM_THREAD:-4}
+      LEGAL_AUTH_VERIFY_URL: ${LEGAL_AUTH_VERIFY_URL:?Set LEGAL_AUTH_VERIFY_URL in deploy/.env (the BONC .NET verify-admin endpoint)}
+      UVICORN_ROOT_PATH: ${URL_PREFIX:-}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8601}:8080"
+    networks:
+      - default
+      - shared-ollama
+    volumes:
+      - data:/app/data            # production's own field memory, documents, search index
+      - cache:/home/app/.cache    # downloaded vision (SVM) and embedding models
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      retries: 3
+
+networks:
+  shared-ollama:
+    external: true
+    name: ${OLLAMA_NETWORK:-bonc-legal_default}
+
+volumes:
+  data:
+  cache:

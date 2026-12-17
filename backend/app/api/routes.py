@@ -85,6 +85,7 @@ from app.services.sql_gateway import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+stored_resumes_router = APIRouter()
 
 _UPLOAD_READ_SIZE = 1024 * 1024
 _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
@@ -1279,7 +1280,7 @@ _BATCH_EXAMPLE = {
 }
 
 
-@router.post(
+@stored_resumes_router.post(
     "/profile/stored-resumes/process",
     status_code=202,
     tags=[_BATCH_TAG],
@@ -1367,7 +1368,7 @@ async def process_stored_resumes(
     return JSONResponse(batches.snapshot(batch, include_profiles=False), status_code=202)
 
 
-@router.get(
+@stored_resumes_router.get(
     "/profile/stored-resumes/batches/{batch_id}",
     tags=[_BATCH_TAG],
     summary="Stored-resume batch status and results (poll this)",
@@ -1393,7 +1394,7 @@ async def get_resume_batch(
     return JSONResponse(batches.snapshot(batches.get(batch_id, _actor(request)), include_profiles=include_profiles))
 
 
-@router.delete(
+@stored_resumes_router.delete(
     "/profile/stored-resumes/batches/{batch_id}",
     status_code=202,
     tags=[_BATCH_TAG],

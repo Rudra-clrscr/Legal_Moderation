@@ -52,6 +52,10 @@ def _is_open_resume_path(request: Request, path: str) -> bool:
     settings = getattr(container, "settings", None)
     if not (settings and settings.resume_endpoints_open):
         return False
+    if not settings.stored_resumes_enabled and (
+        path == "/api/profile/stored-resumes" or path.startswith("/api/profile/stored-resumes/")
+    ):
+        return False
     return any(path == p or path.startswith(p + "/") for p in OPEN_RESUME_PATHS)
 
 

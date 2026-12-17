@@ -114,6 +114,9 @@ class Settings(BaseSettings):
     # POST /api/profile/resume-jobs without user_id is rejected (422 USER_ID_REQUIRED) unless it sends
     # save=false, so a page that forgets the job seeker's id fails loudly instead of silently not saving.
     resume_jobs_require_user_id: bool = True
+    # Bulk stored-resumes batch endpoints (/api/profile/stored-resumes/*). Set false on production so
+    # bulk processing stays on staging only.
+    stored_resumes_enabled: bool = True
 
     # --- Web pages ------------------------------------------------------------
     # The demo / profile pages in app/static. The server deploy turns them off: it serves only the
