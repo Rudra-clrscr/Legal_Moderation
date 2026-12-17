@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "SVM Astra AI",
-    "description": "BONC Astra AI - Structural Vision Model (SVM): document reading (scanned ones too), grounded Q&A, risk review, map-reduce summaries, and BONC profile resume autofill.\n\n### Capabilities\n- **Documents & OCR**: Upload PDF, Word (`.doc`/`.docx`), or image files with optional PDF password decryption, quality-scored extraction via **BONC Astra AI - Structural Vision Model (SVM)**, and clause-aware Markdown chunking.\n- **Grounded Analysis (SSE)**: Question answering and contract risk / insights review stream Server-Sent Events (`text/event-stream`) with validated `[S#]` source citations.\n- **Summaries**: Asynchronous map-reduce document summaries with progress polling.\n- **BONC Profile**: Resume parsing and structured profile extraction (`BONCProfileExtraction`), available as both one-shot JSON and live SSE streaming.\n- **Skills memory**: The skills, tools and industries autofill knows, learned from BONC's lists and from what users change after autofill (`/api/admin/field-memory`).\n\n### Resume autofill: staging or production\nThe same four endpoints exist for each BONC database. The request, answers and outcome codes are the same; only the database the profile is saved to differs.\n\n| | Staging (stage.boncnetwork.com) | Production (www.boncnetwork.com) |\n|---|---|---|\n| Upload a resume | `POST /api/profile/resume-jobs` | `POST /api/prod/profile/resume-jobs` |\n| Job status (poll) | `GET /api/profile/resume-jobs/{job_id}` | `GET /api/prod/profile/resume-jobs/{job_id}` |\n| Job live (SSE) | `GET /api/profile/resume-jobs/{job_id}/events` | `GET /api/prod/profile/resume-jobs/{job_id}/events` |\n| Cancel | `DELETE /api/profile/resume-jobs/{job_id}` | `DELETE /api/prod/profile/resume-jobs/{job_id}` |\n| Saves to | `LEGAL_PROFILE_DB_URL` | `LEGAL_PROD_PROFILE_DB_URL` |\n\n- `user_id` is the user's `UserRowId` in that database.\n- A job is only found through the endpoints of its own database.\n- Production jobs run before waiting staging jobs.\n- Both are open (no token needed) while `LEGAL_RESUME_ENDPOINTS_OPEN` is on.\n\n### Error Envelope\nDomain errors return JSON in the form `{\"error\": {\"code\": \"...\", \"message\": \"...\", \"details\": {...}}}`.\n",
+    "description": "BONC Astra AI - Structural Vision Model (SVM): document reading (scanned ones too), grounded Q&A, risk review, map-reduce summaries, and BONC profile resume autofill.\n\n### Capabilities\n- **Documents & OCR**: Upload PDF, Word (`.doc`/`.docx`), or image files with optional PDF password decryption, quality-scored extraction via **BONC Astra AI - Structural Vision Model (SVM)**, and clause-aware Markdown chunking.\n- **Grounded Analysis (SSE)**: Question answering and contract risk / insights review stream Server-Sent Events (`text/event-stream`) with validated `[S#]` source citations.\n- **Summaries**: Asynchronous map-reduce document summaries with progress polling.\n- **BONC Profile**: Resume parsing and structured profile extraction (`BONCProfileExtraction`), available as both one-shot JSON and live SSE streaming.\n- **Skills memory**: The skills, tools and industries autofill knows, learned from BONC's lists and from what users change after autofill (`/api/admin/field-memory`).\n\n### Resume autofill: staging or production\nStaging and production each have their own address with the **same paths**. The request, answers and outcome codes are the same; only the base URL, and so the database the profile is saved to, differs.\n\n| | Staging (stage.boncnetwork.com) | Production (www.boncnetwork.com) |\n|---|---|---|\n| Base URL | `https://boncaistageapi.boncnetwork.com/svm` | `https://boncaiprodapi.boncnetwork.com/svm` |\n| Upload a resume | `POST /api/profile/resume-jobs` | `POST /api/profile/resume-jobs` |\n| Job status (poll) | `GET /api/profile/resume-jobs/{job_id}` | `GET /api/profile/resume-jobs/{job_id}` |\n| Job live (SSE) | `GET /api/profile/resume-jobs/{job_id}/events` | `GET /api/profile/resume-jobs/{job_id}/events` |\n| Cancel | `DELETE /api/profile/resume-jobs/{job_id}` | `DELETE /api/profile/resume-jobs/{job_id}` |\n| Saves to | Staging database | Production database |\n\n- `user_id` is the user's `UserRowId` in that database (staging and production ids differ).\n- A job is only found at the address it was uploaded to.\n- Both are open (no token needed) while `LEGAL_RESUME_ENDPOINTS_OPEN` is on.\n- **Temporary:** `/api/prod/profile/resume-jobs/...` on the staging address also saves to production. It is the old way, turned off once www.boncnetwork.com uses the production address; don't build on it.\n\n### Error Envelope\nDomain errors return JSON in the form `{\"error\": {\"code\": \"...\", \"message\": \"...\", \"details\": {...}}}`.\n",
     "version": "0.1.0"
   },
   "paths": {
@@ -1230,7 +1230,7 @@
           "BONC Profile (production)"
         ],
         "summary": "Start resume autofill in the background (returns at once with a job id)",
-        "description": "**Production:** saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`). Same fields, answers and outcome codes as `/api/profile/resume-jobs` (staging); its jobs go before waiting staging jobs, and a job is only found through the endpoints of its own database.\n\nUploads a resume and returns **immediately** (`202`) with a `job_id`. The backend then reads the resume, extracts the profile with **BONC Astra AI** and, when asked, saves it to SQL, and finishes even if the page is closed or the connection drops. Same form fields and checks as `POST /api/prod/profile/extract-resume`.\n\nThen either:\n- **follow it live:** `GET /api/prod/profile/resume-jobs/{job_id}/events` (SSE): fields arrive while the model writes them, then `result` (the full profile, sent before the save), then `saved` (the SQL outcome); or\n- **poll:** `GET /api/prod/profile/resume-jobs/{job_id}` every few seconds until `status` is `done` or `failed`. With `save=true`, `done` means the profile is in the database, so the frontend can load it from there.\n\nJobs run one at a time in upload order (`ahead` = uploads before this one) and are kept for 1 hour.",
+        "description": "**Temporary: the old way to reach production.** Saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`) from this server. Use `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` (same paths) instead; this is turned off once www.boncnetwork.com has switched. Same fields, answers and outcome codes; a job is only found through the endpoints it was uploaded to.\n\nUploads a resume and returns **immediately** (`202`) with a `job_id`. The backend then reads the resume, extracts the profile with **BONC Astra AI** and, when asked, saves it to SQL, and finishes even if the page is closed or the connection drops. Same form fields and checks as `POST /api/prod/profile/extract-resume`.\n\nThen either:\n- **follow it live:** `GET /api/prod/profile/resume-jobs/{job_id}/events` (SSE): fields arrive while the model writes them, then `result` (the full profile, sent before the save), then `saved` (the SQL outcome); or\n- **poll:** `GET /api/prod/profile/resume-jobs/{job_id}` every few seconds until `status` is `done` or `failed`. With `save=true`, `done` means the profile is in the database, so the frontend can load it from there.\n\nJobs run one at a time in upload order (`ahead` = uploads before this one) and are kept for 1 hour.",
         "operationId": "start_resume_job_api_prod_profile_resume_jobs_post",
         "security": [
           {
@@ -1350,7 +1350,7 @@
           "BONC Profile (production)"
         ],
         "summary": "Resume autofill job status (poll this)",
-        "description": "**Production:** saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`). Same fields, answers and outcome codes as `/api/profile/resume-jobs` (staging); its jobs go before waiting staging jobs, and a job is only found through the endpoints of its own database.\n\n`status`: `queued` → `running` → `done` | `failed` | `cancelled`. `stage`: `queued`, `warming`, `reading`, `extracting`, `saving`. `profile` holds the fields finished so far while the model writes (`partial: true`), then the full profile. `sql` is the save outcome; `error` says what failed and at which `stage` (a failure at `saving` still has the extracted `profile`).",
+        "description": "**Temporary: the old way to reach production.** Saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`) from this server. Use `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` (same paths) instead; this is turned off once www.boncnetwork.com has switched. Same fields, answers and outcome codes; a job is only found through the endpoints it was uploaded to.\n\n`status`: `queued` → `running` → `done` | `failed` | `cancelled`. `stage`: `queued`, `warming`, `reading`, `extracting`, `saving`. `profile` holds the fields finished so far while the model writes (`partial: true`), then the full profile. `sql` is the save outcome; `error` says what failed and at which `stage` (a failure at `saving` still has the extracted `profile`).",
         "operationId": "get_resume_job_api_prod_profile_resume_jobs__job_id__get",
         "security": [
           {
@@ -1428,7 +1428,7 @@
           "BONC Profile (production)"
         ],
         "summary": "Cancel a resume autofill job",
-        "description": "**Production:** saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`). Same fields, answers and outcome codes as `/api/profile/resume-jobs` (staging); its jobs go before waiting staging jobs, and a job is only found through the endpoints of its own database.\n\nStops a queued or running job (nothing is saved if it hasn't reached `saving`). A finished job is left as it is.",
+        "description": "**Temporary: the old way to reach production.** Saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`) from this server. Use `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` (same paths) instead; this is turned off once www.boncnetwork.com has switched. Same fields, answers and outcome codes; a job is only found through the endpoints it was uploaded to.\n\nStops a queued or running job (nothing is saved if it hasn't reached `saving`). A finished job is left as it is.",
         "operationId": "cancel_resume_job_api_prod_profile_resume_jobs__job_id__delete",
         "security": [
           {
@@ -1487,7 +1487,7 @@
           "BONC Profile (production)"
         ],
         "summary": "Follow a resume autofill job live (SSE)",
-        "description": "**Production:** saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`). Same fields, answers and outcome codes as `/api/profile/resume-jobs` (staging); its jobs go before waiting staging jobs, and a job is only found through the endpoints of its own database.\n\nStarts with the job's current state, so it can be (re)opened at any time. Events: `stage` (`{stage, ahead}`), `partial` (the fields finished so far), `result` (the full profile, as soon as the extraction ends and before the save), `saved` (`{_sql}`: the SQL outcome) and `error` (`{code, message, status, stage}`). The stream ends when the job ends; comment lines keep it open while waiting.",
+        "description": "**Temporary: the old way to reach production.** Saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`) from this server. Use `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` (same paths) instead; this is turned off once www.boncnetwork.com has switched. Same fields, answers and outcome codes; a job is only found through the endpoints it was uploaded to.\n\nStarts with the job's current state, so it can be (re)opened at any time. Events: `stage` (`{stage, ahead}`), `partial` (the fields finished so far), `result` (the full profile, as soon as the extraction ends and before the save), `saved` (`{_sql}`: the SQL outcome) and `error` (`{code, message, status, stage}`). The stream ends when the job ends; comment lines keep it open while waiting.",
         "operationId": "follow_resume_job_api_prod_profile_resume_jobs__job_id__events_get",
         "security": [
           {
@@ -1524,329 +1524,6 @@
             "description": "Unknown or expired job (`JOB_NOT_FOUND`).",
             "content": {
               "text/event-stream": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/profile/stored-resumes/process": {
-      "post": {
-        "tags": [
-          "Backend: process stored resumes"
-        ],
-        "summary": "Process the resumes job seekers uploaded on their BONC profile page and save them to the database",
-        "description": "For the backend team. Takes the resumes job seekers uploaded on the BONC profile page (stored in `CandidateResumes`), runs resume autofill on each with **BONC Astra AI**, one at a time, oldest upload first, and saves each profile to that job seeker's BONC profile tables, the same save as the profile page's autofill. The live autofill on the profile page stays `POST /api/profile/resume-jobs`.\n\n- **All or some:** leave `user_ids` out for every stored resume, or list the job seekers to process (e.g. right after one uploads).\n- **Profiles already saved:** a profile saved after its resume was uploaded (already autofilled, or edited by the job seeker) is `skipped`, because a save replaces its education and experience rows. `overwrite=true` processes it anyway.\n- **Answer:** at once (`202`) with a `batch_id`; poll `GET /api/profile/stored-resumes/batches/{batch_id}` until `status` is `done`. With `wait=true` (up to 5 resumes) the answer (`200`) comes when all are done.\n\nEach item has its `profile`, the save outcome `sql`, and `error` / `warnings`. Each resume is also an ordinary resume job (`resume_job_id`) that can be followed live. Uploads made on the profile page keep their turn between the batch's resumes. Batches are kept in memory for 24 hours after they end.",
-        "operationId": "process_stored_resumes_api_profile_stored_resumes_process_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/StoredResumesRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "description": "Accepted: the batch is running.",
-            "content": {
-              "application/json": {
-                "schema": {},
-                "example": {
-                  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
-                  "status": "running",
-                  "save_requested": true,
-                  "total": 2,
-                  "counts": {
-                    "queued": 0,
-                    "fetching": 0,
-                    "processing": 1,
-                    "done": 0,
-                    "failed": 0,
-                    "skipped": 1,
-                    "cancelled": 0
-                  },
-                  "created_at": 1796000000.0,
-                  "seconds": 21.4,
-                  "items": [
-                    {
-                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                      "file_name": "aarav_resume.pdf",
-                      "size_bytes": 182344,
-                      "uploaded_at": "2026-12-01T10:15:00",
-                      "item_status": "processing",
-                      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
-                      "stage": "extracting",
-                      "seconds": 18.4,
-                      "warnings": []
-                    },
-                    {
-                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
-                      "file_name": "cv.pdf",
-                      "size_bytes": 95012,
-                      "uploaded_at": "2026-11-28T07:17:52",
-                      "profile_saved_at": "2026-11-29T17:02:26",
-                      "item_status": "skipped",
-                      "warnings": [
-                        "The profile was saved after this resume was uploaded; send overwrite=true to replace it."
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "`wait=true`: the finished batch.",
-            "content": {
-              "application/json": {
-                "example": {
-                  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
-                  "status": "running",
-                  "save_requested": true,
-                  "total": 2,
-                  "counts": {
-                    "queued": 0,
-                    "fetching": 0,
-                    "processing": 1,
-                    "done": 0,
-                    "failed": 0,
-                    "skipped": 1,
-                    "cancelled": 0
-                  },
-                  "created_at": 1796000000.0,
-                  "seconds": 21.4,
-                  "items": [
-                    {
-                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                      "file_name": "aarav_resume.pdf",
-                      "size_bytes": 182344,
-                      "uploaded_at": "2026-12-01T10:15:00",
-                      "item_status": "processing",
-                      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
-                      "stage": "extracting",
-                      "seconds": 18.4,
-                      "warnings": []
-                    },
-                    {
-                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
-                      "file_name": "cv.pdf",
-                      "size_bytes": 95012,
-                      "uploaded_at": "2026-11-28T07:17:52",
-                      "profile_saved_at": "2026-11-29T17:02:26",
-                      "item_status": "skipped",
-                      "warnings": [
-                        "The profile was saved after this resume was uploaded; send overwrite=true to replace it."
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown SQL schema (`SQL_SCHEMA_NOT_FOUND`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Invalid request, or `wait=true` for more than 5 resumes (`TOO_MANY_TO_WAIT`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "BONC admin token": []
-          }
-        ]
-      }
-    },
-    "/api/profile/stored-resumes/batches/{batch_id}": {
-      "get": {
-        "tags": [
-          "Backend: process stored resumes"
-        ],
-        "summary": "Stored-resume batch status and results (poll this)",
-        "description": "`status`: `running` → `done` | `cancelled`. `counts` per item status. Each item: the job seeker (`user_id`), the resume, `item_status` (`queued`, `fetching`, `processing`, `done`, `failed`, `skipped`, `cancelled`), `resume_job_id`, `stage` while processing, `profile`, `sql` (the save outcome), `error` (`{code, message, status, stage}`) and `warnings`. `include_profiles=false` leaves the profiles out.",
-        "operationId": "get_resume_batch_api_profile_stored_resumes_batches__batch_id__get",
-        "security": [
-          {
-            "BONC admin token": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "batch_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{32}$",
-              "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`.",
-              "title": "Batch Id"
-            },
-            "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`."
-          },
-          {
-            "name": "include_profiles",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "boolean",
-              "description": "Include each item's extracted profile.",
-              "default": true,
-              "title": "Include Profiles"
-            },
-            "description": "Include each item's extracted profile."
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The batch's current state.",
-            "content": {
-              "application/json": {
-                "schema": {},
-                "example": {
-                  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
-                  "status": "running",
-                  "save_requested": true,
-                  "total": 2,
-                  "counts": {
-                    "queued": 0,
-                    "fetching": 0,
-                    "processing": 1,
-                    "done": 0,
-                    "failed": 0,
-                    "skipped": 1,
-                    "cancelled": 0
-                  },
-                  "created_at": 1796000000.0,
-                  "seconds": 21.4,
-                  "items": [
-                    {
-                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
-                      "file_name": "aarav_resume.pdf",
-                      "size_bytes": 182344,
-                      "uploaded_at": "2026-12-01T10:15:00",
-                      "item_status": "processing",
-                      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
-                      "stage": "extracting",
-                      "seconds": 18.4,
-                      "warnings": []
-                    },
-                    {
-                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
-                      "file_name": "cv.pdf",
-                      "size_bytes": 95012,
-                      "uploaded_at": "2026-11-28T07:17:52",
-                      "profile_saved_at": "2026-11-29T17:02:26",
-                      "item_status": "skipped",
-                      "warnings": [
-                        "The profile was saved after this resume was uploaded; send overwrite=true to replace it."
-                      ]
-                    }
-                  ]
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown or expired batch (`BATCH_NOT_FOUND`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Backend: process stored resumes"
-        ],
-        "summary": "Cancel a stored-resume batch",
-        "description": "Stops the batch: the resume being processed is cancelled (nothing saved if it hasn't reached `saving`) and the rest are not started. Finished items keep their results.",
-        "operationId": "cancel_resume_batch_api_profile_stored_resumes_batches__batch_id__delete",
-        "security": [
-          {
-            "BONC admin token": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "batch_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{32}$",
-              "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`.",
-              "title": "Batch Id"
-            },
-            "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`."
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          },
-          "404": {
-            "description": "Unknown or expired batch (`BATCH_NOT_FOUND`).",
-            "content": {
-              "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorResponse"
                 }
@@ -2934,6 +2611,329 @@
             "BONC admin token": []
           }
         ]
+      }
+    },
+    "/api/profile/stored-resumes/process": {
+      "post": {
+        "tags": [
+          "Backend: process stored resumes"
+        ],
+        "summary": "Process the resumes job seekers uploaded on their BONC profile page and save them to the database",
+        "description": "For the backend team. Takes the resumes job seekers uploaded on the BONC profile page (stored in `CandidateResumes`), runs resume autofill on each with **BONC Astra AI**, one at a time, oldest upload first, and saves each profile to that job seeker's BONC profile tables, the same save as the profile page's autofill. The live autofill on the profile page stays `POST /api/profile/resume-jobs`.\n\n- **All or some:** leave `user_ids` out for every stored resume, or list the job seekers to process (e.g. right after one uploads).\n- **Profiles already saved:** a profile saved after its resume was uploaded (already autofilled, or edited by the job seeker) is `skipped`, because a save replaces its education and experience rows. `overwrite=true` processes it anyway.\n- **Answer:** at once (`202`) with a `batch_id`; poll `GET /api/profile/stored-resumes/batches/{batch_id}` until `status` is `done`. With `wait=true` (up to 5 resumes) the answer (`200`) comes when all are done.\n\nEach item has its `profile`, the save outcome `sql`, and `error` / `warnings`. Each resume is also an ordinary resume job (`resume_job_id`) that can be followed live. Uploads made on the profile page keep their turn between the batch's resumes. Batches are kept in memory for 24 hours after they end.",
+        "operationId": "process_stored_resumes_api_profile_stored_resumes_process_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoredResumesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted: the batch is running.",
+            "content": {
+              "application/json": {
+                "schema": {},
+                "example": {
+                  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
+                  "status": "running",
+                  "save_requested": true,
+                  "total": 2,
+                  "counts": {
+                    "queued": 0,
+                    "fetching": 0,
+                    "processing": 1,
+                    "done": 0,
+                    "failed": 0,
+                    "skipped": 1,
+                    "cancelled": 0
+                  },
+                  "created_at": 1796000000.0,
+                  "seconds": 21.4,
+                  "items": [
+                    {
+                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                      "file_name": "aarav_resume.pdf",
+                      "size_bytes": 182344,
+                      "uploaded_at": "2026-12-01T10:15:00",
+                      "item_status": "processing",
+                      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+                      "stage": "extracting",
+                      "seconds": 18.4,
+                      "warnings": []
+                    },
+                    {
+                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+                      "file_name": "cv.pdf",
+                      "size_bytes": 95012,
+                      "uploaded_at": "2026-11-28T07:17:52",
+                      "profile_saved_at": "2026-11-29T17:02:26",
+                      "item_status": "skipped",
+                      "warnings": [
+                        "The profile was saved after this resume was uploaded; send overwrite=true to replace it."
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "`wait=true`: the finished batch.",
+            "content": {
+              "application/json": {
+                "example": {
+                  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
+                  "status": "running",
+                  "save_requested": true,
+                  "total": 2,
+                  "counts": {
+                    "queued": 0,
+                    "fetching": 0,
+                    "processing": 1,
+                    "done": 0,
+                    "failed": 0,
+                    "skipped": 1,
+                    "cancelled": 0
+                  },
+                  "created_at": 1796000000.0,
+                  "seconds": 21.4,
+                  "items": [
+                    {
+                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                      "file_name": "aarav_resume.pdf",
+                      "size_bytes": 182344,
+                      "uploaded_at": "2026-12-01T10:15:00",
+                      "item_status": "processing",
+                      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+                      "stage": "extracting",
+                      "seconds": 18.4,
+                      "warnings": []
+                    },
+                    {
+                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+                      "file_name": "cv.pdf",
+                      "size_bytes": 95012,
+                      "uploaded_at": "2026-11-28T07:17:52",
+                      "profile_saved_at": "2026-11-29T17:02:26",
+                      "item_status": "skipped",
+                      "warnings": [
+                        "The profile was saved after this resume was uploaded; send overwrite=true to replace it."
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown SQL schema (`SQL_SCHEMA_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid request, or `wait=true` for more than 5 resumes (`TOO_MANY_TO_WAIT`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
+    "/api/profile/stored-resumes/batches/{batch_id}": {
+      "get": {
+        "tags": [
+          "Backend: process stored resumes"
+        ],
+        "summary": "Stored-resume batch status and results (poll this)",
+        "description": "`status`: `running` → `done` | `cancelled`. `counts` per item status. Each item: the job seeker (`user_id`), the resume, `item_status` (`queued`, `fetching`, `processing`, `done`, `failed`, `skipped`, `cancelled`), `resume_job_id`, `stage` while processing, `profile`, `sql` (the save outcome), `error` (`{code, message, status, stage}`) and `warnings`. `include_profiles=false` leaves the profiles out.",
+        "operationId": "get_resume_batch_api_profile_stored_resumes_batches__batch_id__get",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`.",
+              "title": "Batch Id"
+            },
+            "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`."
+          },
+          {
+            "name": "include_profiles",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Include each item's extracted profile.",
+              "default": true,
+              "title": "Include Profiles"
+            },
+            "description": "Include each item's extracted profile."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The batch's current state.",
+            "content": {
+              "application/json": {
+                "schema": {},
+                "example": {
+                  "batch_id": "9c1d2e3f4a5b46c7d8e9f0a1b2c3d4e5",
+                  "status": "running",
+                  "save_requested": true,
+                  "total": 2,
+                  "counts": {
+                    "queued": 0,
+                    "fetching": 0,
+                    "processing": 1,
+                    "done": 0,
+                    "failed": 0,
+                    "skipped": 1,
+                    "cancelled": 0
+                  },
+                  "created_at": 1796000000.0,
+                  "seconds": 21.4,
+                  "items": [
+                    {
+                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                      "file_name": "aarav_resume.pdf",
+                      "size_bytes": 182344,
+                      "uploaded_at": "2026-12-01T10:15:00",
+                      "item_status": "processing",
+                      "resume_job_id": "3f2b0c6e9a514d8e8f1c2b7a6d5e4f30",
+                      "stage": "extracting",
+                      "seconds": 18.4,
+                      "warnings": []
+                    },
+                    {
+                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+                      "file_name": "cv.pdf",
+                      "size_bytes": 95012,
+                      "uploaded_at": "2026-11-28T07:17:52",
+                      "profile_saved_at": "2026-11-29T17:02:26",
+                      "item_status": "skipped",
+                      "warnings": [
+                        "The profile was saved after this resume was uploaded; send overwrite=true to replace it."
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or expired batch (`BATCH_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Backend: process stored resumes"
+        ],
+        "summary": "Cancel a stored-resume batch",
+        "description": "Stops the batch: the resume being processed is cancelled (nothing saved if it hasn't reached `saving`) and the rest are not started. Finished items keep their results.",
+        "operationId": "cancel_resume_batch_api_profile_stored_resumes_batches__batch_id__delete",
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{32}$",
+              "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`.",
+              "title": "Batch Id"
+            },
+            "description": "The `batch_id` returned by `POST /api/profile/stored-resumes/process`."
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or expired batch (`BATCH_NOT_FOUND`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -6120,6 +6120,11 @@
               }
             ],
             "title": "Value Map"
+          },
+          "clear_when_empty": {
+            "type": "boolean",
+            "title": "Clear When Empty",
+            "default": false
           }
         },
         "type": "object",
@@ -6445,6 +6450,33 @@
             "type": "boolean",
             "title": "Db Configured"
           },
+          "prod_db_configured": {
+            "type": "boolean",
+            "title": "Prod Db Configured",
+            "default": false
+          },
+          "db_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Db Name"
+          },
+          "prod_db_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prod Db Name"
+          },
           "schemas": {
             "items": {
               "$ref": "#/components/schemas/SqlSchemaSpec"
@@ -6556,6 +6588,11 @@
             ],
             "title": "Replace Strategy",
             "default": "delete"
+          },
+          "clear_when_empty": {
+            "type": "boolean",
+            "title": "Clear When Empty",
+            "default": false
           },
           "columns": {
             "items": {
@@ -6951,11 +6988,11 @@
     },
     {
       "name": "BONC Profile",
-      "description": "Resume autofill saved to the BONC **staging** database (`LEGAL_PROFILE_DB_URL`): upload, status, live events and cancel, plus the one-shot extract endpoint and the form layout. For production, see **BONC Profile (production)**."
+      "description": "Resume autofill saved to this server's BONC database (`LEGAL_PROFILE_DB_URL`): the staging database on boncaistageapi.boncnetwork.com, the production database on boncaiprodapi.boncnetwork.com. Upload, status, live events and cancel, plus the one-shot extract endpoint and the form layout."
     },
     {
       "name": "BONC Profile (production)",
-      "description": "Resume autofill that saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`): the same upload, status, live events and cancel as `/api/profile/resume-jobs` (which saves to staging). Production jobs go before waiting staging jobs."
+      "description": "**Temporary, staging address only.** The old way to reach production: these save to the BONC production database (`LEGAL_PROD_PROFILE_DB_URL`) from the staging server. Use `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` instead; these are turned off once www.boncnetwork.com has switched."
     },
     {
       "name": "Admin: Autofill fields",

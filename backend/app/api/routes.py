@@ -1000,9 +1000,10 @@ def _for(target: Target, text: str) -> str:
 
 
 _PROD_NOTE = (
-    "**Production:** saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`). Same fields, answers "
-    "and outcome codes as `/api/profile/resume-jobs` (staging); its jobs go before waiting staging jobs, and a job "
-    "is only found through the endpoints of its own database.\n\n"
+    "**Temporary: the old way to reach production.** Saves to the BONC **production** database "
+    "(`LEGAL_PROD_PROFILE_DB_URL`) from this server. Use `https://boncaiprodapi.boncnetwork.com/svm"
+    "/api/profile/resume-jobs` (same paths) instead; this is turned off once www.boncnetwork.com has switched. "
+    "Same fields, answers and outcome codes; a job is only found through the endpoints it was uploaded to.\n\n"
 )
 
 
