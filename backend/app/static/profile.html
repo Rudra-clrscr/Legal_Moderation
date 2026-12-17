@@ -155,6 +155,10 @@
   .af-options { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 10px; }
   .af-options .replace-opt { margin-top: 0; }
   .af-db-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; flex: 1 1 320px; }
+  .af-db-target { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 600; }
+  .af-db-target select { min-height: 32px; padding: 4px 8px; font-size: 12.5px; width: auto; }
+  .af-db-bar.prod { border: 1px solid #fecaca; background: var(--danger-soft); border-radius: 10px; padding: 6px 10px; }
+  .af-db-bar.prod .af-db-target { color: var(--danger); }
   .af-db-uid { display: flex; align-items: center; gap: 6px; flex: 1 1 240px; max-width: 410px; }
   .af-db-uid .input { min-height: 32px; padding: 5px 9px; font-size: 12.5px; }
 
@@ -651,6 +655,13 @@
           Replace fields I've already filled
         </label>
         <div class="af-db-bar" id="afDbBar" hidden>
+          <label class="af-db-target" title="Which BONC database the profile is saved to: Staging (/api/profile/resume-jobs) or Production (/api/prod/profile/resume-jobs)">
+            Database
+            <select id="afDbTarget" class="input">
+              <option value="staging">Staging</option>
+              <option value="prod">Production</option>
+            </select>
+          </label>
           <label class="replace-opt" title="Write extracted profile directly to the SQL database via POST /api/profile/extract-resume">
             <input type="checkbox" id="saveDirectDb">
             Save directly to SQL database
@@ -772,6 +783,20 @@ const CONFIG = {
   })(),
 };
 const MOCK = new URLSearchParams(location.search).has('mock');
+
+// Which BONC database uploads save to: Staging (/api/profile/resume-jobs) or Production
+// (/api/prod/profile/resume-jobs). ?db=prod or ?db=staging, else the last choice in this tab.
+const DB_JOBS_URL = {
+  staging: '/api/profile/resume-jobs?layout=canonical',
+  prod: '/api/prod/profile/resume-jobs?layout=canonical',
+};
+const AF_DB_KEY = 'bonc.profile.db.v1';
+let dbTarget = (() => {
+  const q = new URLSearchParams(location.search).get('db');
+  if (q === 'prod' || q === 'staging') return q;
+  try { return sessionStorage.getItem(AF_DB_KEY) === 'prod' ? 'prod' : 'staging'; } catch { return 'staging'; }
+})();
+if (CONFIG.jobsUrl) CONFIG.jobsUrl = DB_JOBS_URL[dbTarget];
 
 // Same number regardless of formatting or country prefix: compares the last 10 digits.
 function phoneKey(v) {
@@ -2612,6 +2637,7 @@ const els = {
   replace: document.getElementById('replaceExisting'),
   dbBadge: document.getElementById('afDbBadge'),
   dbBar: document.getElementById('afDbBar'),
+  dbTarget: document.getElementById('afDbTarget'),
   saveDirectDb: document.getElementById('saveDirectDb'),
   dbUidWrap: document.getElementById('afDbUidWrap'),
   userId: document.getElementById('afUserId'),
@@ -2638,17 +2664,21 @@ function syncAfUidVisibility() {
   const show = Boolean(els.saveDirectDb?.checked || els.userId?.value.trim());
   els.dbUidWrap.hidden = !show;
 }
-function applyDbStatus(configured, schemaId) {
-  dbConfigured = Boolean(configured);
+let dbConfiguredBy = { staging: false, prod: false };
+function applyDbStatus(configured, schemaId, prodConfigured = dbConfiguredBy.prod) {
+  dbConfiguredBy = { staging: Boolean(configured), prod: Boolean(prodConfigured) };
+  dbConfigured = dbConfiguredBy[dbTarget];
   activeSqlSchema = schemaId || null;
+  if (els.dbTarget) els.dbTarget.value = dbTarget;
+  els.dbBar?.classList.toggle('prod', dbTarget === 'prod');
   if (els.dbBadge) {
     els.dbBadge.hidden = !dbConfigured && CONFIG.saveToDb !== true;
     els.dbBadge.className = 'adm-badge ' + (dbConfigured ? 'hinted' : 'custom');
     els.dbBadge.textContent = dbConfigured
-      ? `Direct DB Ready${activeSqlSchema ? ' · ' + activeSqlSchema : ''}`
-      : 'Autofill Only';
+      ? `${dbTarget === 'prod' ? 'PRODUCTION DB' : 'Staging DB'} Ready${activeSqlSchema ? ' · ' + activeSqlSchema : ''}`
+      : (dbTarget === 'prod' ? 'No production DB on this server' : 'Autofill Only');
   }
-  const showBar = dbConfigured || CONFIG.saveToDb === true || Boolean(CONFIG.userId);
+  const showBar = dbConfiguredBy.staging || dbConfiguredBy.prod || CONFIG.saveToDb === true || Boolean(CONFIG.userId);
   if (els.dbBar) els.dbBar.hidden = !showBar;
   if (els.saveDirectDb) {
     if (CONFIG.saveToDb !== null) els.saveDirectDb.checked = CONFIG.saveToDb;
@@ -2656,6 +2686,14 @@ function applyDbStatus(configured, schemaId) {
     els.saveDirectDb.disabled = !dbConfigured && CONFIG.saveToDb !== true;
   }
   syncAfUidVisibility();
+}
+// The built-in demo UserRowId is a staging user: never send it to the production database.
+function clearDemoUidForProd() {
+  if (dbTarget !== 'prod' || !els.userId) return;
+  if (els.userId.value.trim().toLowerCase() === LOCAL_DEMO_USER_ID.toLowerCase()) {
+    els.userId.value = '';
+    try { sessionStorage.removeItem(AF_UID_KEY); } catch { /* ignore */ }
+  }
 }
 (function initAutofillDbControls() {
   let savedUid = '';
@@ -2674,6 +2712,17 @@ function applyDbStatus(configured, schemaId) {
     });
   }
   els.saveDirectDb?.addEventListener('change', syncAfUidVisibility);
+  els.dbTarget?.addEventListener('change', () => {
+    if (currentJob) { els.dbTarget.value = dbTarget; toast('Wait for the current upload to finish first.', true); return; }
+    dbTarget = els.dbTarget.value === 'prod' ? 'prod' : 'staging';
+    try { sessionStorage.setItem(AF_DB_KEY, dbTarget); } catch { /* ignore */ }
+    if (CONFIG.jobsUrl) CONFIG.jobsUrl = DB_JOBS_URL[dbTarget];
+    clearDemoUidForProd();
+    applyDbStatus(dbConfiguredBy.staging, activeSqlSchema, dbConfiguredBy.prod);
+    toast(dbTarget === 'prod'
+      ? 'Uploads now save to the PRODUCTION database. Use a production UserRowId.'
+      : 'Uploads now save to the staging database.');
+  });
   els.userId?.addEventListener('input', () => {
     const v = els.userId.value.trim();
     try {
@@ -2681,11 +2730,12 @@ function applyDbStatus(configured, schemaId) {
       else sessionStorage.removeItem(AF_UID_KEY);
     } catch { /* ignore */ }
   });
+  clearDemoUidForProd();
   if (CONFIG.saveToDb === true || CONFIG.userId) applyDbStatus(false, null);
   if (!MOCK) {
     fetch('/api/admin/sql-schemas')
       .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d) applyDbStatus(Boolean(d.db_configured), d.active_schema_id); })
+      .then(d => { if (d) applyDbStatus(Boolean(d.db_configured), d.active_schema_id, Boolean(d.prod_db_configured)); })
       .catch(() => {});
   }
 })();
@@ -2814,6 +2864,10 @@ function startExtraction(file) {
       body: 'Enter the target UserRowId (UUID) to write directly to the SQL database, or uncheck “Save directly to SQL database” for form autofill only.',
     });
     els.userId?.focus();
+    return;
+  }
+  if (!MOCK && wantsDbWrite && dbTarget === 'prod' && CONFIG.jobsUrl
+      && !confirm(`Save this resume to the PRODUCTION database?\n\nUser (UserRowId): ${targetUid}\n\nIts experience, education, skills and other profile sections are replaced with what the AI reads from the resume.`)) {
     return;
   }
   setBusy(true, file);

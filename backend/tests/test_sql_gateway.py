@@ -583,3 +583,53 @@ def test_language_levels_are_written_as_the_database_accepts_them():
     assert write("Native / Bilingual") == "Native" and write("Elementary") == "Beginner"
     assert write("Expert") == "Expert"  # already a database value
     assert write("Mother tongue") == "Professional" and write(None) == "Professional"  # unknown: the default
+
+
+def test_a_new_resume_replaces_resume_sections_but_never_wipes_identity(tmp_path):
+    """Sections that come from the resume are replaced even when the new resume has none of them
+    (languages, total experience); the name, phone and bio are never wiped by an empty value."""
+    from app.config import Settings
+    from app.services.sql_gateway import ProfileDbWriter, build_bonc_mssql_preset
+
+    db_file, uid = tmp_path / "bonc.db", "11111111-2222-3333-4444-555555555555"
+    writer = ProfileDbWriter(Settings(data_dir=tmp_path, profile_db_url=f"sqlite:///{db_file.as_posix()}"))
+    spec = build_bonc_mssql_preset()
+    first = _full_canonical_profile()
+    first["job_profile"]["total_experience_years"] = 17.8
+    first["basic_details"]["alternate_phone_number"] = "+91 98765 43210"
+    assert writer.write(first, {}, spec, user_id=uid).saved
+
+    second = _full_canonical_profile()
+    second["education_and_experience"]["languages"] = []
+    second["education_and_experience"]["certifications"] = []
+    second["networking"]["social_links"] = []
+    second["job_profile"]["total_experience_years"] = None
+    second["job_profile"]["current_company"] = None
+    second["basic_details"]["first_name"] = None  # the model missed the name this time
+    second["basic_details"]["alternate_phone_number"] = None
+    assert writer.write(second, {}, spec, user_id=uid).saved
+
+    conn = sqlite3.connect(db_file)
+    try:
+        count = lambda t: conn.execute(f"SELECT COUNT(*) FROM {t} WHERE UserId = ?", (uid,)).fetchone()[0]  # noqa: E731
+        assert count("CandidateLanguages") == count("CandidateCertifications") == count("UserSocialLinks") == 0
+        assert conn.execute("SELECT TotalExperience, CurrentCompany FROM CandidateProfiles WHERE UserId = ?", (uid,)).fetchone() == (None, None)
+        first_name, phone = conn.execute("SELECT FirstName, AlternatePhoneNumber FROM BoncUser WHERE UserRowId = ?", (uid,)).fetchone()
+        assert first_name == "Aarav" and phone == "+91 98765 43210"  # kept, never wiped
+        assert count("CandidateSkills") == 1  # replaced by the new resume's skills
+    finally:
+        conn.close()
+
+
+def test_the_built_in_layout_always_comes_from_the_code(tmp_path):
+    """A copy of the BONC layout saved in sql_schemas.json must not hide later fixes to it."""
+    from app.services.sql_gateway import SqlSchemaStore, build_bonc_mssql_preset
+
+    path = tmp_path / "sql_schemas.json"
+    old = build_bonc_mssql_preset().model_dump(mode="json")
+    for t in old["tables"]:
+        t["clear_when_empty"] = False  # as saved before the "replace fully" rule
+    path.write_text(json.dumps({"active_schema_id": "bonc_mssql", "schemas": [old]}), encoding="utf-8")
+    spec = SqlSchemaStore(path).get(None)
+    langs = next(t for t in spec.tables if t.table_name == "CandidateLanguages")
+    assert langs.clear_when_empty is True

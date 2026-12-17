@@ -81,6 +81,9 @@ class SqlColumnSpec(BaseModel):
     # Profile value -> the value the column accepts (e.g. a CHECK constraint's list). With a map,
     # any value outside it falls back to default_value rather than failing the whole save.
     value_map: dict[str, Any] | None = None
+    # A new resume without this value sets the column to NULL instead of keeping the old value
+    # (fields that come from the resume, like total experience). Off: an empty value never wipes.
+    clear_when_empty: bool = False
 
 
 class SqlTableSpec(BaseModel):
@@ -92,6 +95,9 @@ class SqlTableSpec(BaseModel):
     collection_source: str | None = None
     soft_delete_column: str | None = None
     replace_strategy: ReplaceStrategy = "delete"
+    # replace_children: a new resume with none of these (no languages, say) still removes the old
+    # rows. Off: the old rows stay when the resume has none.
+    clear_when_empty: bool = False
     columns: list[SqlColumnSpec] = Field(default_factory=list)
 
 
@@ -171,6 +177,7 @@ def _col(
     source: str | None = None,
     default: Any = None,
     value_map: dict[str, Any] | None = None,
+    clear: bool = False,
 ) -> SqlColumnSpec:
     return SqlColumnSpec(
         name=name,
@@ -182,6 +189,7 @@ def _col(
         source=source,
         default_value=default,
         value_map=value_map,
+        clear_when_empty=clear,
     )
 
 
@@ -262,6 +270,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 schema_name="dbo",
                 table_name="UserSocialLinks",
                 mode="replace_children",
+                clear_when_empty=True,  # a new resume replaces this section fully
                 primary_key="Id",
                 user_fk_column="UserId",
                 collection_source="networking.social_links",
@@ -281,6 +290,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 schema_name="dbo",
                 table_name="UserEducations",
                 mode="replace_children",
+                clear_when_empty=True,  # a new resume replaces this section fully
                 primary_key="Id",
                 user_fk_column="UserId",
                 collection_source="education_and_experience.education",
@@ -307,6 +317,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 schema_name="dbo",
                 table_name="UserExperiences",
                 mode="replace_children",
+                clear_when_empty=True,  # a new resume replaces this section fully
                 primary_key="Id",
                 user_fk_column="UserId",
                 collection_source="education_and_experience.experience",
@@ -364,9 +375,9 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                     _col("Headline", "nvarchar", max_chars=200, source="networking.tag_line"),
                     _col("Summary", "nvarchar", max_chars=4000, source="networking.about"),
                     _col("IsFresher", "bit", nullable=False, source="job_profile.is_fresher", default=False),
-                    _col("TotalExperience", "decimal", source="job_profile.total_experience_years"),
-                    _col("CurrentCompany", "nvarchar", max_chars=200, source="job_profile.current_company"),
-                    _col("CurrentDesignation", "nvarchar", max_chars=200, source="job_profile.current_designation"),
+                    _col("TotalExperience", "decimal", source="job_profile.total_experience_years", clear=True),
+                    _col("CurrentCompany", "nvarchar", max_chars=200, source="job_profile.current_company", clear=True),
+                    _col("CurrentDesignation", "nvarchar", max_chars=200, source="job_profile.current_designation", clear=True),
                     _col("CurrentSalary", "decimal", source="job_profile.current_salary_amount"),
                     _col("CurrentSalaryPeriod", "nvarchar", max_chars=20, source="job_profile.current_salary_unit"),
                     _col("ExpectedSalary", "decimal", source="job_profile.expected_salary_amount"),
@@ -377,15 +388,15 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                     _col("NoticePeriodUnit", "nvarchar", max_chars=20, source="job_profile.notice_period_unit"),
                     _col("CurrentCity", "nvarchar", max_chars=100, source="job_profile.city"),
                     _col("CurrentState", "nvarchar", max_chars=100, source="job_profile.state"),
-                    _col("LinkedInProfileUrl", "nvarchar", max_chars=500, source="job_profile.linkedin_url"),
-                    _col("Tools", "nvarchar", max_chars=1500, source="job_profile.tools"),
-                    _col("IndustryClusters", "nvarchar", max_chars=300, source="job_profile.industry_clusters"),
-                    _col("SubDomains", "nvarchar", max_chars=1000, source="job_profile.sub_domains"),
+                    _col("LinkedInProfileUrl", "nvarchar", max_chars=500, source="job_profile.linkedin_url", clear=True),
+                    _col("Tools", "nvarchar", max_chars=1500, source="job_profile.tools", clear=True),
+                    _col("IndustryClusters", "nvarchar", max_chars=300, source="job_profile.industry_clusters", clear=True),
+                    _col("SubDomains", "nvarchar", max_chars=1000, source="job_profile.sub_domains", clear=True),
                     _col("TargetRoles", "nvarchar", max_chars=1000, source="job_profile.target_roles"),
                     _col("WorkModes", "nvarchar", max_chars=50, source="job_profile.work_modes"),
                     _col("PreferredLocations", "nvarchar", max_chars=1000, source="job_profile.preferred_locations"),
                     _col("IsOpenToRelocation", "bit", nullable=False, source="job_profile.open_to_relocation", default=False),
-                    _col("KeyOutcomes", "nvarchar", max_chars=600, source="job_profile.key_outcomes"),
+                    _col("KeyOutcomes", "nvarchar", max_chars=600, source="job_profile.key_outcomes", clear=True),
                     _col("IsOpenToWork", "bit", nullable=False, source="job_profile.open_to_work", default=False),
                     _col("ShowOnProfile", "bit", nullable=False, source="job_profile.show_job_profile_on_public_profile", default=False),
                     _col("ShowResumeOnProfile", "bit", nullable=False, source="job_profile.let_signed_in_members_open_resume", default=False),
@@ -399,6 +410,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 schema_name="dbo",
                 table_name="CandidateSkills",
                 mode="replace_children",
+                clear_when_empty=True,  # a new resume replaces this section fully
                 primary_key="Id",
                 user_fk_column="UserId",
                 collection_source="education_and_experience._skills_flat",
@@ -417,6 +429,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 schema_name="dbo",
                 table_name="CandidateCertifications",
                 mode="replace_children",
+                clear_when_empty=True,  # a new resume replaces this section fully
                 primary_key="Id",
                 user_fk_column="UserId",
                 collection_source="education_and_experience.certifications",
@@ -436,6 +449,7 @@ def build_bonc_mssql_preset() -> SqlSchemaSpec:
                 schema_name="dbo",
                 table_name="CandidateLanguages",
                 mode="replace_children",
+                clear_when_empty=True,  # a new resume replaces this section fully
                 primary_key="Id",
                 user_fk_column="UserId",
                 collection_source="education_and_experience.languages",
@@ -922,8 +936,10 @@ class SqlSchemaStore:
         except Exception:
             logger.warning("Corrupt %s; using BONC preset only", self._path, exc_info=True)
             return SqlSchemaStoreData(active_schema_id=preset.id, schemas=[preset])
-        if not any(s.id == preset.id for s in data.schemas):
-            data.schemas.insert(0, preset)
+        # The built-in BONC layout always comes from the code: a copy saved in this file would
+        # otherwise hide fixes to it (which columns, what a new resume replaces).
+        data.schemas = [s for s in data.schemas if s.id != preset.id]
+        data.schemas.insert(0, preset)
         if not any(s.id == data.active_schema_id for s in data.schemas):
             data.active_schema_id = preset.id
         return data
@@ -1215,6 +1231,21 @@ def _extract_addresses(canonical: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+_NEVER_UPDATED = frozenset({"CreatedOn", "CreatedAt"})
+
+
+def _update_cols(table: SqlTableSpec, row: dict[str, Any]) -> dict[str, Any]:
+    """The columns an UPDATE of an existing row sets: every value the profile has, plus NULL for an
+    empty value of a column that a new resume replaces (``clear_when_empty``). Other empty values
+    never wipe what is there (the user's email, bio, ...)."""
+    clear = {c.name for c in table.columns if c.clear_when_empty and c.nullable}
+    return {
+        k: v
+        for k, v in row.items()
+        if (v is not None or k in clear) and k != table.primary_key and k != table.user_fk_column and k not in _NEVER_UPDATED
+    }
+
+
 def _resolve_collection(canonical: dict[str, Any], source: str) -> list[dict[str, Any]]:
     if source == "basic_details._addresses":
         return _extract_addresses(canonical)
@@ -1304,8 +1335,9 @@ def map_profile_to_tables(
                     row[col.name] = val
                 rows.append(row)
 
-            # Cleanup previous rows for this user when user_fk_column is set.
-            if table.user_fk_column and items:
+            # Cleanup previous rows for this user when user_fk_column is set (also with no new rows
+            # when the table is replaced fully: a resume without languages removes the old ones).
+            if table.user_fk_column and (items or table.clear_when_empty):
                 fk_q = _quote_ident(table.user_fk_column, spec.dialect)
                 ph = _placeholder(spec.dialect)
                 if table.replace_strategy == "soft_delete" and table.soft_delete_column:
@@ -1372,12 +1404,9 @@ def map_profile_to_tables(
                 )
                 continue
 
-            # For UPDATE on existing user row, only set non-null mapped columns (never wipe user's email/bio with NULL).
-            update_cols = {
-                k: v
-                for k, v in row_all.items()
-                if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
-            }
+            # For UPDATE on existing user row, only set non-null mapped columns (never wipe user's email/bio with NULL),
+            # and NULL for the resume's own fields it no longer has (clear_when_empty).
+            update_cols = _update_cols(table, row_all)
             if update_cols and table.user_fk_column:
                 set_sql = ", ".join(f"{_quote_ident(k, spec.dialect)} = {_placeholder(spec.dialect)}" for k in update_cols)
                 where_col = _quote_ident(table.user_fk_column, spec.dialect)
@@ -1491,7 +1520,7 @@ def _execute_sqlite(
                     continue
                 tq = _quote_ident(table.table_name, "sqlite")
                 if table.mode == "replace_children":
-                    if table.user_fk_column and summary.rows:
+                    if table.user_fk_column and (summary.rows or table.clear_when_empty):
                         fk_q = _quote_ident(table.user_fk_column, "sqlite")
                         if table.replace_strategy == "soft_delete" and table.soft_delete_column:
                             sd_q = _quote_ident(table.soft_delete_column, "sqlite")
@@ -1509,11 +1538,7 @@ def _execute_sqlite(
                     cur.execute(f"SELECT 1 FROM {tq} WHERE {wq} = ? LIMIT 1;", (user_id,))
                     exists = cur.fetchone() is not None
                     if exists:
-                        upd = {
-                            k: v
-                            for k, v in row.items()
-                            if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
-                        }
+                        upd = _update_cols(table, row)
                         if upd:
                             set_sql = ", ".join(f"{_quote_ident(k, 'sqlite')} = ?" for k in upd)
                             cur.execute(f"UPDATE {tq} SET {set_sql} WHERE {wq} = ?;", [*upd.values(), user_id])
@@ -1826,7 +1851,7 @@ class ProfileDbWriter:
                     return tuple(_mssql_param(v, col_types.get(k, "")) for k, v in row.items())
 
                 if table.mode == "replace_children":
-                    if table.user_fk_column and summary.rows:
+                    if table.user_fk_column and (summary.rows or table.clear_when_empty):
                         fk_q = _quote_ident(table.user_fk_column, "mssql")
                         if table.replace_strategy == "soft_delete" and table.soft_delete_column:
                             sd_q = _quote_ident(table.soft_delete_column, "mssql")
@@ -1849,11 +1874,7 @@ class ProfileDbWriter:
                     row = summary.rows[0]
                     where_col = table.user_fk_column or table.primary_key
                     wq = _quote_ident(where_col, "mssql")
-                    upd = {
-                        k: v
-                        for k, v in row.items()
-                        if v is not None and k != table.primary_key and k != table.user_fk_column and k not in {"CreatedOn", "CreatedAt"}
-                    }
+                    upd = _update_cols(table, row)
                     if bonc_verified and table.table_name == "BoncUser":
                         if upd:
                             set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)
