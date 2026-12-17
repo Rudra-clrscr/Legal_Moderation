@@ -35,10 +35,16 @@ class Container:
     profile_fields: ProfileFieldStore | None = None  # admin layout of the autofill fields
     sql_schemas: SqlSchemaStore | None = None
     sandbox_runner: SqliteSandboxRunner | None = None
-    profile_db_writer: ProfileDbWriter | None = None
+    profile_db_writer: ProfileDbWriter | None = None  # staging (LEGAL_PROFILE_DB_URL)
+    prod_db_writer: ProfileDbWriter | None = None  # production (LEGAL_PROD_PROFILE_DB_URL)
     resume_jobs: ResumeJobManager | None = None  # background resume autofill jobs
     resume_batches: ResumeBatchManager | None = None  # bulk processing of resumes stored by the profile page
     field_memory: FieldMemory | None = None  # known skills, tools and industries
+
+
+def prod_writer(settings: Settings) -> ProfileDbWriter:
+    """The writer for the production database: the same settings with LEGAL_PROD_PROFILE_DB_URL."""
+    return ProfileDbWriter(settings.model_copy(update={"profile_db_url": settings.prod_profile_db_url}))
 
 
 def build_container(settings: Settings) -> Container:
@@ -76,6 +82,7 @@ def build_container(settings: Settings) -> Container:
         sql_schemas=SqlSchemaStore(settings.sql_schemas_file),
         sandbox_runner=SqliteSandboxRunner(settings.sandbox_db_file),
         profile_db_writer=ProfileDbWriter(settings),
+        prod_db_writer=prod_writer(settings),
         resume_jobs=ResumeJobManager(),
         field_memory=field_memory,
     )

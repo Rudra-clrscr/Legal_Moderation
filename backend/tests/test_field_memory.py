@@ -136,7 +136,9 @@ def test_it_learns_from_bonc_lists_and_from_what_users_change_after_autofill(tmp
         conn.commit()
         conn.close()
 
-        report = client.post("/api/admin/field-memory/sync").json()
+        reports = client.post("/api/admin/field-memory/sync").json()
+        assert [r["target"] for r in reports] == ["staging"]  # no production database configured
+        report = reports[0]
         assert report["error"] is None and report["taxonomy_added"] == 2
         assert report["users_checked"] == 1 and report["users_changed"] == 1
         assert report["names_added"] == 1 and report["names_removed"] == 1
@@ -153,7 +155,7 @@ def test_it_learns_from_bonc_lists_and_from_what_users_change_after_autofill(tmp
         assert [f["name"] for f in preview["found"]] == ["Fleet Card Sales", "Forecourt Operations"]
 
         # learned once: the same edits are not counted again
-        again = client.post("/api/admin/field-memory/sync").json()
+        again = client.post("/api/admin/field-memory/sync").json()[0]
         assert again["users_changed"] == 0 and again["names_added"] == 0
 
         # errors say what is wrong

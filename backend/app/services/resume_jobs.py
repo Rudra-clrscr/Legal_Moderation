@@ -6,13 +6,16 @@ The page follows the job live (``events``: fields fill in while the model writes
 its status; the .NET backend can simply poll the status.
 
 Jobs run one at a time (one model, one CPU), in upload order, and are kept in memory for
-``keep_seconds`` after they finish. Only the latest partial profile is kept, so a page that
+``keep_seconds`` after they finish. Jobs for the production database (``target`` "prod") go
+before waiting staging jobs; a job is only found through the endpoints of its own database. Only the latest partial profile is kept, so a page that
 reconnects gets the current state at once instead of a replay.
 """
 
 from __future__ import annotations
 
 import asyncio
+import heapq
+import itertools
 import logging
 import time
 import uuid
@@ -29,6 +32,9 @@ _FINISHED = frozenset({"done", "failed", "cancelled"})
 
 # What the upload asked for with the profile, decided when it is accepted.
 SaveMode = Literal["save", "sandbox", "extract", "no_user_id", "no_database"]
+# Which BONC database the job's endpoints write to: /api/profile/... (staging) or /api/prod/profile/...
+Target = Literal["staging", "prod"]
+_PRIORITY: dict[str, int] = {"prod": 0, "staging": 1}  # lower runs first
 
 # outcome.code while the job is queued/running, and once it is done (see ``outcome``).
 _PENDING: dict[str, tuple[str, str]] = {
@@ -86,6 +92,7 @@ class ResumeJob:
     save_mode: SaveMode = "extract"
     user_id: str | None = None  # the BONC user the profile is saved to (save_mode "save")
     client_ip: str | None = None  # who called, for the server log only (never in the API answer)
+    target: Target = "staging"  # the database this job's endpoints write to
 
     @property
     def finished(self) -> bool:
@@ -114,7 +121,10 @@ class ResumeJob:
             err = self.error or {}
             code = "JOB_FAILED"
             msg = f"The resume could not be processed, so nothing was saved: {err.get('message', 'unknown error')} ({err.get('code', 'ERROR')})."
-        return {"code": code, "message": msg.replace("{uid}", uid)}
+        msg = msg.replace("{uid}", uid)
+        if self.target == "prod":
+            msg = msg.replace("BONC user", "BONC production user").replace("BONC database", "BONC production database")
+        return {"code": code, "message": msg}
 
 
 WorkFn = Callable[[ResumeJob], Awaitable[None]]
@@ -127,18 +137,49 @@ class ResumeJobManager:
         self._jobs: dict[str, ResumeJob] = {}
         self._tasks: dict[str, asyncio.Task] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._slot: asyncio.Semaphore | None = None
         self._changed: asyncio.Condition | None = None
+        # The one slot (one model, one CPU): who holds it, and who waits, best first.
+        self._busy = False
+        self._waiting: list[tuple[int, float, int, asyncio.Future[None]]] = []
+        self._seq = itertools.count()
 
     # --- asyncio primitives belong to one event loop (tests start a new loop per client) ---
-    def _prims(self) -> tuple[asyncio.Semaphore, asyncio.Condition]:
+    def _prims(self) -> asyncio.Condition:
         loop = asyncio.get_running_loop()
-        if self._loop is not loop or self._slot is None or self._changed is None:
-            self._loop, self._slot, self._changed = loop, asyncio.Semaphore(1), asyncio.Condition()
-        return self._slot, self._changed
+        if self._loop is not loop or self._changed is None:
+            self._loop, self._changed = loop, asyncio.Condition()
+            self._busy, self._waiting = False, []
+        return self._changed
+
+    async def _acquire(self, job: ResumeJob) -> None:
+        """Wait for the slot: production jobs first, then by upload time."""
+        self._prims()
+        if not self._busy and not self._waiting:
+            self._busy = True
+            return
+        fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        entry = (_PRIORITY.get(job.target, 1), job.created_at, next(self._seq), fut)
+        heapq.heappush(self._waiting, entry)
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if fut.done() and not fut.cancelled():
+                self._release()  # handed the slot just as it was cancelled: pass it on
+            elif entry in self._waiting:
+                self._waiting.remove(entry)
+                heapq.heapify(self._waiting)
+            raise
+
+    def _release(self) -> None:
+        while self._waiting:
+            fut = heapq.heappop(self._waiting)[3]
+            if not fut.done():
+                fut.set_result(None)  # the slot passes straight to the next job
+                return
+        self._busy = False
 
     async def _notify(self) -> None:
-        _, changed = self._prims()
+        changed = self._prims()
         async with changed:
             changed.notify_all()
 
@@ -176,6 +217,7 @@ class ResumeJobManager:
         save_mode: SaveMode | None = None,
         user_id: str | None = None,
         client_ip: str | None = None,
+        target: Target = "staging",
     ) -> ResumeJob:
         """Queue ``work(job)``. ``cleanup`` runs when the job ends however it ends (e.g. deletes the upload).
         ``save_mode`` (default: from ``save_requested``) and ``user_id`` only shape ``outcome``."""
@@ -194,6 +236,7 @@ class ResumeJobManager:
             save_mode=save_mode or ("save" if save_requested else "extract"),
             user_id=user_id,
             client_ip=client_ip,
+            target=target,
         )
         self._jobs[job.id] = job
         task = asyncio.get_running_loop().create_task(self._run(job, work, cleanup))
@@ -203,12 +246,14 @@ class ResumeJobManager:
         return job
 
     async def _run(self, job: ResumeJob, work: WorkFn, cleanup: Callable[[], None] | None) -> None:
-        slot, _ = self._prims()
         try:
-            async with slot:
+            await self._acquire(job)
+            try:
                 job.status, job.started_at = "running", time.time()
                 self.set_stage(job, "starting")
                 await work(job)
+            finally:
+                self._release()
             job.status = "done"
             job.stage = "done"
         except asyncio.CancelledError:
@@ -248,19 +293,20 @@ class ResumeJobManager:
             task.cancel()
             raise
 
-    def cancel(self, job_id: str, owner: str | None) -> ResumeJob:
-        job = self.get(job_id, owner)
+    def cancel(self, job_id: str, owner: str | None, target: Target | None = None) -> ResumeJob:
+        job = self.get(job_id, owner, target)
         task = self._tasks.get(job.id)
         if task is not None and not task.done():
             task.cancel()
         return job
 
     # --- reading ----------------------------------------------------------------------------
-    def get(self, job_id: str, owner: str | None) -> ResumeJob:
+    def get(self, job_id: str, owner: str | None, target: Target | None = None) -> ResumeJob:
         self._purge()
         job = self._jobs.get(job_id)
-        # Someone else's job is reported as missing: a job id is not a way into another admin's data.
-        if job is None or (job.owner is not None and job.owner != owner):
+        # Someone else's job is reported as missing: a job id is not a way into another admin's data,
+        # nor a staging job id into the production endpoints (or the other way round).
+        if job is None or (job.owner is not None and job.owner != owner) or (target is not None and job.target != target):
             raise ResumeJobNotFoundError("No such resume job (it may have expired). Please upload the resume again.")
         return job
 
@@ -271,10 +317,11 @@ class ResumeJobManager:
         """How many jobs run before this one starts (0 once it runs)."""
         if job.status != "queued":
             return 0
+        rank = lambda j: (_PRIORITY.get(j.target, 1), j.created_at)  # noqa: E731  (the order jobs start in)
         return sum(
             1
             for j in self._jobs.values()
-            if j.id != job.id and (j.status == "running" or (j.status == "queued" and j.created_at <= job.created_at))
+            if j.id != job.id and (j.status == "running" or (j.status == "queued" and rank(j) <= rank(job)))
         )
 
     def snapshot(self, job: ResumeJob) -> dict[str, Any]:
@@ -300,7 +347,7 @@ class ResumeJobManager:
     async def follow(self, job: ResumeJob, *, heartbeat_s: float = 15.0) -> AsyncIterator[tuple[str, dict[str, Any]] | None]:
         """Events for one job, starting from its current state: ``stage``, ``partial``, ``result``,
         ``saved`` and ``error``; ends when the job ends. ``None`` means "nothing new" (a heartbeat)."""
-        _, changed = self._prims()
+        changed = self._prims()
         sent_stage: tuple[str, int] | None = None
         sent_result = sent_sql = sent_error = False
         partial_seq = 0

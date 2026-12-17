@@ -154,6 +154,7 @@ class MemorySummary(BaseModel):
     by_source: dict[str, int]
     industry_terms: dict[str, int]
     users_tracked: int
+    users_by_db: dict[str, int] = Field(default_factory=dict)  # staging / prod
     last_sync: dict[str, Any] | None = None
     seed_version: int | None = None
     prompt_hint: bool
@@ -162,6 +163,7 @@ class MemorySummary(BaseModel):
 
 
 class MemorySyncReport(BaseModel):
+    target: str = "staging"  # the BONC database read: staging or prod
     started_at: str
     seconds: float
     taxonomy_terms: int = 0  # CandidateTaxonomy rows read
@@ -317,12 +319,14 @@ CREATE TABLE IF NOT EXISTS industry_terms (
     UNIQUE (term_key, kind)
 );
 CREATE TABLE IF NOT EXISTS autofill_snapshots (
-    user_id TEXT PRIMARY KEY,
+    target TEXT NOT NULL DEFAULT 'staging',
+    user_id TEXT NOT NULL,
     saved_at TEXT NOT NULL,
     skills TEXT NOT NULL,
     tools TEXT NOT NULL,
     industries TEXT NOT NULL,
-    employer TEXT
+    employer TEXT,
+    PRIMARY KEY (target, user_id)
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
@@ -358,8 +362,24 @@ class FieldMemory:
         if path is not None:
             self._db.execute("PRAGMA journal_mode = WAL")
         self._db.executescript(_SCHEMA)
+        self._migrate()
         if seed_file is not None and seed_file.exists():
             self._load_seed(seed_file)
+
+    def _migrate(self) -> None:
+        """Snapshots kept per database (staging, prod) since the production endpoints: an older
+        file has one per user, all staging."""
+        cols = [r[1] for r in self._db.execute("PRAGMA table_info(autofill_snapshots)")]
+        if "target" in cols:
+            return
+        with self._lock, self._db:
+            self._db.execute("ALTER TABLE autofill_snapshots RENAME TO autofill_snapshots_old")
+            self._db.executescript(_SCHEMA)
+            self._db.execute(
+                "INSERT INTO autofill_snapshots(target, user_id, saved_at, skills, tools, industries, employer) "
+                "SELECT 'staging', user_id, saved_at, skills, tools, industries, employer FROM autofill_snapshots_old"
+            )
+            self._db.execute("DROP TABLE autofill_snapshots_old")
 
     def close(self) -> None:
         with self._lock:
@@ -550,24 +570,26 @@ class FieldMemory:
                 ee.industry_clusters = [*said, *keep][:3]
 
     # -- learning ------------------------------------------------------------------------
-    def record_autofill(self, user_id: str, profile: "BONCProfileExtraction") -> None:
-        """What autofill saved for ``user_id``: the sync compares the profile with it later."""
+    def record_autofill(self, user_id: str, profile: "BONCProfileExtraction", target: str = "staging") -> None:
+        """What autofill saved for ``user_id`` in the ``target`` database (staging or prod): the sync
+        compares that database's profile with it later."""
         jp = profile.job_profile
         skills = [s.name for s in [*jp.skills.primary, *jp.skills.secondary]]
         employer = next((e.company_name for e in profile.education_and_experience.experience if e.company_name), None)
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO autofill_snapshots(user_id, saved_at, skills, tools, industries, employer) VALUES (?,?,?,?,?,?) "
-                "ON CONFLICT(user_id) DO UPDATE SET saved_at = excluded.saved_at, skills = excluded.skills, "
-                "tools = excluded.tools, industries = excluded.industries, employer = excluded.employer",
-                (user_id.lower(), _NOW(), json.dumps(skills), json.dumps(list(jp.tools)),
+                "INSERT INTO autofill_snapshots(target, user_id, saved_at, skills, tools, industries, employer) "
+                "VALUES (?,?,?,?,?,?,?) ON CONFLICT(target, user_id) DO UPDATE SET saved_at = excluded.saved_at, "
+                "skills = excluded.skills, tools = excluded.tools, industries = excluded.industries, employer = excluded.employer",
+                (target, user_id.lower(), _NOW(), json.dumps(skills), json.dumps(list(jp.tools)),
                  json.dumps(list(jp.industry_clusters)), employer),
             )
 
-    def sync_from_bonc(self, writer: "ProfileDbWriter", *, max_users: int = 2000) -> MemorySyncReport:
-        """Read BONC's lists and what users changed since autofill (read only), and learn from them."""
+    def sync_from_bonc(self, writer: "ProfileDbWriter", *, target: str = "staging", max_users: int = 2000) -> MemorySyncReport:
+        """Read BONC's lists and what users changed since autofill in the ``target`` database (read
+        only), and learn from them."""
         t0 = datetime.now(timezone.utc)
-        report = MemorySyncReport(started_at=t0.replace(microsecond=0).isoformat(), seconds=0.0)
+        report = MemorySyncReport(started_at=t0.replace(microsecond=0).isoformat(), seconds=0.0, target=target)
         try:
             conn, dialect = writer.connect_for_read()
         except Exception as exc:  # not configured, or unreachable
@@ -590,8 +612,9 @@ class FieldMemory:
                                                    source="bonc_taxonomy", status="active", category="BONC")
                     report.taxonomy_added += created
                 snaps = self._db.execute(
-                    "SELECT user_id, skills, tools, industries, employer FROM autofill_snapshots ORDER BY saved_at DESC LIMIT ?",
-                    (max_users,),
+                    "SELECT user_id, skills, tools, industries, employer FROM autofill_snapshots WHERE target = ? "
+                    "ORDER BY saved_at DESC LIMIT ?",
+                    (target, max_users),
                 ).fetchall()
             for user_id, skills_js, tools_js, industries_js, employer in snaps:
                 cur.execute(q("SELECT Tools, IndustryClusters FROM CandidateProfiles WHERE UserId = %s"), (user_id,))
@@ -602,7 +625,7 @@ class FieldMemory:
                 now_skills = [str(r[0]) for r in cur.fetchall() if r[0]]
                 report.users_checked += 1
                 self._learn_user(
-                    report, user_id, employer,
+                    report, target, user_id, employer,
                     before={"skill": json.loads(skills_js), "tool": json.loads(tools_js), "industry": json.loads(industries_js)},
                     after={"skill": now_skills, "tool": _split_list(row[0]), "industry": _split_list(row[1])},
                 )
@@ -621,7 +644,7 @@ class FieldMemory:
             )
         return report
 
-    def _learn_user(self, report: MemorySyncReport, user_id: str, employer: str | None,
+    def _learn_user(self, report: MemorySyncReport, target: str, user_id: str, employer: str | None,
                     before: dict[str, list[str]], after: dict[str, list[str]]) -> None:
         changed = False
         with self._lock, self._db:
@@ -666,8 +689,8 @@ class FieldMemory:
                 report.users_changed += 1
                 # Learned once: the next sync counts only newer edits.
                 self._db.execute(
-                    "UPDATE autofill_snapshots SET skills = ?, tools = ?, industries = ? WHERE user_id = ?",
-                    (json.dumps(after["skill"]), json.dumps(after["tool"]), json.dumps(after["industry"]), user_id),
+                    "UPDATE autofill_snapshots SET skills = ?, tools = ?, industries = ? WHERE target = ? AND user_id = ?",
+                    (json.dumps(after["skill"]), json.dumps(after["tool"]), json.dumps(after["industry"]), target, user_id),
                 )
 
     # -- admin --------------------------------------------------------------------------
@@ -682,6 +705,7 @@ class FieldMemory:
                 by_source=count("SELECT source, COUNT(*) FROM skills_master GROUP BY source"),
                 industry_terms=count("SELECT kind, COUNT(*) FROM industry_terms GROUP BY kind"),
                 users_tracked=int(self._db.execute("SELECT COUNT(*) FROM autofill_snapshots").fetchone()[0]),
+                users_by_db=count("SELECT target, COUNT(*) FROM autofill_snapshots GROUP BY target"),
                 last_sync=last,
                 seed_version=int(meta["seed_version"]) if "seed_version" in meta else None,
                 prompt_hint=self.prompt_hint_enabled,

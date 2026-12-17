@@ -41,10 +41,10 @@ def _resume():
     return {"file": ("aarav_resume.pdf", make_text_pdf(RESUME_PAGES), "application/pdf")}
 
 
-def _wait_finished(client, job_id: str, timeout: float = 10.0) -> dict:
+def _wait_finished(client, job_id: str, timeout: float = 10.0, base: str = "/api/profile/resume-jobs") -> dict:
     end = time.time() + timeout
     while time.time() < end:
-        snap = client.get(f"/api/profile/resume-jobs/{job_id}").json()
+        snap = client.get(f"{base}/{job_id}").json()
         if snap["status"] in {"done", "failed", "cancelled"}:
             return snap
         time.sleep(0.02)
@@ -147,7 +147,7 @@ def test_upload_without_user_id_is_rejected_unless_it_only_extracts(tmp_path, ca
         # deploy/api-hits.sh reads these lines: who uploaded, and whether the database confirmed the save
         logged = "\n".join(caplog.messages)
         assert f"resume_job {saved['job_id']} accepted from testclient (mode=save" in logged
-        assert re.search(rf"resume_job {saved['job_id']} completed in .* mode=save db_saved=True ip=testclient\)", logged)
+        assert re.search(rf"resume_job {saved['job_id']} completed in .* mode=save db_saved=True ip=testclient db=staging\)", logged)
 
         # Turned off: a missing id only skips the save (the old behaviour), and the outcome says so.
         container.settings.resume_jobs_require_user_id = False

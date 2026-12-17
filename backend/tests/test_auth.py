@@ -375,12 +375,14 @@ def test_resume_endpoints_are_open_while_the_setting_is_on(env, open_endpoints):
     container.settings.resume_endpoints_open = open_endpoints
     with TestClient(create_app(container=container, admin_verifier=FakeVerifier())) as client:
         job = client.get("/api/profile/resume-jobs/" + "0" * 32)
+        prod_job = client.get("/api/prod/profile/resume-jobs/" + "0" * 32)
         batch = client.get("/api/profile/stored-resumes/batches/" + "0" * 32)
         stored = client.post("/api/profile/stored-resumes/process", json={})
         if open_endpoints:  # reached the endpoints: unknown ids, no database configured
-            assert job.status_code == 404 and batch.status_code == 404 and stored.status_code == 503
+            assert job.status_code == prod_job.status_code == batch.status_code == 404 and stored.status_code == 503
         else:
-            assert job.status_code == batch.status_code == stored.status_code == 401
+            assert job.status_code == prod_job.status_code == batch.status_code == stored.status_code == 401
+        assert client.get("/api/prod/profile/stored-resumes/batches/" + "0" * 32).status_code in {401, 404}  # no prod batches
         # Everything else still needs a token.
         assert client.get("/api/documents").status_code == 401
         assert client.post("/api/profile/extract-resume").status_code == 401
