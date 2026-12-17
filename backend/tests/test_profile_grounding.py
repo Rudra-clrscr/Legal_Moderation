@@ -1153,3 +1153,99 @@ def test_title_line_dates_end_each_role_and_the_place_is_read():
     # the title/date line is not description, and the next (older) entry is not this one's
     assert "Dec 2022" not in text and "GLOBAL RETAIL" not in text and "Operating Models" not in text
     assert (kestrel.location, harbour.location) == ("Pune, India", "Bengaluru, India")
+
+
+def test_project_links_are_not_extra_social_links_and_education_dates_are_read():
+    text = "\n".join([
+        "RIYA SEN",
+        "https://github.com/riya-sen | https://linkedin.com/in/riya-sen | https://github.com/riya-sen/voice-app",
+        "https://github.com/riya-sen/bank-app",
+        "EDUCATION",
+        "Northfield College of Engineering, B.Tech, Expected 2028",
+        "Lakeview Senior Secondary School, Class XII (2024), 72.4%",
+    ])
+    model = {
+        "networking": {"social_links": [
+            {"platform": "GitHub", "url": "https://github.com/riya-sen"},
+            {"platform": "LinkedIn", "url": "https://linkedin.com/in/riya-sen"},
+            {"platform": "GitHub", "url": "https://github.com/riya-sen/voice-app"},
+            {"platform": "GitHub", "url": "https://github.com/riya-sen/bank-app"},
+        ]},
+        "education_and_experience": {"education": [
+            {"institute_name": "Northfield College of Engineering", "degree": "B.Tech", "to_date": "Expected 2028"},
+            {"institute_name": "Lakeview Senior Secondary School", "degree": "Class XII (2024)", "to_date": "72.4%"},
+        ]},
+    }
+    p = ground_profile(_profile(**model), text)
+    assert [l.url for l in p.networking.social_links] == ["https://github.com/riya-sen", "https://linkedin.com/in/riya-sen"]
+    btech, school = p.education_and_experience.education
+    assert (btech.to_date, btech.currently_studying_here) == ("2028", True)
+    assert (school.degree, school.to_date, school.description) == ("Class XII", "2024", "72.4%")
+
+
+# Plain bullets without marks or full stops, a place written as the first job's company, a
+# "Project Name :" field, and the side column's heading between a job's header and its bullets.
+PLAIN_BULLETS_TEXT = """KIRAN DAS
+Work Experience
+Brightline Telematics - Front End Developer
+2021 - current Alpharetta, GA
+Developed responsive web interfaces using Angular and Bootstrap, resulting in an 18% increase in
+mobile users
+Migrated web applications from WebLogic to Apache, reducing server maintenance costs by 14%,
+amounting to an annual savings of $6.8K
+Northgate Cable - Web Developer
+2018 - 2021 Sandy Springs, GA
+Automated project build processes with Apache Maven, decreasing downtime by 32% during system
+updates or additions
+Conducted comprehensive software testing using JUnit, which resulted in a 41% reduction in
+software bug issues post-release
+Merged development branches with Git, avoiding code conflicts and ensuring seamless code
+integration in most cases
+Improved the website load time by optimizing PostCSS utilities to minify and purge unused
+CSS
+Mailbox Labs - Junior Web Developer
+2016 - 2018 Atlanta, GA
+Built email templates
+"""
+
+
+def test_plain_bullets_are_split_and_the_next_job_is_not_read():
+    model = {"education_and_experience": {"experience": [
+        {"company_name": "Brightline Telematics", "designation": "Front End Developer", "from_date": "2021", "to_date": "Present"},
+        {"company_name": "Northgate Cable", "designation": "Web Developer", "from_date": "2018", "to_date": "2021"},
+    ]}}
+    jobs = ground_profile(_profile(**model), PLAIN_BULLETS_TEXT).education_and_experience.experience
+    first, second = jobs
+    for job in jobs:
+        text = (job.description or "") + (job.key_outcomes or "")
+        assert text, job.company_name  # was empty: one run-on paragraph too long to keep
+        assert "Alpharetta" not in text and "Sandy Springs" not in text  # the date/place line is the header
+    second_text = (second.description or "") + "\n" + (second.key_outcomes or "")
+    assert "Conducted comprehensive software testing" in second_text
+    assert "Mailbox Labs" not in second_text and "email templates" not in second_text
+
+
+def test_a_job_read_past_a_project_field_and_the_side_column():
+    text = "\n".join([
+        "WORK EXPERIENCE",
+        "Associate Consultant, Corewell Systems April 2021 to Aug 2023",
+        "Project Name : E-Gov",
+        "Domain : ERP",
+        "E-Governance is an ERP suite that streamlines state level schemes and tenders for many offices.",
+        "Sr. Developer Vantage ERP Pvt Ltd.",
+        "07/2023 - Present, Noida, Uttar Pradesh",
+        "Project",
+        "",
+        "SKILLS",
+        "",
+        "* Developed and enhanced ERP modules including CRM, Sales Order and Inventory using ASP.NET.",
+        "EDUCATION",
+        "B.Tech, Rajpur Engineering College",
+    ])
+    model = {"education_and_experience": {"experience": [
+        {"company_name": "Vantage ERP Pvt Ltd.", "designation": "Sr. Developer", "from_date": "07/2023", "to_date": "Present"},
+        {"company_name": "Corewell Systems", "designation": "Associate Consultant", "from_date": "April 2021", "to_date": "Aug 2023"},
+    ]}}
+    vantage, corewell = ground_profile(_profile(**model), text).education_and_experience.experience
+    assert "Developed and enhanced ERP modules" in (vantage.description or "") + (vantage.key_outcomes or "")
+    assert "E-Governance is an ERP suite" in (corewell.description or "") + (corewell.key_outcomes or "")

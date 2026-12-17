@@ -192,7 +192,35 @@ def _ground_links(profile: BONCProfileExtraction, text: str) -> None:
         seen.add(key)
         links.append(SocialLink(platform=platform_from_url(url) or "Website", url=url))
 
-    profile.networking.social_links = links[:_MAX_SOCIAL_LINKS]
+    profile.networking.social_links = _one_link_per_profile(links)[:_MAX_SOCIAL_LINKS]
+
+
+def _one_link_per_profile(links: list[SocialLink]) -> list[SocialLink]:
+    """A profile site's links of one account count once: "github.com/rudra-clrscr/VoiceNemo" (a
+    project) is not another social link next to "github.com/rudra-clrscr". The shortest link of
+    the account stays, in the place of its first one."""
+    def account(link: SocialLink) -> str | None:
+        key = _link_key(link.url)
+        host, _, path = key.partition("/")
+        if not path or not any(host == d or host.endswith("." + d) for d in _PROFILE_DOMAINS):
+            return None
+        depth = 2 if host.endswith("linkedin.com") else 1  # "in/<name>"; elsewhere "<name>"
+        return host + "/" + "/".join(path.split("/")[:depth])
+
+    best: dict[str, SocialLink] = {}
+    for link in links:
+        acc = account(link)
+        if acc is not None and (acc not in best or len(_link_key(link.url)) < len(_link_key(best[acc].url))):
+            best[acc] = link
+    out, placed = [], set()
+    for link in links:
+        acc = account(link)
+        if acc is None:
+            out.append(link)
+        elif acc not in placed:
+            placed.add(acc)
+            out.append(best[acc])
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1017,23 +1045,48 @@ _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?\s*(?:%|x\b|k\b|\+|cr|lakh|million|mn|use
 _LABEL_ONLY_RE = re.compile(r"^(?:designation|role|position|title|duration|location)\s*[-–:]", re.IGNORECASE)
 
 
+_FULL_LINE_SHARE = 0.8  # a line this much shorter than the widest one ended its point
+
+
 def _role_items(lines: list[str]) -> list[str]:
-    """Bullets and sentences of a role, with lines that wrapped on the page joined back."""
+    """Bullets and sentences of a role, with lines that wrapped on the page joined back. A new
+    point also starts after a blank line, and where a short line is followed by one starting with
+    a capital: bullets whose marks and full stops the PDF lost ("…during system / updates or
+    additions / Conducted comprehensive testing…")."""
+    width = max((len(r.strip()) for r in lines), default=0)
     items: list[str] = []
+    gap, prev_len = False, 0
     for raw in lines:
         line = raw.strip()
         if not line:
+            gap = True
             continue
         bullet = bool(_HAS_BULLET_RE.match(line))
         line = _HAS_BULLET_RE.sub("", line).strip()
         if not line:
             continue
-        wrapped = items and not bullet and (line[0].islower() or not re.search(r"[.!?:]$", items[-1]))
+        ended = prev_len < _FULL_LINE_SHARE * width and line[0].isupper()
+        wrapped = (
+            items and not bullet and not gap
+            and (line[0].islower() or (not re.search(r"[.!?:]$", items[-1]) and not ended))
+        )
         if wrapped:
             items[-1] = f"{items[-1]} {line}"
         else:
             items.append(line)
+        gap, prev_len = False, len(raw.strip())
     return items
+
+
+def _clip(text: str, limit: int) -> str:
+    """``text`` cut to ``limit`` characters at its last sentence end, else at a word, with "…"."""
+    if len(text) <= limit:
+        return text
+    head = text[: limit - 1]
+    end = max(head.rfind(". "), head.rfind("; "))
+    if end >= limit // 2:
+        return head[: end + 1]
+    return head[: head.rfind(" ")].rstrip(" ,;:-") + "…" if " " in head else head + "…"
 
 
 _RESULT_LABEL_RE = re.compile(r"^(?:key\s+)?(?:contributions?|achievements?|accomplishments?|impact|results?)\b", re.IGNORECASE)
@@ -1119,11 +1172,33 @@ def _is_date_line(line: str) -> bool:
     return bool(_YEAR_RE.search(line)) and not _DATE_LINE_PARTS_RE.sub("", line)
 
 
+_RANGE_AT_START_RE = re.compile(
+    rf"^{_ONE_DATE}\s*(?:-|–|—|\bto\b|\btill\b)\s*"
+    rf"(?:{_ONE_DATE}|present|current(?:ly)?|now|today|ongoing|till\s+date|to\s+date)\b(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_PLACE_AFTER_DATES_MAX_WORDS = 5
+_SENTENCE_MIN_CHARS = 40  # a role's own text, not a side-column item or a header piece
+# Headings of a resume's side column, read in between a role's header and its bullets.
+_SIDE_HEAD_RE = re.compile(
+    r"^(?:(?:technical|key|core|soft|it)\s+)?(?:skills?|certifications?|certificates?|languages?|interests|hobbies|"
+    r"tools?|contact|strengths|awards?|expertise|competenc(?:y|ies))\b\s*:?$",
+    re.IGNORECASE,
+)
+_SUBLABEL_RE = re.compile(r"^projects?\s*:?$", re.IGNORECASE)  # "Project" under a job, before its text
+# "Project Name : E-Gov", "Team Size - 5": a field of the role, not a section heading.
+_LABEL_VALUE_RE = re.compile(r"^[A-Za-z][\w /&().]{0,30}?\s*[:–-]\s*\S")
+
+
 def _is_dated_header(line: str) -> bool:
-    """An entry's dates, alone or at the end of its title line ("Founder | Jun 2023 – till date"):
-    not a bullet and not a sentence."""
+    """An entry's dates, alone, at the end of its title line ("Founder | Jun 2023 – till date"),
+    or first with its place after them ("2021 - current Alpharetta, GA"): not a bullet and not a
+    sentence."""
     s = line.strip()
     if _is_date_line(s):
+        return True
+    m = _RANGE_AT_START_RE.match(s)
+    if m and not s.endswith(".") and len(m.group("rest").split()) <= _PLACE_AFTER_DATES_MAX_WORDS:
         return True
     return (
         0 < len(s) <= _HEADER_MAX_CHARS
@@ -1212,7 +1287,9 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
     footer = _page_footer_re(profile)
     raw = [ln for ln in text.splitlines() if not (footer and footer.match(ln))]
     lines = [ln.lower() for ln in raw]
-    names = [n.lower() for n in all_names]
+    # A place the model wrote as a company ("New York, NY") is no other employer: it is also on
+    # every job's date line.
+    names = [n.lower() for n in all_names if not ("," in n and _as_place(n))]
     # Another role's title ends this role only where a line starts with it: titles like
     # "Software Developer" also appear inside bullets ("Designation – Consultant (Software Developer)").
     titles = [e.designation.lower() for e in ee.experience if e.designation and len(e.designation) >= 6]
@@ -1237,13 +1314,29 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
         own = {key} | ({exp.designation.lower()} if exp.designation else set())
         body: list[str] = []
         dated = False
+        side = False  # inside the other column's block (its heading and short items)
         for i in range(start + 1, min(len(raw), start + 1 + _ROLE_MAX_LINES)):
             low, line = lines[i].strip(), raw[i].strip()
             bare = low.lstrip(" •-*–·")
             other = any(n in low for n in names if n not in own) or any(
                 bare.startswith(t) for t in titles if t not in own
             )
-            if other or (line and _ends_section(_LIST_BULLET_RE.sub("", line).strip()) and not _DATE_LIKE_RE.search(line)):
+            cleaned = _LIST_BULLET_RE.sub("", line).strip()
+            heading = (
+                line and _ends_section(cleaned)
+                and not _DATE_LIKE_RE.search(line) and not _LABEL_VALUE_RE.match(line)
+            )
+            has_text = any(len(b.strip()) >= _SENTENCE_MIN_CHARS for b in body)
+            if heading and not other and not has_text and (_SIDE_HEAD_RE.match(cleaned) or _SUBLABEL_RE.match(cleaned)):
+                # Two columns read across: the side column's "SKILLS" (or a "Project" label) sits
+                # between the role's header and its bullets. Skip it and its short items.
+                side = True
+                continue
+            if side:
+                if line and len(line) < _SENTENCE_MIN_CHARS and not _HAS_BULLET_RE.match(line) and not other:
+                    continue  # a side-column item ("AWS", "Team Handling")
+                side = False
+            if other or heading:
                 break
             if i > start + 1 and _EMPLOYER_HEADER_RE.match(line):
                 break  # the next employer starts (one the model left out)
@@ -1279,6 +1372,8 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
             if i in chosen:
                 continue
             if size + len(it) > _DESCRIPTION_MAX_CHARS:
+                if not rest:  # one long paragraph: its start, rather than nothing
+                    rest.append(_clip(it, _DESCRIPTION_MAX_CHARS))
                 break
             rest.append(it)
             size += len(it) + 1
@@ -2362,6 +2457,34 @@ _GRADE_ONLY_RE = re.compile(
 )
 
 
+_EXPECTED_RE = re.compile(r"\b(?:expected|exp\.?|anticipated|pursuing|appearing|ongoing|till)\b", re.IGNORECASE)
+_DEGREE_YEAR_RE = re.compile(r"\s*\(\s*((?:19|20)\d{2})\s*\)\s*$")
+
+
+def _clean_education_dates(profile: BONCProfileExtraction) -> None:
+    """Education dates the model wrote in the wrong form:
+    "Expected 2028" -> 2028, still studying; a grade as the date ("72.4%") -> the description;
+    and the year written in the degree ("Class XII (2024)") -> the passing year."""
+    this_year = date.today().year
+    for edu in profile.education_and_experience.education:
+        for attr in ("from_date", "to_date"):
+            value = (getattr(edu, attr) or "").strip()
+            if not value:
+                continue
+            year = _YEAR_RE.search(value)
+            if year and _EXPECTED_RE.search(value):
+                setattr(edu, attr, year.group(0))
+                if attr == "to_date" and int(year.group(0)) >= this_year:
+                    edu.currently_studying_here = True
+            elif not year and _GRADE_ONLY_RE.fullmatch(value):
+                setattr(edu, attr, None)  # a grade, not a date
+                if not edu.description:
+                    edu.description = value
+        m = _DEGREE_YEAR_RE.search(edu.degree or "")
+        if m and not edu.to_date:
+            edu.degree, edu.to_date = edu.degree[: m.start()].strip(), m.group(1)
+
+
 def _clean_education_places(profile: BONCProfileExtraction, text: str) -> None:
     """A location written as the school ("Vadodara, Gujarat") or as the field of study
     ("Chennai, Tamil nadu"), and an employer from the experience list written as a school."""
@@ -2422,6 +2545,7 @@ def ground_profile(
     _fill_missing_education(profile, resume_text)
     _clean_education_entries(profile, resume_text)
     _degree_as_written(profile, resume_text)
+    _clean_education_dates(profile)
     _fill_education_years(profile, resume_text)
     _ground_type_as_title(profile)
     _ground_spelling(profile, resume_text)

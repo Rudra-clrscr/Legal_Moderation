@@ -1662,6 +1662,7 @@ _SQL_TAG = "Admin: SQL Gateway & Sandbox"
 class SqlSchemasListResponse(BaseModel):
     active_schema_id: str
     db_configured: bool
+    prod_db_configured: bool = False  # LEGAL_PROD_PROFILE_DB_URL: /api/prod/profile/resume-jobs can save
     schemas: list[SqlSchemaSpec]
 
 
@@ -1694,6 +1695,7 @@ async def list_sql_schemas(c: Container = Depends(get_container)) -> SqlSchemasL
     return SqlSchemasListResponse(
         active_schema_id=data.active_schema_id,
         db_configured=_db_writer(c).is_configured,
+        prod_db_configured=_prod_db_writer(c).is_configured,
         schemas=data.schemas,
     )
 
@@ -1734,6 +1736,7 @@ async def activate_sql_schema(schema_id: str, c: Container = Depends(get_contain
     return SqlSchemasListResponse(
         active_schema_id=data.active_schema_id,
         db_configured=_db_writer(c).is_configured,
+        prod_db_configured=_prod_db_writer(c).is_configured,
         schemas=data.schemas,
     )
 
@@ -1753,6 +1756,7 @@ async def delete_sql_schema(schema_id: str, c: Container = Depends(get_container
     return SqlSchemasListResponse(
         active_schema_id=data.active_schema_id,
         db_configured=_db_writer(c).is_configured,
+        prod_db_configured=_prod_db_writer(c).is_configured,
         schemas=data.schemas,
     )
 

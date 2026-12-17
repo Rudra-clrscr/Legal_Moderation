@@ -65,6 +65,7 @@ def test_the_prod_endpoints_save_to_the_prod_database_only(tmp_path):
 
 def test_without_a_prod_database_a_prod_save_is_refused(tmp_path):
     container, staging_db, _ = _setup(tmp_path, prod=False)
+    assert not container.settings.prod_profile_db_url  # never the developer's real one (tests/conftest.py)
     with TestClient(create_app(container=container)) as client:
         refused = client.post(PROD, files=_resume(), data={"user_id": UID, "save": "true"})
         assert refused.status_code == 503
