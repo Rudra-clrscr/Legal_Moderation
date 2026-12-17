@@ -44,7 +44,7 @@ logger = logging.getLogger(__name__)
 # Paths that never need a token: the uptime / container health check.
 PUBLIC_API_PATHS = frozenset({"/api/health"})
 # Resume autofill endpoints that skip sign-in while LEGAL_RESUME_ENDPOINTS_OPEN is on (the default).
-OPEN_RESUME_PATHS = ("/api/profile/resume-jobs", "/api/profile/stored-resumes")
+OPEN_RESUME_PATHS = ("/api/profile/resume-jobs", "/api/profile/stored-resumes", "/api/prod/profile/resume-jobs")
 
 
 def _is_open_resume_path(request: Request, path: str) -> bool:

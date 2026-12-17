@@ -33,7 +33,7 @@ Autofill still fills only what the resume says. The memory never adds a skill th
 - each name they **kept** while editing that list;
 - each name they **removed**.
 
-The admin list shows the most-removed names first, so wrong names are easy to find and block. An industry the job seeker added is linked to their latest employer (pending, for an admin to approve). Each edit is counted once.
+The admin list shows the most-removed names first, so wrong names are easy to find and block. An industry the job seeker added is linked to their latest employer (pending, for an admin to approve). Each edit is counted once. With a production database configured (`LEGAL_PROD_PROFILE_DB_URL`), profiles saved through `/api/prod/profile/resume-jobs` are followed in that database the same way: one report per database (`target`: `staging`, `prod`).
 
 The sync runs about a minute after start-up, then every `LEGAL_FIELD_MEMORY_SYNC_MINUTES` (default 360). `POST /api/admin/field-memory/sync` runs it now.
 

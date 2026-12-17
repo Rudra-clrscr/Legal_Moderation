@@ -29,6 +29,23 @@ _API_DESCRIPTION = """BONC Astra AI - Structural Vision Model (SVM): document re
 - **Grounded Analysis (SSE)**: Question answering and contract risk / insights review stream Server-Sent Events (`text/event-stream`) with validated `[S#]` source citations.
 - **Summaries**: Asynchronous map-reduce document summaries with progress polling.
 - **BONC Profile**: Resume parsing and structured profile extraction (`BONCProfileExtraction`), available as both one-shot JSON and live SSE streaming.
+- **Skills memory**: The skills, tools and industries autofill knows, learned from BONC's lists and from what users change after autofill (`/api/admin/field-memory`).
+
+### Resume autofill: staging or production
+The same four endpoints exist for each BONC database. The request, answers and outcome codes are the same; only the database the profile is saved to differs.
+
+| | Staging (stage.boncnetwork.com) | Production (www.boncnetwork.com) |
+|---|---|---|
+| Upload a resume | `POST /api/profile/resume-jobs` | `POST /api/prod/profile/resume-jobs` |
+| Job status (poll) | `GET /api/profile/resume-jobs/{job_id}` | `GET /api/prod/profile/resume-jobs/{job_id}` |
+| Job live (SSE) | `GET /api/profile/resume-jobs/{job_id}/events` | `GET /api/prod/profile/resume-jobs/{job_id}/events` |
+| Cancel | `DELETE /api/profile/resume-jobs/{job_id}` | `DELETE /api/prod/profile/resume-jobs/{job_id}` |
+| Saves to | `LEGAL_PROFILE_DB_URL` | `LEGAL_PROD_PROFILE_DB_URL` |
+
+- `user_id` is the user's `UserRowId` in that database.
+- A job is only found through the endpoints of its own database.
+- Production jobs run before waiting staging jobs.
+- Both are open (no token needed) while `LEGAL_RESUME_ENDPOINTS_OPEN` is on.
 
 ### Error Envelope
 Domain errors return JSON in the form `{"error": {"code": "...", "message": "...", "details": {...}}}`.
@@ -53,7 +70,15 @@ _OPENAPI_TAGS = [
     },
     {
         "name": "BONC Profile",
-        "description": "Single unified endpoint for resume parsing, model warmup, live SSE streaming, SQL persistence, and form layout.",
+        "description": "Resume autofill saved to the BONC **staging** database (`LEGAL_PROFILE_DB_URL`): upload, status, "
+        "live events and cancel, plus the one-shot extract endpoint and the form layout. For production, see "
+        "**BONC Profile (production)**.",
+    },
+    {
+        "name": "BONC Profile (production)",
+        "description": "Resume autofill that saves to the BONC **production** database (`LEGAL_PROD_PROFILE_DB_URL`): the "
+        "same upload, status, live events and cancel as `/api/profile/resume-jobs` (which saves to staging). "
+        "Production jobs go before waiting staging jobs.",
     },
     {
         "name": "Admin: Autofill fields",
@@ -110,18 +135,19 @@ async def _field_memory_sync_loop(c: Container) -> None:
     """Teach the field memory BONC's lists and users' edits after autofill (read only), now and then."""
     await asyncio.sleep(_FIELD_MEMORY_FIRST_SYNC_S)
     while True:
-        writer = c.profile_db_writer
-        if c.field_memory is not None and writer is not None and writer.is_configured:
+        for target, writer in (("staging", c.profile_db_writer), ("prod", c.prod_db_writer)):
+            if c.field_memory is None or writer is None or not writer.is_configured:
+                continue
             try:
-                report = await asyncio.to_thread(c.field_memory.sync_from_bonc, writer)
+                report = await asyncio.to_thread(c.field_memory.sync_from_bonc, writer, target=target)
                 logger.info(
-                    "Field memory sync: %d BONC names (%d new), %d users checked, %d changed, %d names added, "
+                    "Field memory sync (%s): %d BONC names (%d new), %d users checked, %d changed, %d names added, "
                     "%d activated%s",
-                    report.taxonomy_terms, report.taxonomy_added, report.users_checked, report.users_changed,
+                    target, report.taxonomy_terms, report.taxonomy_added, report.users_checked, report.users_changed,
                     report.names_added, report.names_activated, f", error: {report.error}" if report.error else "",
                 )
             except Exception:
-                logger.warning("Field memory sync failed", exc_info=True)
+                logger.warning("Field memory sync (%s) failed", target, exc_info=True)
         await asyncio.sleep(max(60.0, c.settings.field_memory_sync_minutes * 60.0))
 
 

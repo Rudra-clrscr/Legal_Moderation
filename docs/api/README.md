@@ -45,6 +45,9 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | GET | `/api/profile/resume-jobs/{job_id}` | Resume job status and the profile so far (poll) | **Open** |
 | GET | `/api/profile/resume-jobs/{job_id}/events` | The resume job live: fields arrive while the AI writes (SSE) | **Open** |
 | DELETE | `/api/profile/resume-jobs/{job_id}` | Cancel a resume job | **Open** |
+| POST | `/api/prod/profile/resume-jobs` | The same resume upload, saved to the **production** database | **Open** |
+| GET, DELETE | `/api/prod/profile/resume-jobs/{job_id}` | Status or cancel of a production job | **Open** |
+| GET | `/api/prod/profile/resume-jobs/{job_id}/events` | A production job, live (SSE) | **Open** |
 | POST | `/api/profile/stored-resumes/process` | Backend team: process the resumes job seekers already uploaded and save them to their profiles | **Open** |
 | GET | `/api/profile/stored-resumes/batches/{batch_id}` | Stored-resume batch progress and results (poll) | **Open** |
 | DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel a stored-resume batch | **Open** |
@@ -83,7 +86,7 @@ Each token is checked with BONC .NET (`getUserDetail`). A request is allowed onl
 | 403 | `{"detail": "Admin access required."}` | Signed in, but not Admin or SuperAdmin |
 | 503 | `{"detail": "Authentication service unavailable."}` | BONC .NET could not be reached, or answered unexpectedly. Retry later |
 
-Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`, and for now the resume endpoints marked **Open** above (`/api/profile/resume-jobs/...` and `/api/profile/stored-resumes/...`). Those can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
+Public, no token needed: `/api/health`, `/docs`, `/redoc`, `/openapi.json`, and for now the resume endpoints marked **Open** above (`/api/profile/resume-jobs/...`, `/api/prod/profile/resume-jobs/...` and `/api/profile/stored-resumes/...`). Those can be locked again with `LEGAL_RESUME_ENDPOINTS_OPEN=false` in the server's `.env`.
 
 **In Swagger:** click **Authorize**, paste the `AuthToken` (without the word `Bearer`), then use **Try it out**.
 

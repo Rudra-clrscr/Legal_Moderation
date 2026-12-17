@@ -105,6 +105,9 @@ class Settings(BaseSettings):
     #   mssql://user:password@host:1433/DatabaseName   or   sqlite:///path/to/profile.db
     # Unset = stateless extraction (Sandbox SQLite remains available for testing).
     profile_db_url: str | None = None
+    # The production BONC database, written by the /api/prod/profile/resume-jobs endpoints (same
+    # form as profile_db_url). profile_db_url is the staging one. Unset = no prod endpoints' save.
+    prod_profile_db_url: str | None = None
     profile_db_encrypt: bool = True
     profile_db_trust_cert: bool = True
     profile_db_timeout_s: int = 15
