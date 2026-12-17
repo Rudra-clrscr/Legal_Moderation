@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api.routes import router
+from app.api.routes import router, stored_resumes_router
 from app.auth import AdminVerifier, build_admin_verifier, require_admin
 from app.config import Settings, get_settings
 from app.container import Container, build_container
@@ -222,6 +222,25 @@ def create_app(
 
     # Every /api route except /api/health needs a BONC admin token when sign-in is on (app/auth.py).
     app.include_router(router, prefix="/api", dependencies=[Depends(require_admin)])
+    if s.stored_resumes_enabled:
+        app.include_router(stored_resumes_router, prefix="/api", dependencies=[Depends(require_admin)])
+    else:
+        # Return 404 even when StaticFiles is mounted at "/" (otherwise POST hits StaticFiles -> 405).
+        @app.api_route(
+            "/api/profile/stored-resumes/{_:path}",
+            methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+            include_in_schema=False,
+        )
+        async def _stored_resumes_disabled() -> JSONResponse:
+            return JSONResponse(
+                status_code=404,
+                content={
+                    "error": {
+                        "code": "STORED_RESUMES_DISABLED",
+                        "message": "Bulk stored-resumes endpoints are disabled on this server.",
+                    }
+                },
+            )
     if s.serve_ui and STATIC_DIR.is_dir():
         app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="ui")
     else:  # API-only server: the Swagger docs are the front page

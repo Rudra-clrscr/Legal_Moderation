@@ -2,7 +2,7 @@
 
 Every endpoint of the profile feature (resume autofill) on one page: who uses it, what it does, what to send and what comes back. The details of the profile object are in [Profile: resume autofill](profile.md). The admin field layout is described fully in [Admin: autofill fields](admin.md).
 
-[Back to the overview](README.md) · Base URL `https://boncaistageapi.boncnetwork.com/svm` · Try them in Swagger: https://boncaistageapi.boncnetwork.com/svm/docs
+[Back to the overview](README.md) · Staging `https://boncaistageapi.boncnetwork.com/svm` · Production `https://boncaiprodapi.boncnetwork.com/svm` · Try them in Swagger: https://boncaistageapi.boncnetwork.com/svm/docs
 
 ## At a glance
 
@@ -215,7 +215,7 @@ Stops a queued or running job. Nothing is saved if it hadn't reached `saving`. A
 
 ### Production: `/api/prod/profile/resume-jobs`
 
-A copy of the four endpoints above that saves to the BONC **production** database instead of staging. Use it from www.boncnetwork.com; keep `/api/profile/resume-jobs` for stage.boncnetwork.com.
+A copy of the four endpoints above that saves to the BONC **production** database instead of staging. The full guide for frontend and backend developers is [Production resume autofill](prod-resume-jobs.md). Use it from www.boncnetwork.com; keep `/api/profile/resume-jobs` for stage.boncnetwork.com.
 
 | Staging (stage.boncnetwork.com) | Production (www.boncnetwork.com) |
 |---|---|
@@ -233,7 +233,7 @@ A copy of the four endpoints above that saves to the BONC **production** databas
 - **Server setting:** the production database is `LEGAL_PROD_PROFILE_DB_URL` in the server's `.env`.
   - Without it, `save=true` gets `503 DB_NOT_CONFIGURED`.
   - An upload with a `user_id` but without `save=true` is read but not saved (outcome `NOT_SAVED_NO_DATABASE`).
-- **Bulk processing:** there is no production version of the stored-resumes endpoints.
+- **Bulk processing:** there is no production version of the stored-resumes endpoints, and they are turned off on the production copy (`LEGAL_STORED_RESUMES_ENABLED=false` → `404`).
 
 ---
 
