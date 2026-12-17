@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -146,3 +147,20 @@ def test_older_memory_files_keep_their_snapshots_as_staging(tmp_path):
     conn.commit()
     conn.close()
     assert FieldMemory(path).summary().users_by_db == {"staging": 1}
+
+
+def test_the_page_is_told_which_database_each_endpoint_saves_to(tmp_path):
+    """Names only (never the login, password or host): the profile page labels Staging /
+    Production from them, so the production copy's own /api/profile endpoint shows as production."""
+    from app.config import Settings
+    from app.services.sql_gateway import ProfileDbWriter
+
+    assert ProfileDbWriter(Settings(profile_db_url="mssql://user:secret@db.example:1433/RN_BoncNetwork_Prod")).database_name == "RN_BoncNetwork_Prod"
+    assert ProfileDbWriter(Settings(profile_db_url=None)).database_name is None
+
+    container, _, _ = _setup(tmp_path)
+    with TestClient(create_app(container=container)) as client:
+        d = client.get("/api/admin/sql-schemas").json()
+    assert (d["db_name"], d["prod_db_name"]) == ("staging", "prod")  # the SQLite files' names
+    assert d["db_configured"] and d["prod_db_configured"]
+    assert "secret" not in json.dumps(d)
