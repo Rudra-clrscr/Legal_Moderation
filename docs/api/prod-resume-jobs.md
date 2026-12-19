@@ -211,5 +211,5 @@ Before this address existed, production was reached through the staging server: 
   - Logs: `sudo docker compose -f deploy/docker-compose.prod.yml logs -f app`.
 - **Production database:** `LEGAL_PROFILE_DB_URL` in `/opt/bonc-legal-prod/deploy/.env`, pointing at `RN_BoncNetwork_Prod`.
 - **Login:** use a login allowed only on the profile tables, not a server admin. After changing `.env`, run `deploy/update.sh`.
-- **Bulk processing:** the bulk "process stored resumes" endpoints are turned off on the production copy (`LEGAL_STORED_RESUMES_ENABLED=false`); calling them answers `404 STORED_RESUMES_DISABLED`. They stay on staging.
+- **Bulk processing:** the "process stored resumes" endpoints fill the profiles of users who already uploaded a resume. On the production copy they answer only calls made on the server itself (`LEGAL_STORED_RESUMES_LOCAL_ONLY=true`); through the public address they answer `403 STORED_RESUMES_LOCAL_ONLY`. Setup and commands: [On production: run it on the server](profile-endpoints.md#on-production-run-it-on-the-server).
 - **Retiring the old path:** after the frontend switch, remove `LEGAL_PROD_PROFILE_DB_URL` from `/opt/bonc-legal/deploy/.env` (the staging copy) and run `deploy/update.sh` there.

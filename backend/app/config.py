@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     # Bulk stored-resumes batch endpoints (/api/profile/stored-resumes/*). Set false on production so
     # bulk processing stays on staging only.
     stored_resumes_enabled: bool = True
+    # Only calls made on the server itself (straight to 127.0.0.1:<APP_PORT>, not through nginx) may
+    # use the bulk endpoints; calls through the public address get 403 STORED_RESUMES_LOCAL_ONLY.
+    # For production while they need no sign-in: one bulk call can overwrite many real profiles.
+    stored_resumes_local_only: bool = False
 
     # --- Web pages ------------------------------------------------------------
     # The demo / profile pages in app/static. The server deploy turns them off: it serves only the

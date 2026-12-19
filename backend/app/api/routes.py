@@ -85,7 +85,28 @@ from app.services.sql_gateway import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
-stored_resumes_router = APIRouter()
+class StoredResumesLocalOnlyError(LegalBotError):
+    code = "STORED_RESUMES_LOCAL_ONLY"
+    status_code = 403
+
+
+def _on_the_server_only(request: Request) -> None:
+    """With LEGAL_STORED_RESUMES_LOCAL_ONLY, the bulk endpoints answer only calls made on the server
+    itself. The app listens on 127.0.0.1 only, so every outside call comes through nginx, which always
+    adds X-Real-IP / X-Forwarded-For; a call straight to the app's port has neither."""
+    settings = request.app.state.container.settings
+    if not settings.stored_resumes_local_only:
+        return
+    if request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for"):
+        raise StoredResumesLocalOnlyError(
+            "Bulk processing of stored resumes runs only on the server itself on this copy.",
+            details={"how_to_fix": "On the server, call http://127.0.0.1:<APP_PORT>/api/profile/stored-resumes/... "
+                     "(APP_PORT from deploy/.env, e.g. 8601), not the public address."},
+        )
+
+
+# Bulk processing of the resumes users uploaded on the profile page (backend team).
+stored_resumes_router = APIRouter(dependencies=[Depends(_on_the_server_only)])
 
 _UPLOAD_READ_SIZE = 1024 * 1024
 _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
