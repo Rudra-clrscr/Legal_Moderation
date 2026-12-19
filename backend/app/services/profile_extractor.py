@@ -485,10 +485,12 @@ def _is_looping(text: str) -> bool:
     Real profile JSON never repeats one non-trivial line this often within a few entries.
     Every token spent in a loop is wasted (seconds each on CPU), so item loops stop early."""
     lines = [ln.strip() for ln in _json_lines(text).splitlines() if ln.strip()][-_LOOP_WINDOW_LINES:]
-    counts: dict[str, int] = {}
-    for ln in lines:
+    # A key/value line counts with the line after it: a loop repeats whole entries, while a long
+    # list of different links repeats only '"platform": "Website"' (each with its own url).
+    counts: dict[tuple[str, str], int] = {}
+    for ln, nxt in zip(lines, lines[1:]):
         if len(ln) > 3 and '":' in ln:
-            counts[ln] = counts.get(ln, 0) + 1
+            counts[(ln, nxt)] = counts.get((ln, nxt), 0) + 1
     if any(n >= _LOOP_MIN_REPEATS for n in counts.values()):
         return True
     # Items of the list being written now (after its "["): a loop repeats within one list,

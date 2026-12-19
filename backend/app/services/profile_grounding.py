@@ -1342,7 +1342,12 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
                 break  # the next employer starts (one the model left out)
             wrote = any(re.search(r"[A-Za-z]{2}", b) for b in body)  # table rules ("|---|") don't count
             if _is_dated_header(line):
-                if any(len(b.strip()) >= 40 for b in body) or (dated and wrote):
+                # This role's own dates written after its first bullet ("LLM Intern, Ethara AI" /
+                # "•Developed..." / "01/2026 – 06/2026"): not the next entry's.
+                # The line starts with its start date: "2016 - 2018" under a role from 2018 is the
+                # next (older) entry's.
+                own_dates = not dated and bool(exp.from_date) and bare.startswith(exp.from_date.lower())
+                if not own_dates and (any(len(b.strip()) >= 40 for b in body) or (dated and wrote)):
                     _drop_next_header(body)  # a later entry's dates: its company/title lines came just before
                     break
                 dated = True
@@ -2077,7 +2082,7 @@ def _company_line_titles(profile: BONCProfileExtraction, text: str) -> None:
                 break
 
 
-def _clean_experience_entries(profile: BONCProfileExtraction) -> None:
+def _clean_experience_entries(profile: BONCProfileExtraction, text: str = "") -> None:
     """Fix two slips of the latest-jobs list: dates caught in a company name (a scanned table
     splits "Saulriets Quality | Nov 2023 - | Labs"), and a course or certificate written as a job
     (its "company" is a certification's name or issuer in the same reply)."""
@@ -2090,11 +2095,43 @@ def _clean_experience_entries(profile: BONCProfileExtraction) -> None:
             cleaned = re.sub(r"\s{2,}", " ", _DATE_BITS_RE.sub(" ", name)).strip(" -–—,|")
             if cleaned:
                 exp.company_name = cleaned
+    # A place read as a job of its own (the "Gurgaon, Haryana" line under a role's dates, no
+    # company) is that role's location.
+    kept: list = []
+    for exp in ee.experience:
+        place = None if (exp.company_name or "").strip() else _as_place(exp.designation or "")
+        if place:
+            if kept and not kept[-1].location:
+                kept[-1].location = place
+            continue
+        kept.append(exp)
+    ee.experience = kept
     cert_names = {
         _squash(v) for c in ee.certifications for v in (c.name, c.issuer) if v and len(_squash(v)) > 3
     }
     if cert_names:
-        ee.experience = [e for e in ee.experience if _squash(e.company_name or "") not in cert_names]
+        ee.experience = [
+            e for e in ee.experience
+            if _squash(e.company_name or "") not in cert_names or _job_line_in_text(e, text)
+        ]
+
+
+_CERT_LINE_RE = re.compile(r"certif|\bcourse\b|training|forage|simulation|virtual\s+experience", re.IGNORECASE)
+
+
+def _job_line_in_text(exp, text: str) -> bool:
+    """The resume names this job on a line of its own: its title (as a whole word, so "Data
+    Science Intern" is not "Data Science Internship") with its company, and nothing about a
+    certificate or course on that line. Such a job stays even when the company also issued
+    one of the person's certificates ("Data Science Internship Certificate – Jyesta")."""
+    company, title = (exp.company_name or "").strip().lower(), (exp.designation or "").strip()
+    if not company or not title or not text:
+        return False
+    title_re = re.compile(r"(?<!\w)" + re.escape(title) + r"(?!\w)", re.IGNORECASE)
+    return any(
+        company in ln.lower() and title_re.search(ln) and not _CERT_LINE_RE.search(ln)
+        for ln in text.splitlines()
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -2637,7 +2674,7 @@ def ground_profile(
     _merge_split_jobs(profile)
     _replace_clients_with_employers(profile, resume_text)
     _drop_project_entries(profile, resume_text)
-    _clean_experience_entries(profile)
+    _clean_experience_entries(profile, resume_text)
     _company_line_titles(profile, resume_text)
     _drop_fragment_certifications(profile, resume_text)
     _fix_false_present(profile, resume_text)

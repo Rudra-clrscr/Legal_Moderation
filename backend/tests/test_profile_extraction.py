@@ -1286,3 +1286,81 @@ def test_dates_are_taken_out_of_company_names_and_courses_are_not_jobs():
     assert [e.company_name for e in profile.education_and_experience.experience] == [
         "Saulriets Quality Labs", "Pavasaris Testing House", "Studio 2020 Games",
     ]
+
+
+def test_a_job_at_a_company_that_also_issued_a_certificate_stays():
+    # Production resume: two internships, and certificates from the first employer.
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import _clean_experience_entries
+
+    text = (
+        "Experience\n"
+        "Data Science Intern – Jyesta Corporate Entity Dec 2025 – Feb 2026\n"
+        "• Completed a Data Science internship.\n"
+        "Data Analyst Intern – NXT Logic Software Solution Jan 2026 – Apr 2026\n"
+        "Certifications\n"
+        "Data Science Internship Certificate – Jyesta Corporate Entity 2026\n"
+        "Tata Group – Cybersecurity Analyst – Forage\n"
+    )
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {
+        "experience": [
+            {"company_name": "Jyesta Corporate Entity", "designation": "Data Science Intern"},
+            {"company_name": "NXT Logic Software Solution", "designation": "Data Analyst Intern"},
+            {"company_name": "Forage", "designation": "Cybersecurity Analyst"},  # a job simulation
+        ],
+        "certifications": [
+            {"name": "Data Science Internship Certificate", "issuer": "Jyesta Corporate Entity"},
+            {"name": "Cybersecurity Analyst", "issuer": "Forage"},
+        ],
+    }})
+    _clean_experience_entries(profile, text)
+    assert [e.company_name for e in profile.education_and_experience.experience] == [
+        "Jyesta Corporate Entity", "NXT Logic Software Solution",
+    ]
+
+
+def test_a_place_read_as_a_second_job_becomes_the_role_s_location():
+    # Production resume: "LLM Intern, Ethara AI" / bullets / "01/2026 – 06/2026" / "Gurgaon, Haryana".
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import _clean_experience_entries
+
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {"experience": [
+        {"company_name": "Ethara AI", "designation": "LLM Intern", "from_date": "01/2026"},
+        {"company_name": "", "designation": "Gurgaon, Haryana", "from_date": "01/2026", "to_date": "06/2026"},
+    ]}})
+    _clean_experience_entries(profile, "")
+    jobs = profile.education_and_experience.experience
+    assert [(e.company_name, e.designation, e.location) for e in jobs] == [("Ethara AI", "LLM Intern", "Gurgaon, Haryana")]
+
+
+def test_many_different_links_are_not_a_repetition_loop():
+    # Production resume with 9 links: the reply was cut before experience, education and skills.
+    from app.services.profile_extractor import _is_looping
+
+    links = ",".join(f'{{"platform":"Website","url":"https://site{i}.example.app/"}}' for i in range(12))
+    assert not _is_looping('{"networking":{"social_links":[' + links)
+    same = ",".join('{"platform":"Website","url":"https://same.example.app/"}' for _ in range(12))
+    assert _is_looping('{"networking":{"social_links":[' + same)
+
+
+def test_a_role_s_dates_written_after_its_first_bullet_do_not_end_the_role():
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import ground_profile
+
+    text = (
+        "Experience\n\nLLM Intern, Ethara AI\n"
+        "•Developed Python-based backend workflows and automated data validation\n"
+        "pipelines, improving data integrity and system reliability across production\nenvironments.\n\n"
+        "01/2026 – 06/2026\nGurgaon, Haryana\n\n"
+        "•Built and integrated high-availability REST APIs using FastAPI, managing structured\n"
+        "JSON request/response payloads and database interactions.\n\n"
+        "•Debugged API integration and pipeline workflow issues, implementing error-handling\n"
+        "mechanisms and cloud observability tools\n\nTechnical Skills\n\nPython, SQL\n"
+    )
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {"experience": [
+        {"company_name": "Ethara AI", "designation": "LLM Intern", "from_date": "01/2026", "to_date": "06/2026"},
+    ]}})
+    ground_profile(profile, text)
+    job = profile.education_and_experience.experience[0]
+    both = (job.description or "") + (job.key_outcomes or "")
+    assert "FastAPI" in both and "observability" in both and "Developed Python-based" in both
