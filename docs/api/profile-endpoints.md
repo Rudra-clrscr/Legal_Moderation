@@ -338,6 +338,56 @@ Batches are kept in memory for 24 hours after they end. They are lost if the ser
 
 Stops the batch: the resume being processed is cancelled (nothing saved if it hadn't reached `saving`), and the rest are not started. Finished items keep their results. Answers `202`.
 
+### On production: run it on the server
+
+On the production copy (`boncaiprodapi`) the bulk endpoints answer **only calls made on the server itself**, straight to the app's port, because there is no sign-in yet and one call can overwrite many real profiles. Through the public address they answer `403 STORED_RESUMES_LOCAL_ONLY`.
+
+**Set up once:**
+1. In SSMS, as `sa`, let the autofill login read the stored resumes:
+   ```sql
+   USE RN_BoncNetwork_Prod;
+   GRANT SELECT ON dbo.CandidateResumes TO bonc_autofill;
+   ```
+2. In `/opt/bonc-legal-prod/deploy/.env`:
+   ```
+   LEGAL_STORED_RESUMES_ENABLED=true
+   LEGAL_STORED_RESUMES_LOCAL_ONLY=true
+   ```
+   Then `cd /opt/bonc-legal-prod && sudo bash deploy/update.sh`.
+
+**How many are waiting** (SSMS):
+```sql
+USE RN_BoncNetwork_Prod;
+SELECT COUNT(*) AS stored_resumes,
+       SUM(CASE WHEN p.UpdatedAt IS NULL OR p.UpdatedAt < r.UploadedAt THEN 1 ELSE 0 END) AS not_filled_since_upload
+FROM dbo.CandidateResumes r LEFT JOIN dbo.CandidateProfiles p ON p.UserId = r.UserId
+WHERE r.Data IS NOT NULL;
+```
+
+**Run it** on the server (`8601` is the production copy's `APP_PORT`; no `/svm` prefix here):
+```bash
+API=http://127.0.0.1:8601/api/profile/stored-resumes
+
+# 1. Try 3, saving nothing: check the profiles look right
+curl -s -X POST $API/process -H "Content-Type: application/json" -d '{"save": false, "limit": 3}' | python3 -m json.tool | head -40
+
+# 2. Fill profiles: up to 100 per batch, oldest upload first. Profiles saved after their resume
+#    was uploaded (already filled, or edited by the user) are skipped.
+curl -s -X POST $API/process -H "Content-Type: application/json" -d '{"limit": 100}' | python3 -m json.tool | head -20
+
+# 3. Follow the batch (batch_id from the answer) until "status" is "done"
+curl -s $API/batches/<batch_id> | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["status"], d["counts"])'
+
+# Stop it if needed
+curl -s -X DELETE $API/batches/<batch_id>
+```
+
+- **Order and speed:** one resume at a time, about 1–1.5 minutes each. 100 resumes take roughly 2 hours. Uploads from the website still get their turn in between.
+- **Repeating is safe:** profiles already filled are skipped, so run batches until `counts.done + counts.skipped` covers everything.
+- **New uploads only:** add `"uploaded_after": "2026-12-19T00:00:00"` to take only resumes uploaded since the last run.
+- **`overwrite: true`** also redoes profiles saved after their upload, replacing what users edited. Don't use it on production unless that's intended.
+- **Logs:** `cd /opt/bonc-legal-prod && sudo bash deploy/api-hits.sh 3h` shows the batches and each save.
+
 ---
 
 ## The one-shot endpoint

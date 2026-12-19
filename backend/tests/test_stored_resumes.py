@@ -176,3 +176,24 @@ def test_stored_resumes_can_be_disabled(tmp_path, monkeypatch):
         assert "/api/profile/resume-jobs" in paths
         # Normal resume upload still works when bulk stored-resumes is off.
         assert client.get("/api/profile/resume-jobs/" + "0" * 32).status_code == 404
+
+
+def test_bulk_processing_can_be_kept_to_calls_made_on_the_server(tmp_path):
+    """LEGAL_STORED_RESUMES_LOCAL_ONLY (production without sign-in): a call through nginx, which
+    always adds X-Real-IP / X-Forwarded-For, is refused; a call straight to the app's port works."""
+    container, _ = _setup(tmp_path)
+    container.settings.stored_resumes_local_only = True
+    with TestClient(create_app(container=container)) as client:
+        for header in ({"X-Real-IP": "203.0.113.7"}, {"X-Forwarded-For": "203.0.113.7"}):
+            refused = client.post(URL, json={"save": False}, headers=header)
+            assert refused.status_code == 403, header
+            err = refused.json()["error"]
+            assert err["code"] == "STORED_RESUMES_LOCAL_ONLY" and "127.0.0.1" in err["details"]["how_to_fix"]
+        assert client.get("/api/profile/stored-resumes/batches/" + "0" * 32, headers={"X-Real-IP": "203.0.113.7"}).status_code == 403
+        direct = client.post(URL, json={"save": False, "user_ids": [NEW]})
+        assert direct.status_code == 202
+        _wait_batch(client, direct.json()["batch_id"])
+    # Off (the default): the public address works as before (the staging server, backend team).
+    container.settings.stored_resumes_local_only = False
+    with TestClient(create_app(container=container)) as client:
+        assert client.post(URL, json={"save": False, "user_ids": [NEW]}, headers={"X-Real-IP": "203.0.113.7"}).status_code == 202
