@@ -11,3 +11,6 @@ tools/
 
 # Real client documents used for local testing (not for public repo)
 res/
+
+# Log of deploy/process-all-resumes.sh (bulk resume run on the server)
+deploy/process-all-resumes.log

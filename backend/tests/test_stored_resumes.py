@@ -81,23 +81,26 @@ def test_processes_stored_resumes_saves_them_and_skips_profiles_saved_since(tmp_
         res = client.post(URL, json={"wait": True, "layout": "canonical"})
         assert res.status_code == 200, res.text
         done = res.json()
-        assert done["status"] == "done" and done["save_requested"] is True and done["total"] == 3
+        # Only the resumes still to do: EDITED's profile was saved after its upload, so it isn't taken.
+        assert done["status"] == "done" and done["save_requested"] is True and done["total"] == 2
         items = {i["user_id"]: i for i in done["items"]}
-        assert [i["user_id"] for i in done["items"]] == [NEW, EDITED, NO_PROFILE]  # oldest upload first
+        assert [i["user_id"] for i in done["items"]] == [NEW, NO_PROFILE]  # oldest upload first
 
         for uid in (NEW, NO_PROFILE):
             assert items[uid]["item_status"] == "done" and items[uid]["sql"]["saved"] is True
             assert items[uid]["profile"]["basic_details"]["first_name"] == "Aarav"
         assert items[NEW]["profile"]["job_profile"]["resume_file_name"] == "aarav_new.pdf"
-        assert items[EDITED]["item_status"] == "skipped" and "overwrite=true" in items[EDITED]["warnings"][0]
         assert set(_first_names(db_file)) == {NEW, NO_PROFILE}
+        # Asked for by id, it is reported as skipped, with how to redo it.
+        edited = client.post(URL, json={"wait": True, "user_ids": [EDITED]}).json()["items"][0]
+        assert edited["item_status"] == "skipped" and "overwrite=true" in edited["warnings"][0]
         # Each resume is an ordinary resume job too.
         job = client.get(f"/api/profile/resume-jobs/{items[NEW]['resume_job_id']}").json()
         assert job["status"] == "done" and job["sql"]["saved"] is True
 
-        # Run again: the profiles just saved are newer than their resumes now, so nothing is redone.
+        # Run again: the profiles just saved are newer than their resumes now, so nothing is left to do.
         again = client.post(URL, json={"wait": True}).json()
-        assert again["counts"]["skipped"] == 3 and again["counts"]["done"] == 0
+        assert again["total"] == 0 and again["status"] == "done"
     assert list(container.settings.tmp_dir.iterdir()) == []
 
 
@@ -146,7 +149,7 @@ def test_batch_can_be_cancelled(tmp_path):
         assert client.delete(f"/api/profile/stored-resumes/batches/{batch['batch_id']}").status_code == 202
         done = _wait_batch(client, batch["batch_id"])
         assert done["status"] == "cancelled" and done["counts"]["done"] == 0
-        assert done["counts"]["cancelled"] == 2 and done["counts"]["skipped"] == 1
+        assert done["counts"]["cancelled"] == 2 and done["counts"]["skipped"] == 0
         assert client.get("/api/profile/stored-resumes/batches/" + "0" * 32).status_code == 404
     assert _first_names(db_file) == {}
 
@@ -197,3 +200,18 @@ def test_bulk_processing_can_be_kept_to_calls_made_on_the_server(tmp_path):
     container.settings.stored_resumes_local_only = False
     with TestClient(create_app(container=container)) as client:
         assert client.post(URL, json={"save": False, "user_ids": [NEW]}, headers={"X-Real-IP": "203.0.113.7"}).status_code == 202
+
+
+def test_repeated_batches_move_through_the_backlog_without_doing_one_twice(tmp_path):
+    """With a limit, each batch takes the next resumes still to do (not the oldest, already saved
+    ones again), and a batch started while another runs leaves out what that one is processing."""
+    container, db_file = _setup(tmp_path, llm=SlowLLM(reply=REPLY, delay=0.02))
+    with TestClient(create_app(container=container)) as client:
+        first = client.post(URL, json={"limit": 1}).json()
+        assert [i["user_id"] for i in first["items"]] == [NEW]
+        second = client.post(URL, json={"limit": 1}).json()  # while the first is still running
+        assert [i["user_id"] for i in second["items"]] == [NO_PROFILE]
+        _wait_batch(client, first["batch_id"]); _wait_batch(client, second["batch_id"])
+        third = client.post(URL, json={"limit": 1, "wait": True}).json()
+        assert third["total"] == 0  # NEW and NO_PROFILE are saved; EDITED was edited since its upload
+    assert set(_first_names(db_file)) == {NEW, NO_PROFILE}

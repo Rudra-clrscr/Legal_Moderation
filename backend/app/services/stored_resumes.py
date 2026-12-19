@@ -94,15 +94,29 @@ class StoredResumes:
         return self._writer.is_configured
 
     def list(
-        self, *, user_ids: list[str] | None = None, uploaded_after: datetime | None = None, limit: int = 100
+        self,
+        *,
+        user_ids: list[str] | None = None,
+        uploaded_after: datetime | None = None,
+        limit: int = 100,
+        pending_only: bool = False,
+        exclude_user_ids: set[str] | None = None,
     ) -> list[StoredResume]:
-        """Stored resumes, oldest upload first."""
+        """Stored resumes, oldest upload first. ``pending_only``: only those whose profile was not
+        saved after the upload (not autofilled yet, not edited), so ``limit`` counts resumes still to
+        do and repeated batches move on through the backlog. ``exclude_user_ids``: left out (e.g. those
+        a running batch is still processing)."""
         conn, dialect = self._writer.connect_for_read()
         try:
             where, params = ["r.Data IS NOT NULL"], []
             if user_ids:
                 where.append(f"r.UserId IN ({', '.join(['%s'] * len(user_ids))})")
                 params += [u.lower() for u in user_ids]
+            if pending_only:
+                where.append("(p.UpdatedAt IS NULL OR p.UpdatedAt <= r.UploadedAt)")
+            if exclude_user_ids:
+                where.append(f"r.UserId NOT IN ({', '.join(['%s'] * len(exclude_user_ids))})")
+                params += sorted(u.lower() for u in exclude_user_ids)
             if uploaded_after is not None:
                 where.append("r.UploadedAt >= %s")
                 value = _naive_utc(uploaded_after)
@@ -201,6 +215,14 @@ class ResumeBatchManager:
         self.retry_s = retry_s
         self._batches: dict[str, Batch] = {}
         self._tasks: dict[str, asyncio.Task] = {}
+
+    def in_progress_user_ids(self) -> set[str]:
+        """Job seekers a running batch has still to finish (queued, fetching or processing)."""
+        return {
+            item.resume.user_id
+            for batch in self._batches.values() if batch.status == "running"
+            for item in batch.items if item.status in ("queued", "fetching", "processing")
+        }
 
     def start(
         self,
