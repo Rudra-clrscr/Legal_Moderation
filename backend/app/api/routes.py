@@ -1241,6 +1241,12 @@ class StoredResumesRequest(BaseModel):
         max_length=MAX_BATCH_SIZE,
         description="Only these job seekers (`UserId`). Leave out to take every stored resume (oldest upload first).",
     )
+    exclude_user_ids: list[uuid.UUID] | None = Field(
+        default=None,
+        max_length=1500,  # SQL Server takes at most 2100 parameters in one query
+        description="Leave these job seekers out (at most 1500), e.g. resumes that failed in an earlier batch, so they "
+        "aren't retried every time.",
+    )
     uploaded_after: datetime | None = Field(default=None, description="Only resumes uploaded at or after this time (`UploadedAt`, as stored).")
     limit: int = Field(default=100, ge=1, le=MAX_BATCH_SIZE, description=f"At most this many resumes (max {MAX_BATCH_SIZE}).")
     save: bool = Field(default=True, description="Save each profile to its job seeker's BONC profile tables. `false` = only return the profiles.")
@@ -1339,11 +1345,16 @@ async def process_stored_resumes(
     source = _stored_resumes(c)
     writer = _db_writer(c)
     sql_spec = _sql_store(c).get(body.schema_id) if body.save else None
+    # Without user_ids, a saving batch takes the resumes still to do: the limit then counts new work,
+    # so repeated batches move through the whole backlog instead of re-reading the oldest (skipped)
+    # ones. Resumes a running batch is still processing are left out, so two batches never do one twice.
     resumes = await asyncio.to_thread(
         source.list,
         user_ids=[str(u) for u in body.user_ids] if body.user_ids else None,
         uploaded_after=body.uploaded_after,
         limit=body.limit,
+        pending_only=body.save and not body.overwrite and not body.user_ids,
+        exclude_user_ids=(_resume_batches(c).in_progress_user_ids() | {str(u).lower() for u in body.exclude_user_ids or []}) or None,
     )
     items = [BatchItem(resume=r) for r in resumes]
     if body.save and not body.overwrite:

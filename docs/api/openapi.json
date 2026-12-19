@@ -6627,6 +6627,23 @@
             "title": "User Ids",
             "description": "Only these job seekers (`UserId`). Leave out to take every stored resume (oldest upload first)."
           },
+          "exclude_user_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 1500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude User Ids",
+            "description": "Leave these job seekers out (at most 1500), e.g. resumes that failed in an earlier batch, so they aren't retried every time."
+          },
           "uploaded_after": {
             "anyOf": [
               {

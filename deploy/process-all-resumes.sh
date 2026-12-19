@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# Fill the profiles of every job seeker who uploaded a resume on the BONC profile page: one command,
+# run on the server from the copy's folder (production: /opt/bonc-legal-prod).
+#
+#   sudo bash deploy/process-all-resumes.sh          start (in the background; safe to log out)
+#   sudo bash deploy/process-all-resumes.sh status   how far it is (also what plain re-runs show)
+#   sudo bash deploy/process-all-resumes.sh stop     stop it (profiles saved so far stay saved)
+#
+# It processes the resumes one at a time (about 1.5 min each) in batches of 100, oldest upload first,
+# until none is left, skipping profiles users filled or edited themselves after uploading. Resumes
+# that fail are listed at the end of the log. Running it again later only does what is still left.
+# Don't run deploy/update.sh while it works: a restart ends the batch in progress (start it again after).
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOG="$REPO_DIR/deploy/process-all-resumes.log"
+RUNNER="$REPO_DIR/deploy/process-stored-resumes.py"
+[[ $EUID -eq 0 ]] || { echo "Run as root: sudo bash deploy/process-all-resumes.sh ${1:-}" >&2; exit 1; }
+
+running_pid() { pgrep -f "python3 $RUNNER" | head -n1 || true; }
+
+show_status() {
+  if [[ ! -f "$LOG" ]]; then echo "Not started yet. Start it with: sudo bash deploy/process-all-resumes.sh"; return; fi
+  if [[ -n "$(running_pid)" ]]; then echo "Running (pid $(running_pid)). Latest:"; else echo "Not running. Last run:"; fi
+  grep -E "Batch .* (done|cancelled):|Finished|Nothing left" "$LOG" | tail -n 5 | sed 's/^/  /'
+  echo "  now: $(tail -n 1 "$LOG")"
+  echo "Full log: $LOG   (follow it live: tail -f $LOG)"
+}
+
+case "${1:-start}" in
+  status)
+    show_status ;;
+  stop)
+    pid="$(running_pid)"
+    if [[ -z "$pid" ]]; then echo "Not running."; exit 0; fi
+    kill "$pid"
+    echo "Stopping (pid $pid): the batch in progress is cancelled; profiles saved so far stay saved."
+    echo "Start again later with: sudo bash deploy/process-all-resumes.sh" ;;
+  start)
+    if [[ -n "$(running_pid)" ]]; then show_status; exit 0; fi
+    nohup python3 "$RUNNER" "${@:2}" >>"$LOG" 2>&1 &
+    sleep 3
+    if [[ -z "$(running_pid)" ]]; then
+      echo "It stopped at once. The end of the log says why:"; tail -n 5 "$LOG" | sed 's/^/  /'; exit 1
+    fi
+    echo "Started in the background (pid $(running_pid)); you can log out."
+    echo "  Progress:  sudo bash deploy/process-all-resumes.sh status"
+    echo "  Live log:  tail -f $LOG"
+    echo "  Stop:      sudo bash deploy/process-all-resumes.sh stop"
+    tail -n 2 "$LOG" | sed 's/^/  /' ;;
+  *)
+    echo "Usage: sudo bash deploy/process-all-resumes.sh [start|status|stop]" >&2; exit 2 ;;
+esac

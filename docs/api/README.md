@@ -21,6 +21,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | [**Resume autofill guide**](../resume-autofill.md) | The whole feature on one page: every profile and admin endpoint, the result layout, admin how-tos |
 | [**Profile endpoints**](profile-endpoints.md) | Every profile endpoint in one place: what each does, who calls it, sign-in |
 | [Profile (resume autofill)](profile.md) | Fill the BONC user profile from a resume |
+| [**Bulk resume processing**](bulk-resume-processing.md) | Fill the profiles of everyone who already uploaded a resume: the one command, the API, errors, setup |
 | [**Production resume autofill**](prod-resume-jobs.md) | `https://boncaiprodapi.boncnetwork.com/svm/api/profile/resume-jobs` for www.boncnetwork.com: upload, follow, outcome codes, what a save replaces, examples |
 | [Admin: autofill fields](admin.md) | Add and rename tabs; rename, move, turn off and add autofill fields; model instructions |
 | [Admin: skills memory](field-memory.md) | The skills, tools and industries autofill knows: review names users added, block wrong ones, learn from BONC |

@@ -230,11 +230,13 @@ Production has its own address with the **same four endpoints** as above, saving
 
 ## For the backend team: resumes already uploaded
 
+The whole bulk case on one page (the one command, how resumes are picked, errors, setup): [Bulk resume processing](bulk-resume-processing.md).
+
 ### POST `/api/profile/stored-resumes/process` — Process stored resumes and save them
 
 Takes the resumes job seekers uploaded on the BONC profile page (stored in the BONC database, `CandidateResumes`), fills each profile from its resume and saves it to that job seeker's profile, the same save as the profile page's autofill. Resumes are processed one at a time, oldest upload first; job seekers uploading on the profile page at the same time still get their turn in between.
 
-**Profiles already saved are skipped.** A save replaces the job seeker's education and experience. So when a profile was saved *after* its resume was uploaded (it was already autofilled, or the job seeker edited it), it is marked `skipped` and left alone. Running the endpoint again is therefore safe: profiles it has already saved are skipped the next time. `overwrite: true` processes those profiles anyway and replaces their data.
+**Profiles already saved are left alone.** A save replaces the job seeker's education and experience. So when a profile was saved *after* its resume was uploaded (it was already autofilled, or the job seeker edited it), it isn't taken: a batch without `user_ids` picks only the resumes still to do, and `limit` counts those. Repeated batches therefore move on through the backlog, and running the endpoint again is safe. Resumes a running batch is still processing are left out of a new batch, so none is done twice. With `user_ids`, such a profile is listed as `skipped`. `overwrite: true` processes those profiles anyway and replaces their data.
 
 **Request:** JSON. Every field is optional; `{}` processes every stored resume (up to 100).
 
@@ -242,6 +244,7 @@ Takes the resumes job seekers uploaded on the BONC profile page (stored in the B
 |---|---|---|
 | `user_ids` | all | Only these job seekers (`UserRowId` list), e.g. right after one uploads |
 | `uploaded_after` | — | Only resumes uploaded at or after this time, e.g. the time of the last run |
+| `exclude_user_ids` | — | Leave these job seekers out (at most 1500), e.g. resumes that failed in an earlier batch |
 | `limit` | `100` | At most this many resumes (max 500) |
 | `save` | `true` | `false` only returns the profiles and saves nothing (the skip rule then doesn't apply) |
 | `overwrite` | `false` | Also process profiles saved after their resume was uploaded, replacing their data |
@@ -364,28 +367,26 @@ FROM dbo.CandidateResumes r LEFT JOIN dbo.CandidateProfiles p ON p.UserId = r.Us
 WHERE r.Data IS NOT NULL;
 ```
 
-**Run it** on the server (`8601` is the production copy's `APP_PORT`; no `/svm` prefix here):
+**Process every pending resume, with one command** on the server:
 ```bash
-API=http://127.0.0.1:8601/api/profile/stored-resumes
-
-# 1. Try 3, saving nothing: check the profiles look right
-curl -s -X POST $API/process -H "Content-Type: application/json" -d '{"save": false, "limit": 3}' | python3 -m json.tool | head -40
-
-# 2. Fill profiles: up to 100 per batch, oldest upload first. Profiles saved after their resume
-#    was uploaded (already filled, or edited by the user) are skipped.
-curl -s -X POST $API/process -H "Content-Type: application/json" -d '{"limit": 100}' | python3 -m json.tool | head -20
-
-# 3. Follow the batch (batch_id from the answer) until "status" is "done"
-curl -s $API/batches/<batch_id> | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["status"], d["counts"])'
-
-# Stop it if needed
-curl -s -X DELETE $API/batches/<batch_id>
+cd /opt/bonc-legal-prod
+sudo bash deploy/process-all-resumes.sh          # start; runs in the background, safe to log out
+sudo bash deploy/process-all-resumes.sh status   # how far it is
+sudo bash deploy/process-all-resumes.sh stop     # stop (profiles saved so far stay saved)
 ```
 
-- **Order and speed:** one resume at a time, about 1–1.5 minutes each. 100 resumes take roughly 2 hours. Uploads from the website still get their turn in between.
-- **Repeating is safe:** profiles already filled are skipped, so run batches until `counts.done + counts.skipped` covers everything.
-- **New uploads only:** add `"uploaded_after": "2026-12-19T00:00:00"` to take only resumes uploaded since the last run.
-- **`overwrite: true`** also redoes profiles saved after their upload, replacing what users edited. Don't use it on production unless that's intended.
+- **What it does:** runs batches of 100 one after another, oldest upload first, until no stored resume is left to do. Profiles users filled or edited themselves are left alone.
+- **Failures:** a resume that fails is left out of later batches and listed at the end of the log, `deploy/process-all-resumes.log`.
+- **Speed:** one resume at a time, about 1.5 minutes each, so 300 pending take about 7.5 hours. Uploads from the website still get their turn in between.
+- **Stopping and repeating:** running it again later only does what's left. `status` shows the latest batches and the last log line; `tail -f deploy/process-all-resumes.log` follows it live.
+- **Don't deploy while it runs.** `deploy/update.sh` restarts the app and ends the batch in progress; start it again after.
+- **Dry run:** `sudo bash deploy/process-all-resumes.sh start --dry-run` reads one batch and saves nothing, to check the profiles first.
+
+**One batch by hand**, if needed (`8601` is the production copy's `APP_PORT`; no `/svm` prefix here):
+```bash
+curl -s -X POST http://127.0.0.1:8601/api/profile/stored-resumes/process -H "Content-Type: application/json" -d '{"limit": 100}' -o /tmp/batch.json; python3 -c "import json; d=json.load(open('/tmp/batch.json')); print(d['batch_id'], d['status'], d['counts'])"
+```
+
 - **Logs:** `cd /opt/bonc-legal-prod && sudo bash deploy/api-hits.sh 3h` shows the batches and each save.
 
 ---
