@@ -2050,11 +2050,40 @@ _DATE_BITS_RE = re.compile(
 )
 
 
+_WORK_MODE_RE = re.compile(
+    r"(?:virtual|remote|remotely|online|on[\s-]?site|hybrid|wfh|work\s+from\s+home|in[\s-]?office)", re.IGNORECASE
+)
+
+
+def _company_line_titles(profile: BONCProfileExtraction, text: str) -> None:
+    """A company line written "Pickl.AI – TransOrg Analytics." read as company "Pickl.AI" and title
+    "TransOrg Analytics": a "title" with no job word that follows the company on its own line is
+    part of the company; the title is then the next line's ("Summer Intern | 6 Weeks")."""
+    lines = [ln.strip() for ln in text.splitlines()]
+    for exp in profile.education_and_experience.experience:
+        company, title = (exp.company_name or "").strip(), (exp.designation or "").strip()
+        if not company or not title or _ROLE_WORD_RE.search(title):
+            continue
+        line_re = re.compile(rf"^{re.escape(company)}\s*[-–—|,]\s*{re.escape(title)}\s*\.?$", re.IGNORECASE)
+        at = next((i for i, ln in enumerate(lines) if line_re.match(ln)), None)
+        if at is None:
+            continue
+        # Only with the real title on a line below: otherwise the "title" may be one in another
+        # language ("Thực tập Sinh"), and nothing is changed.
+        for ln in [x for x in lines[at + 1 : at + 4] if x][:2]:
+            head = re.split(r"\s*(?:\||—|–|,)\s*", ln)[0].strip()
+            if head and _ROLE_WORD_RE.search(head) and len(head.split()) <= _HEADER_MAX_WORDS:
+                exp.company_name, exp.designation = lines[at].rstrip(" ."), head
+                break
+
+
 def _clean_experience_entries(profile: BONCProfileExtraction) -> None:
     """Fix two slips of the latest-jobs list: dates caught in a company name (a scanned table
     splits "Saulriets Quality | Nov 2023 - | Labs"), and a course or certificate written as a job
     (its "company" is a certification's name or issuer in the same reply)."""
     ee = profile.education_and_experience
+    # A work mode or place written as the employer ("virtual", from the line under the dates) is no job.
+    ee.experience = [e for e in ee.experience if not _WORK_MODE_RE.fullmatch((e.company_name or "").strip(" .,"))]
     for exp in ee.experience:
         name = exp.company_name or ""
         if _MONTH_YEAR_RE.search(name):
@@ -2392,8 +2421,10 @@ def _full_year(value: str | None) -> str | None:
 
 
 _START_PARTS_RE = re.compile(r"^\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?[\s'’,-]*((?:19|20)\d{2})\s*$", re.IGNORECASE)
+_START_NUMERIC_RE = re.compile(r"^\s*(\d{1,2})[/.-]((?:19|20)\d{2})\s*$")  # "05/2025"
 _RANGE_END = (
-    r"\s*(?:-|–|—|to|till)\s*((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*['’]?\s*(?:19|20)?\d{2}\b"
+    r"\s*(?:-|–|—|to|till)\s*(\d{1,2}[/.-](?:19|20)\d{2}\b"
+    r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*['’]?\s*(?:19|20)?\d{2}\b"
     r"|(?:19|20)\d{2}\b|present|current|currently|now|ongoing|today|till date|to date)"
 )
 
@@ -2410,11 +2441,15 @@ def _fix_false_present(profile: BONCProfileExtraction, text: str) -> None:
         if not job.company_name or not (job.currently_working_here or (job.to_date or "").strip().lower() in _ONGOING_ENDS):
             continue
         m = _START_PARTS_RE.match(_full_year(job.from_date) or "")
+        num = _START_NUMERIC_RE.match(job.from_date or "")
         window = _entry_window(text_lower, job.company_name, [n for n in names if n.lower() != job.company_name.lower()])
-        if not m or not window:
+        if not (m or num) or not window:
             continue
         window = window.split("certific")[0]
-        start = rf"\b{m.group(1).lower()}[a-z]*\.?[\s'’,-]*{m.group(2)}\b"
+        if m:
+            start = rf"\b{m.group(1).lower()}[a-z]*\.?[\s'’,-]*{m.group(2)}\b"
+        else:  # "05/2025 – 06/2025"
+            start = rf"(?<!\d)0?{int(num.group(1))}[/.-]{num.group(2)}\b"
         ends = {" ".join(e.group(1).split()) for e in re.finditer(start + _RANGE_END, window)}
         if len(ends) == 1 and (end := ends.pop()) not in _ONGOING_ENDS:
             job.to_date, job.currently_working_here = end.title(), False
@@ -2459,6 +2494,50 @@ _GRADE_ONLY_RE = re.compile(
 
 _EXPECTED_RE = re.compile(r"\b(?:expected|exp\.?|anticipated|pursuing|appearing|ongoing|till)\b", re.IGNORECASE)
 _DEGREE_YEAR_RE = re.compile(r"\s*\(\s*((?:19|20)\d{2})\s*\)\s*$")
+
+
+_PLACEHOLDER_RE = re.compile(r"(?:none|not|no)\s*(?:specified|mentioned|given|available|provided)|n/?a|nil|none|null|-+", re.IGNORECASE)
+
+
+def _clean_education_rows(profile: BONCProfileExtraction, text: str) -> None:
+    """The model's filler and slips in education rows: "None specified" as a value, a grade as the
+    degree ("CGPA: 7.5"), and a row with no degree that only repeats another row's school or names
+    the university on another row's line ("Panipat Institute…, Kurukshetra University")."""
+    ee = profile.education_and_experience
+    for item in [*ee.education, *ee.experience]:
+        for attr in ("institute_name", "degree", "field_of_study", "location", "company_name", "designation"):
+            value = getattr(item, attr, None)
+            if isinstance(value, str) and _PLACEHOLDER_RE.fullmatch(value.strip(" .")):
+                setattr(item, attr, None)
+    for edu in ee.education:
+        if edu.degree and _GRADE_ONLY_RE.fullmatch(edu.degree.strip()):
+            edu.description = edu.description or edu.degree
+            edu.degree = None
+    lines = [ln.lower() for ln in text.splitlines()]
+    kept = []
+    for edu in ee.education:
+        name = (edu.institute_name or "").lower()
+        others = [o for o in ee.education if o is not edu and o.institute_name]
+        if not edu.degree and not edu.field_of_study and name and others:
+            twin = next((o for o in others if _squash(o.institute_name) == _squash(name) and o.degree), None)
+            if twin is not None:  # a repeat of the row with the degree: its dates go there
+                for attr in ("from_date", "to_date", "location", "description"):
+                    if getattr(edu, attr) and not getattr(twin, attr):
+                        setattr(twin, attr, getattr(edu, attr))
+                continue
+            if any(name in ln and o.institute_name.lower() in ln for o in others for ln in lines):
+                continue  # the university a college on another row belongs to
+        kept.append(edu)
+    ee.education = kept
+
+
+def _studying_until_a_later_year(profile: BONCProfileExtraction) -> None:
+    """A passing year still to come ("B.Tech … 2028") means the candidate is still studying."""
+    this_year = date.today().year
+    for edu in profile.education_and_experience.education:
+        year = _YEAR_RE.search(edu.to_date or "")
+        if year and int(year.group(0)) > this_year:
+            edu.currently_studying_here = True
 
 
 def _clean_education_dates(profile: BONCProfileExtraction) -> None:
@@ -2545,6 +2624,7 @@ def ground_profile(
     _fill_missing_education(profile, resume_text)
     _clean_education_entries(profile, resume_text)
     _degree_as_written(profile, resume_text)
+    _clean_education_rows(profile, resume_text)
     _clean_education_dates(profile)
     _fill_education_years(profile, resume_text)
     _ground_type_as_title(profile)
@@ -2558,6 +2638,7 @@ def ground_profile(
     _replace_clients_with_employers(profile, resume_text)
     _drop_project_entries(profile, resume_text)
     _clean_experience_entries(profile)
+    _company_line_titles(profile, resume_text)
     _drop_fragment_certifications(profile, resume_text)
     _fix_false_present(profile, resume_text)
     _clean_dates_and_order(profile)
@@ -2568,6 +2649,7 @@ def ground_profile(
     _ground_ongoing(ee.experience, "company_name", "currently_working_here", resume_text, all_names)
     _ground_ongoing(ee.education, "institute_name", "currently_studying_here", resume_text, all_names)
     _fix_false_studying(profile, resume_text, all_names)
+    _studying_until_a_later_year(profile)
     _ground_entry_details(profile, resume_text, all_names)
     _ground_outcomes(profile, resume_text, all_names)
     _fill_role_text(profile, resume_text, all_names)

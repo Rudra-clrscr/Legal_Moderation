@@ -1249,3 +1249,61 @@ def test_a_job_read_past_a_project_field_and_the_side_column():
     vantage, corewell = ground_profile(_profile(**model), text).education_and_experience.experience
     assert "Developed and enhanced ERP modules" in (vantage.description or "") + (vantage.key_outcomes or "")
     assert "E-Governance is an ERP suite" in (corewell.description or "") + (corewell.key_outcomes or "")
+
+
+# A student's resume as the bulk run met them: a "Company – Programme" line with the title below,
+# numeric dates after the bullets, a training whose place line ("virtual") became a company,
+# filler values, a grade as a degree, and the affiliating university as a row of its own.
+STUDENT_TEXT = """MEERA PATIL
+EDUCATION
+Ridgeview Institute of Engineering, Northstate University
+B.Tech in Computer Science | CGPA: 7.5
+Jul 2024 – Jun 2028
+EXPERIENCE
+AI & ML INTERN, BRIGHTWAVE TECH SOLUTIONS PVT.LTD
+•Worked on machine learning models and data preprocessing.
+05/2025 – 06/2025
+Pune
+Database Solutions certificate, Corewise
+07/2025 – 10/2025
+virtual
+TRAINING & INTERNSHIP
+Pickl.AI – TransOrg Analytics.
+Summer Intern | 6 Weeks — Certificate
+Jul 2025 – Aug 2025
+"""
+
+
+def test_student_resume_slips_found_in_the_bulk_run():
+    model = {"education_and_experience": {
+        "experience": [
+            {"company_name": "BRIGHTWAVE TECH SOLUTIONS PVT.LTD", "designation": "AI & ML INTERN", "from_date": "05/2025", "to_date": "Present"},
+            {"company_name": "virtual", "designation": "Database Solutions", "from_date": "07/2025", "to_date": "10/2025"},
+            {"company_name": "Pickl.AI", "designation": "TransOrg Analytics", "from_date": "Jul 2025", "to_date": "Aug 2025"},
+        ],
+        "education": [
+            {"institute_name": "Ridgeview Institute of Engineering", "degree": "B.Tech", "field_of_study": "Computer Science", "to_date": "2028"},
+            {"institute_name": "Northstate University", "degree": "CGPA: 7.5", "field_of_study": None},
+            {"institute_name": "Ridgeview Institute of Engineering", "degree": "None specified", "field_of_study": "None specified", "to_date": "2028"},
+        ],
+    }}
+    ee = ground_profile(_profile(**model), STUDENT_TEXT).education_and_experience
+    jobs = {(j.company_name, j.designation): (j.to_date, j.currently_working_here) for j in ee.experience}
+    # "05/2025 – 06/2025" ends the job the model called current
+    assert jobs[("BRIGHTWAVE TECH SOLUTIONS PVT.LTD", "AI & ML INTERN")] == ("06/2025", False)
+    # "virtual" was the training's place line, not an employer
+    assert not any(c == "virtual" for c, _ in jobs)
+    # the company line is the company; the title is on the line below
+    assert ("Pickl.AI – TransOrg Analytics", "Summer Intern") in jobs
+    # one school row: no grade as a degree, no filler, no row for the affiliating university
+    assert [(e.institute_name, e.degree, e.to_date, e.currently_studying_here) for e in ee.education] == [
+        ("Ridgeview Institute of Engineering", "B.Tech", "2028", True),  # a passing year to come: still studying
+    ]
+
+
+def test_a_title_in_another_language_on_the_company_line_is_left_alone():
+    text = "KINH NGHIỆM\nCông ty TNHH Vính Tiến Long | Thực tập Sinh\n09.2023 - 12.2023\nHỗ trợ phòng kế toán."
+    model = {"education_and_experience": {"experience": [
+        {"company_name": "Công ty TNHH Vính Tiến Long", "designation": "Thực tập Sinh", "from_date": "09.2023", "to_date": "12.2023"}]}}
+    job = ground_profile(_profile(**model), text).education_and_experience.experience[0]
+    assert (job.company_name, job.designation) == ("Công ty TNHH Vính Tiến Long", "Thực tập Sinh")
