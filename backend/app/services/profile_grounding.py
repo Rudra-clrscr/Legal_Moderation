@@ -1033,7 +1033,7 @@ def _ground_outcomes(profile: BONCProfileExtraction, text: str, all_names: list[
 # The model is not asked for these: it only ever copied the role's bullets, and those copies
 # were ~40% of its output (on CPU, ~35 s per resume). The resume text has them verbatim.
 _ROLE_MAX_LINES = 40
-_DESCRIPTION_MAX_CHARS = 600
+_DESCRIPTION_MAX_CHARS = 1000  # UserExperiences.Description is nvarchar(max)
 _MAX_OUTCOMES = 3
 _HAS_BULLET_RE = re.compile(r"^\s*(?:[•\-*–·▪●◦➢►✓]+|o(?=\s))\s*")
 _OUTCOME_VERB_RE = re.compile(
@@ -1258,11 +1258,19 @@ def _role_start(lines: list[str], key: str, designation: str | None) -> int | No
     if not hits:
         return None
     title = (designation or "").lower()
-    for i in hits:
-        if lines[i].strip().lstrip("#*•-–· |").startswith(key):
-            return i
-        if title and any(title in ln for ln in lines[i : i + 3]):
-            return i
+
+    def starts(i: int) -> bool:
+        return lines[i].strip().lstrip("#*•-–· |").startswith(key)
+
+    def titled(i: int) -> bool:
+        return bool(title) and any(title in ln for ln in lines[i : i + 3])
+
+    # The company starting a line with the title by it ("AlphaFit Founder & Director Present"),
+    # before a summary line that only wraps onto the company ("AlphaFit, a gym business run...").
+    for test in (lambda i: starts(i) and titled(i), lambda i: starts(i) or titled(i)):
+        for i in hits:
+            if test(i):
+                return i
     return hits[0]
 
 
@@ -1303,13 +1311,16 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
         return place
 
     for exp in ee.experience:
-        if not exp.company_name:
+        # A role the model gave no company ("Head Organizer & Female Coordinator — College
+        # Events 2025–2026") is found by its title, when the title is long enough to be its own.
+        title_only = not exp.company_name and len(exp.designation or "") >= 12
+        if not exp.company_name and not title_only:
             continue
-        key = exp.company_name.lower()
+        key = (exp.company_name or exp.designation or "").lower()
         start = _role_start(lines, key, exp.designation)
         if start is None:
             continue
-        if not exp.location:
+        if not exp.location and exp.company_name:
             exp.location = real_place(_place_after(raw[start], exp.company_name), exp.designation)
         own = {key} | ({exp.designation.lower()} if exp.designation else set())
         body: list[str] = []
@@ -1372,10 +1383,11 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
             used += len(items[i]) + 3
         if chosen:
             exp.key_outcomes = "\n".join(f"• {items[i]}" for i in sorted(chosen))
+        # The description keeps every bullet, the outcomes too: BONC saves a job's description
+        # only (UserExperiences has no outcomes column; they are pooled into the profile's 600
+        # characters), so a role whose bullets were all outcomes showed an empty description.
         rest, size = [], 0
-        for i, it in enumerate(items):
-            if i in chosen:
-                continue
+        for it in items:
             if size + len(it) > _DESCRIPTION_MAX_CHARS:
                 if not rest:  # one long paragraph: its start, rather than nothing
                     rest.append(_clip(it, _DESCRIPTION_MAX_CHARS))
@@ -2104,6 +2116,14 @@ def _clean_experience_entries(profile: BONCProfileExtraction, text: str = "") ->
             if kept and not kept[-1].location:
                 kept[-1].location = place
             continue
+        # No company and no dated period: a title from the headline or the summary ("Software
+        # Developer Intern" a student is looking for), not a job held.
+        if not (exp.company_name or "").strip() and not re.search(r"\d", f"{exp.from_date or ''}{exp.to_date or ''}"):
+            continue
+        # A job simulation or a course ("Data Science Job Simulation", "Tata (Forage)",
+        # "Backend Engineering curriculum" at Boot.dev) is training, not a job held.
+        if _NOT_A_JOB_RE.search(f"{exp.designation or ''} | {exp.company_name or ''}"):
+            continue
         kept.append(exp)
     ee.experience = kept
     cert_names = {
@@ -2116,6 +2136,10 @@ def _clean_experience_entries(profile: BONCProfileExtraction, text: str = "") ->
         ]
 
 
+_NOT_A_JOB_RE = re.compile(
+    r"\bjob\s+simulations?\b|\bvirtual\s+experience\b|\(forage\)|^forage\b|\|\s*forage\s*$|\bcurriculum\b",
+    re.IGNORECASE,
+)
 _CERT_LINE_RE = re.compile(r"certif|\bcourse\b|training|forage|simulation|virtual\s+experience", re.IGNORECASE)
 
 

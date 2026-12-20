@@ -419,11 +419,32 @@ def parse_profile_json(raw: str) -> dict[str, Any]:
     if not isinstance(obj, dict):
         raise LLMGenerationError("The language model did not return a profile JSON object.")
 
+    obj = _split_joined_items(obj)
     if not any(key in obj for key in _SECTION_KEYS):
         for wrapper in ("profile", "data"):
             if isinstance(obj.get(wrapper), dict):
                 return obj[wrapper]
     return obj
+
+
+def _split_joined_items(value: Any) -> Any:
+    """A small model sometimes writes the rest of a list inside one string, its quotes escaped:
+    ``"Python\\",\\"Java\\",\\"RAG\\",\\""`` decodes to one item 'Python","Java","RAG","'.
+    Split such an item back into its items, so the skills after it are not lost."""
+    if isinstance(value, dict):
+        return {k: _split_joined_items(v) for k, v in value.items()}
+    if isinstance(value, list):
+        out: list[Any] = []
+        for item in value:
+            if isinstance(item, str) and '","' in item:
+                # What follows the list's close ('"],"tools":[...') belongs to other keys.
+                joined = item.split('"]', 1)[0]
+                out.extend(part.strip().strip('"').strip() for part in joined.split('","'))
+                out = [x for x in out if not isinstance(x, str) or x]
+            else:
+                out.append(_split_joined_items(item))
+        return out
+    return value
 
 
 _IGNORED_LINK_HOSTS = {"web.whatsapp.com", "whatsapp.com"}

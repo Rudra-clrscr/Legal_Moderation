@@ -500,12 +500,17 @@ def test_role_description_and_outcomes_are_read_from_the_roles_own_lines():
     exp = ground_profile(_profile(**model), ROLES_TEXT).education_and_experience.experience
     # Wrapped lines are joined, "Designation –" lines dropped, and a measured result is the outcome.
     assert exp[0].key_outcomes == "• Contribution – Reduced report load time by 40% by rewriting the SQL layer"
+    # The description keeps every bullet, outcomes too: BONC saves only a job's description.
     assert exp[0].description == (
-        "Project – Atlas - a reporting portal that gives managers self-service analytics across the organisation. (ASP.NET & SQL)"
+        "Project – Atlas - a reporting portal that gives managers self-service analytics across the organisation. (ASP.NET & SQL)\n"
+        "Contribution – Reduced report load time by 40% by rewriting the SQL layer"
     )
     # Another role's title inside a bullet does not end the role; duties stay in the description.
     assert exp[1].key_outcomes == "• Contribution – created and updated modules for tagging and hatching"
-    assert exp[1].description == "Client Name - Northwind\nResponsibility - Analysis, Design, Development and Testing"
+    assert exp[1].description == (
+        "Client Name - Northwind\nResponsibility - Analysis, Design, Development and Testing\n"
+        "Contribution – created and updated modules for tagging and hatching"
+    )
 
 
 def test_autofill_fills_at_most_six_secondary_skills():
