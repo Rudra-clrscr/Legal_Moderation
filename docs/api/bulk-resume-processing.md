@@ -60,6 +60,7 @@ Run it before a run to estimate the time (`pending × 1.5` minutes) and afterwar
 | `… start --dry-run` | Reads **one** batch and saves nothing: shows in the log what would be filled |
 | `… start --batch 50` | Batches of 50 instead of 100 (at most 500) |
 | `… start --max 200` | Stop after about 200 resumes |
+| `… refill "2026-12-19 17:00" "2026-12-19 23:00"` | Fill **again** the profiles last saved in that window (UTC). See [Refill after an improvement](#refill-after-an-improvement) |
 
 How it works: it calls the bulk API below on `http://127.0.0.1:<APP_PORT>`, using the copy's `APP_PORT` from `deploy/.env` (8601 on production):
 1. Start a batch.
@@ -73,6 +74,30 @@ The log is `deploy/process-all-resumes.log`, one line per check, with a summary 
 2026-12-19 22:46:22  Finished. Saved 312, failed 4.
 2026-12-19 22:46:22    failed  <user id>  <file name>: <error code> <message>
 ```
+
+## Refill after an improvement
+
+When the AI's rules improve after a run, the profiles that run saved can be filled again with the new
+code. Select them by **when they were last saved**: the run's window, in UTC (`CandidateProfiles.UpdatedAt`).
+
+1. Find the window: the hours with many saves are the run.
+   ```sql
+   SELECT CONVERT(varchar(13), p.UpdatedAt, 120) AS hour_utc, COUNT(*) AS profiles
+   FROM dbo.CandidateResumes r JOIN dbo.CandidateProfiles p ON p.UserId = r.UserId
+   WHERE p.UpdatedAt > r.UploadedAt
+   GROUP BY CONVERT(varchar(13), p.UpdatedAt, 120) ORDER BY hour_utc;
+   ```
+2. Deploy the new code, then run, in the copy's folder:
+   ```bash
+   sudo bash deploy/process-all-resumes.sh refill "2026-12-19 17:00" "2026-12-19 23:00"
+   ```
+   It works like the normal run (batches of 100, in the background, `status` and `stop` work the same)
+   and ends with `Nothing left to do: every profile in the window is refilled, or failed before.`
+
+Why this is safe for users' own edits: a refilled profile's save time moves to *now*, out of the window,
+so it is done once. A user who edited their profile after the run has a later save time, outside the
+window, and is left alone. Keep the window tight around the run: a user who edited during it would be
+refilled.
 
 **Don't deploy while it runs.** `deploy/update.sh` restarts the app, which ends the batch in progress. That resume is simply not saved. Start the command again after the deploy; it carries on with what's left.
 
@@ -107,6 +132,7 @@ JSON body; every field is optional. `{}` processes the next 100 pending resumes.
 | `exclude_user_ids` | — | Leave these users out (at most 1500), e.g. resumes that failed in an earlier batch |
 | `uploaded_after` | — | Only resumes uploaded at or after this time (e.g. `"2026-12-19T00:00:00"`): only new uploads since the last run |
 | `overwrite` | `false` | Also redo profiles saved *after* their upload, **replacing what users edited**. Don't use on production unless that's intended |
+| `refill_saved_after`, `refill_saved_before` | — | Both together: only profiles last saved in this window (`UpdatedAt`, UTC, e.g. `"2026-12-19T17:00:00"`), done again as with `overwrite`. Each refill moves the save time to now, so repeated batches move through the window |
 | `wait` | `false` | `true` answers only when the batch is finished (at most 5 resumes) |
 | `schema_id` | active | Which database layout to save with |
 | `layout` | `configured` | Shape of each `profile` in the answers: `configured` (the profile page's tabs) or `canonical` |
@@ -193,6 +219,7 @@ curl -s -X POST http://127.0.0.1:8601/api/profile/stored-resumes/process -H "Con
 | 404 | `STORED_RESUMES_DISABLED` | Bulk processing is turned off on this copy (`LEGAL_STORED_RESUMES_ENABLED=false`) |
 | 404 | `SQL_SCHEMA_NOT_FOUND` | Unknown `schema_id` |
 | 422 | `TOO_MANY_TO_WAIT` | `wait: true` with more than 5 resumes: leave `wait` out and poll |
+| 422 | `REFILL_WINDOW_INCOMPLETE` | Only one of `refill_saved_after` / `refill_saved_before` sent: send both |
 | 503 | `DB_NOT_CONFIGURED` / `DB_UNREACHABLE` | No BONC database set up, or it can't be reached (also: the login may lack `SELECT` on `CandidateResumes`) |
 
 **One resume failing** (`items[].error.code`; the rest of the batch carries on):
@@ -234,6 +261,6 @@ Why production is "on the server only": the bulk endpoints have no sign-in yet, 
 ## Good to know
 
 - **The AI fills what the resume says.** A resume without jobs (a student's, with only projects) gets no experience. A resume with no languages leaves languages empty.
-- **Quality checks found so far** (three real resumes, before the first production run) are fixed in the rules: company lines like `Pickl.AI – TransOrg Analytics`, numeric date ranges `05/2025 – 06/2025`, a work mode taken for a company, filler like "None specified", a grade taken for a degree.
+- **Quality checks found so far** are fixed in the rules. Before the first production run (three real resumes): company lines like `Pickl.AI – TransOrg Analytics`, numeric date ranges `05/2025 – 06/2025`, a work mode taken for a company, filler like "None specified", a grade taken for a degree. From the first production run: a job's description now keeps every bullet (BONC saves no separate outcomes per job), skills the model wrote inside one string, a long list of links mistaken for a repetition loop, a job at a company that also issued a certificate, a place or a wanted role saved as a job, job simulations and courses saved as jobs. Profiles saved before these fixes can be [refilled](#refill-after-an-improvement).
 - **Dates the resume writes unclearly stay unclear** (e.g. a typo like `01/072022`).
 - **Processed users can still edit** their profile on the website. A later run leaves an edited profile alone, because it is no longer pending.

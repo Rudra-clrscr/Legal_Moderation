@@ -5,6 +5,9 @@
 #   sudo bash deploy/process-all-resumes.sh          start (in the background; safe to log out)
 #   sudo bash deploy/process-all-resumes.sh status   how far it is (also what plain re-runs show)
 #   sudo bash deploy/process-all-resumes.sh stop     stop it (profiles saved so far stay saved)
+#   sudo bash deploy/process-all-resumes.sh refill "2026-12-19 17:00" "2026-12-19 23:00"
+#        fill again the profiles last saved in that window (UTC, as CandidateProfiles.UpdatedAt stores
+#        it), e.g. by an earlier run with older code; profiles edited by their users later are left alone
 #
 # It processes the resumes one at a time (about 1.5 min each) in batches of 100, oldest upload first,
 # until none is left, skipping profiles users filled or edited themselves after uploading. Resumes
@@ -36,9 +39,14 @@ case "${1:-start}" in
     kill "$pid"
     echo "Stopping (pid $pid): the batch in progress is cancelled; profiles saved so far stay saved."
     echo "Start again later with: sudo bash deploy/process-all-resumes.sh" ;;
-  start)
+  start|refill)
     if [[ -n "$(running_pid)" ]]; then show_status; exit 0; fi
-    nohup python3 "$RUNNER" "${@:2}" >>"$LOG" 2>&1 &
+    args=("${@:2}")
+    if [[ "${1:-start}" == refill ]]; then
+      [[ $# -eq 3 ]] || { echo "Usage: sudo bash deploy/process-all-resumes.sh refill \"FROM UTC\" \"TO UTC\"" >&2; exit 2; }
+      args=(--refill-saved-after "$2" --refill-saved-before "$3")
+    fi
+    nohup python3 "$RUNNER" "${args[@]}" >>"$LOG" 2>&1 &
     sleep 3
     if [[ -z "$(running_pid)" ]]; then
       echo "It stopped at once. The end of the log says why:"; tail -n 5 "$LOG" | sed 's/^/  /'; exit 1
@@ -49,5 +57,5 @@ case "${1:-start}" in
     echo "  Stop:      sudo bash deploy/process-all-resumes.sh stop"
     tail -n 2 "$LOG" | sed 's/^/  /' ;;
   *)
-    echo "Usage: sudo bash deploy/process-all-resumes.sh [start|status|stop]" >&2; exit 2 ;;
+    echo "Usage: sudo bash deploy/process-all-resumes.sh [start|status|stop|refill FROM TO]" >&2; exit 2 ;;
 esac

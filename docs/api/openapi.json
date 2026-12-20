@@ -6657,6 +6657,32 @@
             "title": "Uploaded After",
             "description": "Only resumes uploaded at or after this time (`UploadedAt`, as stored)."
           },
+          "refill_saved_after": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refill Saved After",
+            "description": "With `refill_saved_before`: fill again the profiles last saved in this window (`CandidateProfiles.UpdatedAt`, UTC as stored), e.g. by an earlier autofill run, so they get the current extraction. Implies `overwrite` for them; a profile saved outside the window (edited by its user later) is left alone. A refilled profile's save time moves to now, so repeated batches move through the window."
+          },
+          "refill_saved_before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refill Saved Before",
+            "description": "End of the refill window (exclusive); see `refill_saved_after`."
+          },
           "limit": {
             "type": "integer",
             "maximum": 500.0,

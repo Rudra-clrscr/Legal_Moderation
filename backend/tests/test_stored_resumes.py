@@ -215,3 +215,23 @@ def test_repeated_batches_move_through_the_backlog_without_doing_one_twice(tmp_p
         third = client.post(URL, json={"limit": 1, "wait": True}).json()
         assert third["total"] == 0  # NEW and NO_PROFILE are saved; EDITED was edited since its upload
     assert set(_first_names(db_file)) == {NEW, NO_PROFILE}
+
+
+def test_refill_redoes_only_profiles_saved_in_the_window_and_moves_through_it(tmp_path):
+    """A refill window takes the profiles an earlier run saved (UpdatedAt inside it), not one its
+    user edited outside it; each refill moves the save time to now, so batches move on."""
+    container, db_file = _setup(tmp_path)
+    conn = sqlite3.connect(db_file)  # NEW and NO_PROFILE were autofilled in the window; EDITED was not
+    conn.execute("UPDATE CandidateProfiles SET UpdatedAt = '2026-12-19 18:30:00' WHERE UserId = ?", (NEW,))
+    conn.execute("INSERT INTO CandidateProfiles (UserId, UpdatedAt) VALUES (?, '2026-12-19 21:00:00')", (NO_PROFILE,))
+    conn.commit(); conn.close()
+    window = {"refill_saved_after": "2026-12-19T17:00:00", "refill_saved_before": "2026-12-19T23:00:00"}
+    with TestClient(create_app(container=container)) as client:
+        first = client.post(URL, json={"limit": 1, "wait": True, **window}).json()
+        assert [i["user_id"] for i in first["items"]] == [NEW] and first["counts"]["done"] == 1
+        second = client.post(URL, json={"limit": 1, "wait": True, **window}).json()
+        assert [i["user_id"] for i in second["items"]] == [NO_PROFILE]
+        assert client.post(URL, json={"limit": 5, "wait": True, **window}).json()["total"] == 0
+        half = client.post(URL, json={"limit": 1, "refill_saved_after": "2026-12-19T17:00:00"})
+        assert half.status_code == 422 and half.json()["error"]["code"] == "REFILL_WINDOW_INCOMPLETE"
+    assert set(_first_names(db_file)) == {NEW, NO_PROFILE}
