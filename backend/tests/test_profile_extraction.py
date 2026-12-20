@@ -1364,3 +1364,89 @@ def test_a_role_s_dates_written_after_its_first_bullet_do_not_end_the_role():
     job = profile.education_and_experience.experience[0]
     both = (job.description or "") + (job.key_outcomes or "")
     assert "FastAPI" in both and "observability" in both and "Developed Python-based" in both
+
+
+def test_a_title_with_no_company_and_no_dates_is_no_job():
+    # Production resumes: a student's wanted role and a headline were saved as jobs.
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import _clean_experience_entries
+
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {"experience": [
+        {"company_name": "", "designation": "Head Organizer & Female Coordinator", "from_date": "2025"},
+        {"company_name": "", "designation": "Frontend Developer", "from_date": "Present"},
+        {"company_name": "Acme", "designation": "Developer"},  # a company: kept without dates
+    ]}})
+    _clean_experience_entries(profile, "")
+    assert [e.designation for e in profile.education_and_experience.experience] == [
+        "Head Organizer & Female Coordinator", "Developer",
+    ]
+
+
+def test_role_text_is_found_after_a_summary_line_that_starts_with_the_company():
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import ground_profile
+
+    text = (
+        "Summary\nComputer science student, co-founder of\n"
+        "AlphaFit, a gym business run day to day, and founder of Advicty, a web studio.\n\n"
+        "Education\nKIET Group of Institutions, Ghaziabad Sep 2023 Expected 2027\n\n"
+        "Experience\nAlphaFit Founder & Director Present\nGym business, Sapnawat, Hapur\n"
+        "• Co-founded the gym and have run all daily operations solo: members, fee collection and expenses.\n"
+        "• Set up an AI-assisted fee-tracking workflow that turns member chats into a daily dues sheet.\n"
+        "Advicty Founder Present\nWeb & automation studio for local businesses\n"
+        "• Speak with local business owners to find operational problems worth automating.\n\n"
+        "Projects\nCYPHER Credit Card Fraud Detection Aug 2026\n"
+    )
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {"experience": [
+        {"company_name": "AlphaFit", "designation": "Founder & Director"},
+        {"company_name": "Advicty", "designation": "Founder"},
+    ]}})
+    ground_profile(profile, text)
+    alpha, advicty = profile.education_and_experience.experience
+    assert "fee-tracking" in (alpha.description or "") and "Co-founded" in (alpha.description or "")
+    assert "operational problems" in (advicty.description or "")
+
+
+def test_a_role_without_a_company_gets_its_text_by_its_title():
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import ground_profile
+
+    text = (
+        "LEADERSHIP EXPERIENCE\nHead Organizer & Female Coordinator — College Events 2025–2026\n\n"
+        "• Led a 5-member team to plan and execute events for 400–500 participants; managed budgets.\n"
+        "CERTIFICATIONS\nPython for Data Science\n"
+    )
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {"experience": [
+        {"company_name": "", "designation": "Head Organizer & Female Coordinator", "from_date": "2025"},
+    ]}})
+    ground_profile(profile, text)
+    assert "5-member team" in (profile.education_and_experience.experience[0].description or "")
+
+
+def test_job_simulations_and_courses_are_not_jobs():
+    from app.profile_schemas import BONCProfileExtraction
+    from app.services.profile_grounding import _clean_experience_entries
+
+    profile = BONCProfileExtraction.model_validate({"education_and_experience": {"experience": [
+        {"company_name": "Tata (Forage)", "designation": "GenAI Powered Data Analytics Job Simulation", "from_date": "Oct 2026"},
+        {"company_name": "British Airways", "designation": "Data Science Job Simulation", "from_date": "Oct 2026"},
+        {"company_name": "Boot.dev", "designation": "Backend Engineering curriculum"},
+        {"company_name": "Forage", "designation": "Software Engineering Virtual Experience"},
+        {"company_name": "Simulation Labs", "designation": "Developer", "from_date": "2024"},  # a real job
+    ]}})
+    _clean_experience_entries(profile, "")
+    assert [e.company_name for e in profile.education_and_experience.experience] == ["Simulation Labs"]
+
+
+def test_list_items_written_inside_one_string_are_split_back():
+    # Production reply: '"Role-Based Access Control","Python\",\"Java\",\"RAG\",\"Pine\",\""]'.
+    from app.services.profile_extractor import parse_profile_json
+
+    raw = ('{"education_and_experience":{"skills":["JWT Authentication","Python\\",\\"Java\\",\\"RAG\\",'
+           '\\"LangChain\\",\\""],"tools":["Git"]}}')
+    ee = parse_profile_json(raw)["education_and_experience"]
+    assert ee["skills"] == ["JWT Authentication", "Python", "Java", "RAG", "LangChain"]
+    assert ee["tools"] == ["Git"]
+    # The string can run on past the list's end: that part is dropped.
+    raw = '{"education_and_experience":{"skills":["SQL","Selenium\\",\\"GraphQL\\"],\\"tools\\":[]"],"tools":[]}}'
+    assert parse_profile_json(raw)["education_and_experience"]["skills"] == ["SQL", "Selenium", "GraphQL"]
