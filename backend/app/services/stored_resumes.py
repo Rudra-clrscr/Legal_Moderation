@@ -101,11 +101,14 @@ class StoredResumes:
         limit: int = 100,
         pending_only: bool = False,
         exclude_user_ids: set[str] | None = None,
+        saved_after: datetime | None = None,
+        saved_before: datetime | None = None,
     ) -> list[StoredResume]:
         """Stored resumes, oldest upload first. ``pending_only``: only those whose profile was not
         saved after the upload (not autofilled yet, not edited), so ``limit`` counts resumes still to
         do and repeated batches move on through the backlog. ``exclude_user_ids``: left out (e.g. those
-        a running batch is still processing)."""
+        a running batch is still processing). ``saved_after``/``saved_before``: only profiles last
+        saved in that window (``UpdatedAt``, as stored), to refill what an earlier autofill run saved."""
         conn, dialect = self._writer.connect_for_read()
         try:
             where, params = ["r.Data IS NOT NULL"], []
@@ -117,10 +120,12 @@ class StoredResumes:
             if exclude_user_ids:
                 where.append(f"r.UserId NOT IN ({', '.join(['%s'] * len(exclude_user_ids))})")
                 params += sorted(u.lower() for u in exclude_user_ids)
-            if uploaded_after is not None:
-                where.append("r.UploadedAt >= %s")
-                value = _naive_utc(uploaded_after)
-                params.append(value.isoformat(sep=" ") if dialect == "sqlite" else value)
+            for clause, moment in (("r.UploadedAt >= %s", uploaded_after), ("p.UpdatedAt >= %s", saved_after),
+                                   ("p.UpdatedAt < %s", saved_before)):
+                if moment is not None:
+                    where.append(clause)
+                    value = _naive_utc(moment)
+                    params.append(value.isoformat(sep=" ") if dialect == "sqlite" else value)
             limit = max(1, min(int(limit), MAX_BATCH_SIZE))
             size = "LENGTH(r.Data)" if dialect == "sqlite" else "DATALENGTH(r.Data)"
             sql = (

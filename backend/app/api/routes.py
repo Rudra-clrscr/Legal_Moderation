@@ -1248,6 +1248,14 @@ class StoredResumesRequest(BaseModel):
         "aren't retried every time.",
     )
     uploaded_after: datetime | None = Field(default=None, description="Only resumes uploaded at or after this time (`UploadedAt`, as stored).")
+    refill_saved_after: datetime | None = Field(
+        default=None,
+        description="With `refill_saved_before`: fill again the profiles last saved in this window (`CandidateProfiles."
+        "UpdatedAt`, UTC as stored), e.g. by an earlier autofill run, so they get the current extraction. Implies "
+        "`overwrite` for them; a profile saved outside the window (edited by its user later) is left alone. A refilled "
+        "profile's save time moves to now, so repeated batches move through the window.",
+    )
+    refill_saved_before: datetime | None = Field(default=None, description="End of the refill window (exclusive); see `refill_saved_after`.")
     limit: int = Field(default=100, ge=1, le=MAX_BATCH_SIZE, description=f"At most this many resumes (max {MAX_BATCH_SIZE}).")
     save: bool = Field(default=True, description="Save each profile to its job seeker's BONC profile tables. `false` = only return the profiles.")
     overwrite: bool = Field(
@@ -1343,6 +1351,14 @@ async def process_stored_resumes(
     body: StoredResumesRequest, request: Request, c: Container = Depends(get_container)
 ) -> JSONResponse:
     source = _stored_resumes(c)
+    refill = body.refill_saved_after is not None or body.refill_saved_before is not None
+    if refill and (body.refill_saved_after is None or body.refill_saved_before is None):
+        raise SqlGatewayError(
+            "Send both refill_saved_after and refill_saved_before: an open window would take profiles refilled a moment ago.",
+            "REFILL_WINDOW_INCOMPLETE",
+            422,
+        )
+    overwrite = body.overwrite or refill
     writer = _db_writer(c)
     sql_spec = _sql_store(c).get(body.schema_id) if body.save else None
     # Without user_ids, a saving batch takes the resumes still to do: the limit then counts new work,
@@ -1353,11 +1369,13 @@ async def process_stored_resumes(
         user_ids=[str(u) for u in body.user_ids] if body.user_ids else None,
         uploaded_after=body.uploaded_after,
         limit=body.limit,
-        pending_only=body.save and not body.overwrite and not body.user_ids,
+        pending_only=body.save and not overwrite and not body.user_ids,
         exclude_user_ids=(_resume_batches(c).in_progress_user_ids() | {str(u).lower() for u in body.exclude_user_ids or []}) or None,
+        saved_after=body.refill_saved_after,
+        saved_before=body.refill_saved_before,
     )
     items = [BatchItem(resume=r) for r in resumes]
-    if body.save and not body.overwrite:
+    if body.save and not overwrite:
         for item in items:
             if item.resume.profile_saved_since_upload:
                 item.status = "skipped"
@@ -1393,7 +1411,7 @@ async def process_stored_resumes(
     batch = batches.start(items, fetch=source.fetch, start_job=start_job, owner=owner, save_requested=body.save)
     logger.info(
         "resume_batch %s started from %s: %d stored resumes, %d to process (save=%s overwrite=%s)",
-        batch.id, caller_ip or "?", len(items), to_run, body.save, body.overwrite,
+        batch.id, caller_ip or "?", len(items), to_run, body.save, overwrite,
     )
     if body.wait:
         await batches.wait(batch)

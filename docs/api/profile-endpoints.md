@@ -245,6 +245,7 @@ Takes the resumes job seekers uploaded on the BONC profile page (stored in the B
 | `user_ids` | all | Only these job seekers (`UserRowId` list), e.g. right after one uploads |
 | `uploaded_after` | — | Only resumes uploaded at or after this time, e.g. the time of the last run |
 | `exclude_user_ids` | — | Leave these job seekers out (at most 1500), e.g. resumes that failed in an earlier batch |
+| `refill_saved_after`, `refill_saved_before` | — | Both together: fill again the profiles last saved in this window (`UpdatedAt`, UTC), e.g. by an earlier run with older rules. Profiles edited later by their users are outside the window and left alone. On the server: `sudo bash deploy/process-all-resumes.sh refill "FROM" "TO"` ([details](bulk-resume-processing.md#refill-after-an-improvement)) |
 | `limit` | `100` | At most this many resumes (max 500) |
 | `save` | `true` | `false` only returns the profiles and saves nothing (the skip rule then doesn't apply) |
 | `overwrite` | `false` | Also process profiles saved after their resume was uploaded, replacing their data |
