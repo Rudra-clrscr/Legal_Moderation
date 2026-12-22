@@ -1730,6 +1730,11 @@ class ProfileDbWriter:
             "Unsupported LEGAL_PROFILE_DB_URL scheme. Use `mssql://...` or `sqlite:///...`.", "UNSUPPORTED_DB_URL", 500
         )
 
+    def connect_for_write(self) -> tuple[Any, Literal["mssql", "sqlite"]]:
+        """A connection to ``LEGAL_PROFILE_DB_URL`` for a small write of its own (not a profile save),
+        and its dialect. Not in autocommit: the caller commits or rolls back, and closes it."""
+        return self.connect_for_read()
+
     def preflight(self, spec: SqlSchemaSpec, *, user_id: str) -> None:
         """Fail fast before running OCR/LLM extraction when DB is unreachable or user_id is missing."""
         if not self.is_configured:

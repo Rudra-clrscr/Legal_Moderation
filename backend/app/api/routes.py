@@ -49,6 +49,7 @@ from app.services.profile_extractor import (
 )
 from app.services.resume_jobs import ResumeJob, ResumeJobManager, SaveMode, Target
 from app.services.stored_resumes import (
+    MAX_ATTACH_BATCH,
     MAX_BATCH_SIZE,
     BatchItem,
     JobApplicationResumes,
@@ -1443,6 +1444,87 @@ async def process_stored_resumes(
         await batches.wait(batch)
         return JSONResponse(batches.snapshot(batch))
     return JSONResponse(batches.snapshot(batch, include_profiles=False), status_code=202)
+
+
+class AttachResumesRequest(BaseModel):
+    user_ids: list[uuid.UUID] | None = Field(
+        default=None, max_length=MAX_ATTACH_BATCH, description="Only these job seekers (`UserId`). Leave out for all."
+    )
+    after_user_id: uuid.UUID | None = Field(
+        default=None,
+        description="Go on after this job seeker: send the previous answer's `next_after_user_id` to move through all of them.",
+    )
+    limit: int = Field(default=25, ge=1, le=MAX_ATTACH_BATCH, description=f"At most this many job seekers (max {MAX_ATTACH_BATCH}).")
+    dry_run: bool = Field(default=False, description="Download and check each file, but store nothing.")
+
+
+_ATTACH_EXAMPLE = {
+    "checked": 2,
+    "counts": {"attached": 1, "would_attach": 0, "already": 0, "failed": 1},
+    "next_after_user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+    "done": True,
+    "items": [
+        {"user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "source": "job_applications", "file_name": "cv.pdf",
+         "size_bytes": 182344, "uploaded_at": "2026-09-01T10:00:00", "profile_saved_at": "2026-12-22T09:12:40",
+         "status": "attached", "error": None},
+        {"user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff", "source": "job_applications", "file_name": "old.pdf",
+         "size_bytes": None, "uploaded_at": "2026-08-01T10:00:00", "profile_saved_at": "2026-12-22T09:14:02",
+         "status": "failed", "error": {"code": "RESUME_NOT_FOUND", "message": "The resume file is no longer on the BONC site."}},
+    ],
+}
+
+
+@stored_resumes_router.post(
+    "/profile/stored-resumes/attach",
+    tags=[_BATCH_TAG],
+    summary="Store job application resumes on the profiles filled from them",
+    description=(
+        "For job seekers whose profile is filled but who have no resume stored on it (no `CandidateResumes` row): "
+        "stores the resume of their newest job application (`JobApplications.ResumeUrl`, downloaded from the BONC "
+        "site) as their profile resume, as the profile page does: the file in `CandidateResumes`, its name, type, "
+        "size and upload time on `CandidateProfiles`. The upload time is the application's. Nothing else on the "
+        "profile changes, and no autofill runs.\n\n"
+        "- Only profiles saved after that application (filled by `source=job_applications`, or by the job seeker); "
+        "profiles still waiting for autofill are left alone.\n"
+        "- PDF and Word files only; a file that is not one (`NOT_A_DOCUMENT`) or is gone (`RESUME_NOT_FOUND`) is "
+        "reported as `failed`. `already`: a resume was stored by the profile page meanwhile (kept).\n"
+        "- Takes `limit` job seekers in `UserId` order; send `next_after_user_id` back as `after_user_id` until "
+        "`done` is true.\n\n"
+        "The database login needs `INSERT` on `CandidateResumes` (`DB_PERMISSION_DENIED` otherwise)."
+    ),
+    response_model=None,
+    responses={
+        200: {"description": "What was stored.", "content": {"application/json": {"example": _ATTACH_EXAMPLE}}},
+        503: _err("No BONC database (`DB_NOT_CONFIGURED`, `DB_UNREACHABLE`), no `LEGAL_JOB_APPLICATION_FILES_URL` "
+                 "(`FILES_URL_NOT_SET`), or the login may not store files (`DB_PERMISSION_DENIED`)."),
+    },
+)
+async def attach_application_resumes(
+    body: AttachResumesRequest, request: Request, c: Container = Depends(get_container)
+) -> JSONResponse:
+    source = _stored_resumes(c, "job_applications")
+    assert isinstance(source, JobApplicationResumes)
+    resumes = await asyncio.to_thread(
+        source.list_attachable,
+        user_ids=[str(u) for u in body.user_ids] if body.user_ids else None,
+        after_user_id=str(body.after_user_id) if body.after_user_id else None,
+        limit=body.limit,
+    )
+    items = []
+    for resume in resumes:
+        items.append(await asyncio.to_thread(source.attach, resume, dry_run=body.dry_run))
+    counts = {k: sum(1 for i in items if i["status"] == k) for k in ("attached", "would_attach", "already", "failed")}
+    logger.info(
+        "attach_resumes from %s: %d checked, %s%s", _client_ip(request) or "?", len(items), counts,
+        " (dry run)" if body.dry_run else "",
+    )
+    return JSONResponse({
+        "checked": len(items),
+        "counts": counts,
+        "next_after_user_id": resumes[-1].user_id if resumes else None,
+        "done": len(resumes) < body.limit,
+        "items": items,
+    })
 
 
 @stored_resumes_router.get(

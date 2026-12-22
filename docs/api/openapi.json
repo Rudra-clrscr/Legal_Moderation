@@ -2767,6 +2767,95 @@
         ]
       }
     },
+    "/api/profile/stored-resumes/attach": {
+      "post": {
+        "tags": [
+          "Backend: process stored resumes"
+        ],
+        "summary": "Store job application resumes on the profiles filled from them",
+        "description": "For job seekers whose profile is filled but who have no resume stored on it (no `CandidateResumes` row): stores the resume of their newest job application (`JobApplications.ResumeUrl`, downloaded from the BONC site) as their profile resume, as the profile page does: the file in `CandidateResumes`, its name, type, size and upload time on `CandidateProfiles`. The upload time is the application's. Nothing else on the profile changes, and no autofill runs.\n\n- Only profiles saved after that application (filled by `source=job_applications`, or by the job seeker); profiles still waiting for autofill are left alone.\n- PDF and Word files only; a file that is not one (`NOT_A_DOCUMENT`) or is gone (`RESUME_NOT_FOUND`) is reported as `failed`. `already`: a resume was stored by the profile page meanwhile (kept).\n- Takes `limit` job seekers in `UserId` order; send `next_after_user_id` back as `after_user_id` until `done` is true.\n\nThe database login needs `INSERT` on `CandidateResumes` (`DB_PERMISSION_DENIED` otherwise).",
+        "operationId": "attach_application_resumes_api_profile_stored_resumes_attach_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachResumesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What was stored.",
+            "content": {
+              "application/json": {
+                "schema": {},
+                "example": {
+                  "checked": 2,
+                  "counts": {
+                    "attached": 1,
+                    "would_attach": 0,
+                    "already": 0,
+                    "failed": 1
+                  },
+                  "next_after_user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+                  "done": true,
+                  "items": [
+                    {
+                      "user_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                      "source": "job_applications",
+                      "file_name": "cv.pdf",
+                      "size_bytes": 182344,
+                      "uploaded_at": "2026-09-01T10:00:00",
+                      "profile_saved_at": "2026-12-22T09:12:40",
+                      "status": "attached"
+                    },
+                    {
+                      "user_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+                      "source": "job_applications",
+                      "file_name": "old.pdf",
+                      "uploaded_at": "2026-08-01T10:00:00",
+                      "profile_saved_at": "2026-12-22T09:14:02",
+                      "status": "failed",
+                      "error": {
+                        "code": "RESUME_NOT_FOUND",
+                        "message": "The resume file is no longer on the BONC site."
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No BONC database (`DB_NOT_CONFIGURED`, `DB_UNREACHABLE`), no `LEGAL_JOB_APPLICATION_FILES_URL` (`FILES_URL_NOT_SET`), or the login may not store files (`DB_PERMISSION_DENIED`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BONC admin token": []
+          }
+        ]
+      }
+    },
     "/api/profile/stored-resumes/batches/{batch_id}": {
       "get": {
         "tags": [
@@ -3109,6 +3198,56 @@
         },
         "type": "object",
         "title": "Address"
+      },
+      "AttachResumesRequest": {
+        "properties": {
+          "user_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Ids",
+            "description": "Only these job seekers (`UserId`). Leave out for all."
+          },
+          "after_user_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After User Id",
+            "description": "Go on after this job seeker: send the previous answer's `next_after_user_id` to move through all of them."
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "description": "At most this many job seekers (max 100).",
+            "default": 25
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "description": "Download and check each file, but store nothing.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "AttachResumesRequest"
       },
       "BONCProfileExtraction": {
         "properties": {

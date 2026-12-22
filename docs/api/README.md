@@ -51,6 +51,7 @@ Every path below is relative to the base URL. For example, `GET /api/documents` 
 | POST | `/api/profile/stored-resumes/process` | Backend team: process the resumes job seekers already uploaded and save them to their profiles. On production only from the server itself ([how](profile-endpoints.md#on-production-run-it-on-the-server)) | **Open** |
 | GET | `/api/profile/stored-resumes/batches/{batch_id}` | Stored-resume batch progress and results (poll) | **Open** |
 | DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel a stored-resume batch | **Open** |
+| POST | `/api/profile/stored-resumes/attach` | Store job application resumes on the profiles filled from them ([how](bulk-resume-processing.md#the-resume-file-on-the-profile)) | **Open** |
 | POST | `/api/profile/extract-resume` | Unified endpoint: auto-warmup + resume → BONC profile fields (JSON or SSE via `stream=true` / `Accept: text/event-stream`), plus optional SQL DB save / sandbox | Admin |
 | GET | `/api/profile/fields` | The autofill form layout: tabs and fields in order | Admin |
 | GET | `/api/admin/profile-fields` | The full field layout, including fields that are off | Admin |

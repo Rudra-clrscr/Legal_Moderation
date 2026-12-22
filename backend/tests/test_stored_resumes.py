@@ -356,3 +356,125 @@ def test_job_application_files_only_come_from_uploads_on_the_configured_site(tmp
         assert site.hits == []
     finally:
         site.close()
+
+
+# --- attach: store the application's resume file on the profile filled from it ------------------
+ATTACH = "/api/profile/stored-resumes/attach"
+WAITING = "bbbbbbbb-0000-0000-0000-000000000004"  # profile saved before applying: still waiting for autofill
+NOT_PDF = "bbbbbbbb-0000-0000-0000-000000000005"  # the site answers an HTML page, not the PDF
+DOCX = b"PK\x03\x04" + b"word document" * 10
+
+
+def _attach_setup(tmp_path):
+    container, db_file, site = _applications_setup(tmp_path)
+    site.close()
+    conn = sqlite3.connect(db_file)
+    for col in ("ResumeContentType TEXT", "ResumeSizeBytes INTEGER", "ResumeUploadedAt TEXT"):
+        conn.execute(f"ALTER TABLE CandidateProfiles ADD COLUMN {col}")
+    conn.executemany(
+        "INSERT INTO JobApplications VALUES (?, ?, ?, ?)",
+        [
+            (WAITING, "/uploads/resumes/waiting.pdf", "2026-12-01 10:00:00", 0),
+            (NOT_PDF, "/uploads/resumes/page.pdf", "2026-12-01 10:00:00", 0),
+            (APPLIED, "/uploads/resumes/latest.docx", "2026-12-05 10:00:00", 0),  # APPLIED's newest file now
+        ],
+    )
+    conn.executemany(
+        "INSERT INTO CandidateProfiles (UserId, ResumeFileName, UpdatedAt) VALUES (?, ?, ?)",
+        [
+            (APPLIED, "latest.docx", "2026-12-22 09:00:00"),  # filled from its newest application
+            (APPLIED_GONE, "gone.pdf", "2026-12-22 09:05:00"),
+            (WAITING, None, "2026-11-01 09:00:00"),
+            (NOT_PDF, None, "2026-12-22 09:10:00"),
+        ],
+    )
+    conn.commit()
+    conn.close()
+    site = _Site({
+        "/uploads/resumes/latest.docx": DOCX,
+        "/uploads/resumes/edited.pdf": PDF,
+        "/uploads/resumes/waiting.pdf": PDF,
+        "/uploads/resumes/page.pdf": b"<html>Not found</html>",
+    })
+    container.settings.job_application_files_url = site.url
+    return container, db_file, site
+
+
+def _stored_files(db_file: Path) -> dict[str, tuple]:
+    conn = sqlite3.connect(db_file)
+    try:
+        return {
+            uid: (data, up, name, ctype, size, pup)
+            for uid, data, up, name, ctype, size, pup in conn.execute(
+                "SELECT r.UserId, r.Data, r.UploadedAt, p.ResumeFileName, p.ResumeContentType, p.ResumeSizeBytes, "
+                "p.ResumeUploadedAt FROM CandidateResumes r JOIN CandidateProfiles p ON p.UserId = r.UserId"
+            )
+        }
+    finally:
+        conn.close()
+
+
+def test_attach_stores_the_application_resume_on_filled_profiles(tmp_path):
+    container, db_file, site = _attach_setup(tmp_path)
+    before = _stored_files(db_file)
+    try:
+        with TestClient(create_app(container=container)) as client:
+            dry = client.post(ATTACH, json={"dry_run": True}).json()
+            assert _stored_files(db_file) == before  # a dry run stores nothing
+            assert {i["user_id"]: i["status"] for i in dry["items"]} == {
+                APPLIED: "would_attach", APPLIED_EDITED: "would_attach", APPLIED_GONE: "failed", NOT_PDF: "failed",
+            }
+            res = client.post(ATTACH, json={}).json()
+            again = client.post(ATTACH, json={}).json()
+    finally:
+        site.close()
+    # The profile still waiting for autofill (saved before applying) is left to the applications run.
+    assert res["checked"] == 4 and res["done"] is True
+    assert res["counts"] == {"attached": 2, "would_attach": 0, "already": 0, "failed": 2}
+    errors = {i["user_id"]: i["error"]["code"] for i in res["items"] if i["error"]}
+    assert errors == {APPLIED_GONE: "RESUME_NOT_FOUND", NOT_PDF: "NOT_A_DOCUMENT"}
+    stored = _stored_files(db_file)
+    # The newest application's file, as the profile page stores one; the upload time is the application's.
+    docx_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert stored[APPLIED] == (DOCX, "2026-12-05 10:00:00", "latest.docx", docx_type, len(DOCX), "2026-12-05 10:00:00")
+    assert stored[APPLIED_EDITED][0] == PDF and stored[APPLIED_EDITED][2:5] == ("edited.pdf", "application/pdf", len(PDF))
+    assert WAITING not in stored
+    # Stored ones are not taken again; nothing else on the profile changed.
+    assert {i["user_id"] for i in again["items"]} == {APPLIED_GONE, NOT_PDF}
+    conn = sqlite3.connect(db_file)
+    assert conn.execute("SELECT UpdatedAt FROM CandidateProfiles WHERE UserId = ?", (APPLIED,)).fetchone()[0] == "2026-12-22 09:00:00"
+    conn.close()
+
+
+def test_attach_moves_through_all_job_seekers_in_pages(tmp_path):
+    container, db_file, site = _attach_setup(tmp_path)
+    seen, after = [], None
+    try:
+        with TestClient(create_app(container=container)) as client:
+            for _ in range(10):
+                page = client.post(ATTACH, json={"limit": 1, "dry_run": True, "after_user_id": after}).json()
+                seen += [i["user_id"] for i in page["items"]]
+                after = page["next_after_user_id"]
+                if page["done"]:
+                    break
+    finally:
+        site.close()
+    assert seen == sorted([APPLIED, APPLIED_EDITED, APPLIED_GONE, NOT_PDF])
+
+
+def test_attach_keeps_a_resume_stored_meanwhile(tmp_path):
+    from app.services.stored_resumes import JobApplicationResumes
+    from app.services.sql_gateway import ProfileDbWriter
+
+    container, db_file, site = _attach_setup(tmp_path)
+    try:
+        source = JobApplicationResumes(container.settings, ProfileDbWriter(container.settings))
+        resume = next(r for r in source.list_attachable() if r.user_id == APPLIED)
+        conn = sqlite3.connect(db_file)  # the job seeker uploads on the profile page meanwhile
+        conn.execute("INSERT INTO CandidateResumes VALUES (?, ?, ?)", (APPLIED, b"%PDF own upload", "2026-12-22 10:00:00"))
+        conn.commit()
+        conn.close()
+        assert source.attach(resume)["status"] == "already"
+    finally:
+        site.close()
+    assert _stored_files(db_file)[APPLIED][0] == b"%PDF own upload"

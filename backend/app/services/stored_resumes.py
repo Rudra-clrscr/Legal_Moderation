@@ -30,7 +30,7 @@ from urllib.parse import quote, unquote
 from app.config import Settings
 from app.errors import FileTooLargeError, LegalBotError
 from app.services.resume_jobs import ResumeJob, ResumeJobManager
-from app.services.sql_gateway import ProfileDbWriter
+from app.services.sql_gateway import ProfileDbWriter, SqlGatewayError
 
 logger = logging.getLogger(__name__)
 
@@ -185,6 +185,21 @@ class StoredResumes:
 
 
 _UPLOADS_PREFIX = "/uploads/"
+# Each job seeker's newest application with a resume file on the BONC site.
+_LATEST_APPLICATION_SQL = (
+    "SELECT ApplicantUserId AS UserId, ResumeUrl, CreatedOn, ROW_NUMBER() OVER "
+    "(PARTITION BY ApplicantUserId ORDER BY CreatedOn DESC, ResumeUrl DESC) AS rn "
+    "FROM JobApplications WHERE ApplicantUserId IS NOT NULL AND ResumeUrl LIKE %s "
+    "AND COALESCE(IsDeleted, 0) = 0"
+)
+MAX_ATTACH_BATCH = 100
+# The file types the profile page stores (CandidateProfiles.ResumeContentType), and how each file starts.
+ATTACH_CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".doc": "application/msword",
+}
+_FILE_SIGNATURES = {".pdf": b"%PDF", ".docx": b"PK\x03\x04", ".doc": b"\xd0\xcf\x11\xe0"}
 
 
 class JobApplicationResumes:
@@ -192,8 +207,9 @@ class JobApplicationResumes:
     who have no resume in ``CandidateResumes``: before the profile page stored uploads (8 Dec 2026),
     this was the only place a resume was kept. The file itself is on the BONC site (``/uploads/...``)
     and is downloaded from ``LEGAL_JOB_APPLICATION_FILES_URL``. Only each job seeker's newest
-    application counts. Read only; the autofill login needs SELECT on ``JobApplications``
-    (ApplicantUserId, ResumeUrl, CreatedOn, IsDeleted)."""
+    application counts. Reading needs SELECT on ``JobApplications`` (ApplicantUserId, ResumeUrl,
+    CreatedOn, IsDeleted); ``attach`` (store the file on the filled profile) needs INSERT on
+    ``CandidateResumes``."""
 
     source = "job_applications"
 
@@ -222,12 +238,6 @@ class JobApplicationResumes:
         conn, dialect = self._writer.connect_for_read()
         try:
             params: list[Any] = [_UPLOADS_PREFIX + "%"]
-            latest = (
-                "SELECT ApplicantUserId AS UserId, ResumeUrl, CreatedOn, ROW_NUMBER() OVER "
-                "(PARTITION BY ApplicantUserId ORDER BY CreatedOn DESC, ResumeUrl DESC) AS rn "
-                "FROM JobApplications WHERE ApplicantUserId IS NOT NULL AND ResumeUrl LIKE %s "
-                "AND COALESCE(IsDeleted, 0) = 0"
-            )
             where = ["j.rn = 1", "NOT EXISTS (SELECT 1 FROM CandidateResumes r WHERE r.UserId = j.UserId)"]
             if user_ids:
                 where.append(f"j.UserId IN ({', '.join(['%s'] * len(user_ids))})")
@@ -245,7 +255,7 @@ class JobApplicationResumes:
                     params.append(value.isoformat(sep=" ") if dialect == "sqlite" else value)
             limit = max(1, min(int(limit), MAX_BATCH_SIZE))
             sql = (
-                f"WITH j AS ({latest}) SELECT {'' if dialect == 'sqlite' else f'TOP ({limit}) '}"
+                f"WITH j AS ({_LATEST_APPLICATION_SQL}) SELECT {'' if dialect == 'sqlite' else f'TOP ({limit}) '}"
                 "j.UserId, j.ResumeUrl, j.CreatedOn, p.UpdatedAt "
                 "FROM j LEFT JOIN CandidateProfiles p ON p.UserId = j.UserId "
                 f"WHERE {' AND '.join(where)} ORDER BY j.CreatedOn DESC, j.UserId"
@@ -257,21 +267,30 @@ class JobApplicationResumes:
             rows = cur.fetchall()
         finally:
             conn.close()
-        return [
-            StoredResume(
-                user_id=str(row[0]).lower(),
-                file_name=unquote(PurePosixPath(str(row[1])).name) or None,
-                size_bytes=None,
-                uploaded_at=row[2],
-                profile_saved_at=row[3],
-                source=self.source,
-                resume_url=str(row[1]),
-            )
-            for row in rows
-        ]
+        return [self._resume(row) for row in rows]
+
+    def _resume(self, row: Any) -> StoredResume:
+        return StoredResume(
+            user_id=str(row[0]).lower(),
+            file_name=unquote(PurePosixPath(str(row[1])).name) or None,
+            size_bytes=None,
+            uploaded_at=row[2],
+            profile_saved_at=row[3],
+            source=self.source,
+            resume_url=str(row[1]),
+        )
 
     def fetch(self, resume: StoredResume, dest_dir: Path) -> tuple[Path, str | None]:
         """Download the application's resume from the BONC site to a new file in ``dest_dir``."""
+        data = self._download(resume)
+        suffix = PurePosixPath(resume.resume_url or "").suffix.lower()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        path = dest_dir / f"applied_{uuid.uuid4().hex}{suffix if suffix in RESUME_SUFFIXES else ''}"
+        path.write_bytes(data)
+        return path, resume.file_name
+
+    def _download(self, resume: StoredResume) -> bytes:
+        """The application's resume file, from the BONC site."""
         base = (self._settings.job_application_files_url or "").rstrip("/")
         path_part = resume.resume_url or ""
         # Only files under /uploads/ on the configured site: never another host or folder.
@@ -294,11 +313,110 @@ class JobApplicationResumes:
             raise FileTooLargeError(f"Resumes must be {self._settings.max_resume_upload_mb} MB or smaller.")
         if not data:
             raise StoredResumeError("RESUME_NOT_FOUND", "The resume file on the BONC site is empty.", 404)
-        suffix = PurePosixPath(path_part).suffix.lower()
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        path = dest_dir / f"applied_{uuid.uuid4().hex}{suffix if suffix in RESUME_SUFFIXES else ''}"
-        path.write_bytes(data)
-        return path, resume.file_name
+        return data
+
+    # --- Attach: store the application's resume file on the profile, as the profile page does ----
+    def list_attachable(
+        self, *, user_ids: list[str] | None = None, after_user_id: str | None = None, limit: int = 25
+    ) -> list[StoredResume]:
+        """Job seekers whose profile is filled but who have no stored resume file (``CandidateResumes``):
+        their newest application's resume can be attached. Only profiles saved after that application
+        (autofilled from it, or filled by the user): a profile still waiting for autofill is left to
+        ``source=job_applications``, which stops taking a job seeker once a file is stored. In
+        ``UserId`` order, from after ``after_user_id``, so repeated calls move through all of them."""
+        conn, dialect = self._writer.connect_for_read()
+        try:
+            params: list[Any] = [_UPLOADS_PREFIX + "%"]
+            where = [
+                "j.rn = 1",
+                "NOT EXISTS (SELECT 1 FROM CandidateResumes r WHERE r.UserId = j.UserId)",
+                "p.UpdatedAt > j.CreatedOn",
+            ]
+            if user_ids:
+                where.append(f"j.UserId IN ({', '.join(['%s'] * len(user_ids))})")
+                params += [u.lower() for u in user_ids]
+            if after_user_id:
+                where.append("j.UserId > %s")
+                params.append(after_user_id.lower())
+            limit = max(1, min(int(limit), MAX_ATTACH_BATCH))
+            sql = (
+                f"WITH j AS ({_LATEST_APPLICATION_SQL}) SELECT {'' if dialect == 'sqlite' else f'TOP ({limit}) '}"
+                "j.UserId, j.ResumeUrl, j.CreatedOn, p.UpdatedAt "
+                "FROM j JOIN CandidateProfiles p ON p.UserId = j.UserId "
+                f"WHERE {' AND '.join(where)} ORDER BY j.UserId"
+            )
+            if dialect == "sqlite":
+                sql = sql.replace("%s", "?") + f" LIMIT {limit}"
+            cur = conn.cursor()
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+        finally:
+            conn.close()
+        return [self._resume(row) for row in rows]
+
+    def attach(self, resume: StoredResume, *, dry_run: bool = False) -> dict[str, Any]:
+        """Store the application's resume file as the job seeker's profile resume, as the profile page
+        does: the file in ``CandidateResumes`` and its name, type, size and upload time on
+        ``CandidateProfiles``. The upload time is the application's, so the profile (saved after it)
+        does not count as waiting for autofill. A job seeker who has stored a file meanwhile keeps it."""
+        out: dict[str, Any] = {**resume.to_dict(), "status": "failed", "error": None}
+        try:
+            suffix = PurePosixPath(resume.resume_url or "").suffix.lower()
+            if suffix not in ATTACH_CONTENT_TYPES:
+                raise StoredResumeError("UNSUPPORTED_FILE_TYPE", f"Only PDF and Word resumes are attached, not {suffix or 'this file'}.", 422)
+            data = self._download(resume)
+            if not data.startswith(_FILE_SIGNATURES[suffix]):
+                raise StoredResumeError("NOT_A_DOCUMENT", f"The file on the BONC site is not a {suffix[1:].upper()} document.", 422)
+            out["size_bytes"] = len(data)
+            if dry_run:
+                out["status"] = "would_attach"
+                return out
+            out["status"] = "attached" if self._store(resume, suffix, data) else "already"
+        except (StoredResumeError, FileTooLargeError) as exc:
+            out["error"] = {"code": exc.code, "message": str(exc)}
+        return out
+
+    def _store(self, resume: StoredResume, suffix: str, data: bytes) -> bool:
+        """Write the file; False when the job seeker already has one stored (nothing is changed then)."""
+        conn, dialect = self._writer.connect_for_write()
+
+        def q(sql: str) -> str:
+            return sql.replace("%s", "?") if dialect == "sqlite" else sql
+
+        uploaded = resume.uploaded_at
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                q("INSERT INTO CandidateResumes (UserId, Data, UploadedAt) SELECT %s, %s, %s "
+                  "WHERE NOT EXISTS (SELECT 1 FROM CandidateResumes WHERE UserId = %s)"),
+                # bytearray: pymssql sends bytes as text, which SQL Server won't put in varbinary
+                (resume.user_id, bytearray(data), uploaded, resume.user_id),
+            )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return False
+            cur.execute(
+                q("UPDATE CandidateProfiles SET ResumeFileName = %s, ResumeContentType = %s, ResumeSizeBytes = %s, "
+                  "ResumeUploadedAt = %s WHERE UserId = %s"),
+                ((resume.file_name or f"resume{suffix}")[:260], ATTACH_CONTENT_TYPES[suffix], len(data), uploaded, resume.user_id),
+            )
+            conn.commit()
+            return True
+        except Exception as exc:
+            conn.rollback()
+            text = str(exc)
+            if "229" in text or "permission was denied" in text.lower():
+                raise SqlGatewayError(
+                    "The database login may not store resume files. Run as sa: "
+                    "GRANT INSERT ON dbo.CandidateResumes TO <the autofill login>;",
+                    "DB_PERMISSION_DENIED",
+                    503,
+                ) from None
+            if "2627" in text or "UNIQUE constraint" in text or "PRIMARY KEY" in text:
+                return False  # stored by the profile page a moment ago
+            raise
+        finally:
+            conn.close()
 
 
 # --- Batches --------------------------------------------------------------------------------------
