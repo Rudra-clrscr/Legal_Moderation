@@ -203,6 +203,7 @@ def test_swagger_and_openapi_cover_all_endpoints(env):
         "/api/prod/profile/resume-jobs/{job_id}": {"get", "delete"},
         "/api/prod/profile/resume-jobs/{job_id}/events": {"get"},
         "/api/profile/stored-resumes/process": {"post"},
+        "/api/profile/stored-resumes/attach": {"post"},
         "/api/profile/stored-resumes/batches/{batch_id}": {"get", "delete"},
         "/api/profile/fields": {"get"},
         "/api/admin/profile-fields": {"get", "put"},

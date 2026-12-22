@@ -12,6 +12,11 @@
 #        the resumes attached to job applications (JobApplications.ResumeUrl, files on the BONC site)
 #        of job seekers who never uploaded one on the profile page, newest application first.
 #        Needs LEGAL_JOB_APPLICATION_FILES_URL in deploy/.env (production: https://api.boncnetwork.com)
+#        Each filled profile also gets that resume file stored on it, as the profile page stores an upload.
+#   sudo bash deploy/process-all-resumes.sh attach
+#        only store the job application resumes on the profiles already filled from them (no autofill,
+#        a second or so each); "attach --dry-run" only checks the files. Needs, once, as sa:
+#        GRANT INSERT ON dbo.CandidateResumes TO <the autofill login>;
 #
 # It processes the resumes one at a time (about 1.5 min each) in batches of 100, oldest upload first,
 # until none is left, skipping profiles users filled or edited themselves after uploading. Resumes
@@ -29,7 +34,7 @@ running_pid() { pgrep -f "python3 $RUNNER" | head -n1 || true; }
 show_status() {
   if [[ ! -f "$LOG" ]]; then echo "Not started yet. Start it with: sudo bash deploy/process-all-resumes.sh"; return; fi
   if [[ -n "$(running_pid)" ]]; then echo "Running (pid $(running_pid)). Latest:"; else echo "Not running. Last run:"; fi
-  grep -E "Batch .* (done|cancelled):|Finished|Nothing left" "$LOG" | tail -n 5 | sed 's/^/  /'
+  grep -E "Batch .* (done|cancelled):|Finished|Nothing left|Stored [0-9]+ resume files" "$LOG" | tail -n 5 | sed 's/^/  /'
   echo "  now: $(tail -n 1 "$LOG")"
   echo "Full log: $LOG   (follow it live: tail -f $LOG)"
 }
@@ -43,7 +48,7 @@ case "${1:-start}" in
     kill "$pid"
     echo "Stopping (pid $pid): the batch in progress is cancelled; profiles saved so far stay saved."
     echo "Start again later with: sudo bash deploy/process-all-resumes.sh" ;;
-  start|refill|applications)
+  start|refill|applications|attach)
     if [[ -n "$(running_pid)" ]]; then show_status; exit 0; fi
     args=("${@:2}")
     if [[ "${1:-start}" == refill ]]; then
@@ -51,6 +56,8 @@ case "${1:-start}" in
       args=(--refill-saved-after "$2" --refill-saved-before "$3")
     elif [[ "${1:-start}" == applications ]]; then
       args=(--source job_applications "${@:2}")
+    elif [[ "${1:-start}" == attach ]]; then
+      args=(--attach "${@:2}")
     fi
     nohup python3 "$RUNNER" "${args[@]}" >>"$LOG" 2>&1 &
     sleep 3
@@ -63,5 +70,5 @@ case "${1:-start}" in
     echo "  Stop:      sudo bash deploy/process-all-resumes.sh stop"
     tail -n 2 "$LOG" | sed 's/^/  /' ;;
   *)
-    echo "Usage: sudo bash deploy/process-all-resumes.sh [start|status|stop|refill FROM TO|applications]" >&2; exit 2 ;;
+    echo "Usage: sudo bash deploy/process-all-resumes.sh [start|status|stop|refill FROM TO|applications|attach]" >&2; exit 2 ;;
 esac

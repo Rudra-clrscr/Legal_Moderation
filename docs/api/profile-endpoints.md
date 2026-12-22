@@ -16,6 +16,7 @@ Every endpoint of the profile feature (resume autofill) on one page: who uses it
 | POST | `/api/profile/stored-resumes/process` | Backend team | Processes the resumes job seekers already uploaded and saves them to their profiles | **Open** |
 | GET | `/api/profile/stored-resumes/batches/{batch_id}` | Backend team | The batch's progress and results (poll) | **Open** |
 | DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Backend team | Cancels the batch | **Open** |
+| POST | `/api/profile/stored-resumes/attach` | Backend team | Stores job application resumes on the profiles filled from them ([details](bulk-resume-processing.md#post-attach-store-application-resumes-on-filled-profiles)) | **Open** |
 | POST | `/api/profile/extract-resume` | Testing / older clients | Same work as `resume-jobs`, but the answer waits for the result (JSON or SSE) | Admin |
 | GET | `/api/profile/fields` | Profile page | The form layout: tabs and fields in order | Admin |
 | GET | `/api/admin/profile-fields` | Admin | Every field, including the ones turned off | Admin |
@@ -342,6 +343,10 @@ Batches are kept in memory for 24 hours after they end. They are lost if the ser
 ### DELETE `/api/profile/stored-resumes/batches/{batch_id}` — Cancel the batch
 
 Stops the batch: the resume being processed is cancelled (nothing saved if it hadn't reached `saving`), and the rest are not started. Finished items keep their results. Answers `202`.
+
+### POST `/api/profile/stored-resumes/attach` — Store application resumes on filled profiles
+
+Stores each job seeker's newest job application resume as their profile resume (`CandidateResumes` and the profile's `Resume*` columns), for profiles filled after that application that have no stored resume. No AI runs. Paged: send `next_after_user_id` back as `after_user_id` until `done`. Details: [bulk-resume-processing.md](bulk-resume-processing.md#post-attach-store-application-resumes-on-filled-profiles).
 
 ### On production: run it on the server
 

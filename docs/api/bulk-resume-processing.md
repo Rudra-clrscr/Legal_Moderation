@@ -62,6 +62,7 @@ Run it before a run to estimate the time (`pending × 1.5` minutes) and afterwar
 | `… start --max 200` | Stop after about 200 resumes |
 | `… refill "2026-12-19 17:00" "2026-12-19 23:00"` | Fill **again** the profiles last saved in that window (UTC). See [Refill after an improvement](#refill-after-an-improvement) |
 | `… applications` | The resumes attached to **job applications**, for users who never uploaded one on the profile page. See [Resumes from job applications](#resumes-from-job-applications) |
+| `… attach` | Only **store** the job application resumes on the profiles already filled from them (no AI; `attach --dry-run` only checks the files). See [The resume file on the profile](#the-resume-file-on-the-profile) |
 
 How it works: it calls the bulk API below on `http://127.0.0.1:<APP_PORT>`, using the copy's `APP_PORT` from `deploy/.env` (8601 on production):
 1. Start a batch.
@@ -151,6 +152,34 @@ LEGAL_JOB_APPLICATION_FILES_URL=https://api.boncnetwork.com
 ```
 then `sudo bash deploy/update.sh`.
 
+### The resume file on the profile
+
+Filling a profile from an application resume doesn't put the **file** on the profile: the profile page
+keeps an uploaded file in `CandidateResumes` and describes it on the profile (`ResumeFileName`,
+`ResumeContentType`, `ResumeSizeBytes`, `ResumeUploadedAt`). The `applications` run also does that:
+before its first batch and after each one, it stores the resume on every profile filled so far, so the
+profile shows it like an upload (log line `Stored N resume files on filled profiles`). To do only that:
+
+```bash
+sudo bash deploy/process-all-resumes.sh attach             # about a second per profile
+sudo bash deploy/process-all-resumes.sh attach --dry-run   # only download and check the files
+```
+
+| Job seeker | What happens |
+|---|---|
+| Profile saved *after* their newest application (filled from it, or by them), no stored resume | **Stored**: that application's file, with its time as the upload time. Nothing else on the profile changes |
+| Profile still waiting for autofill (saved before applying), or no profile | Left alone: `applications` fills it first, then stores the file |
+| Already has a stored resume (uploaded on the profile page, even a moment ago) | Left alone: theirs is kept |
+| File gone from the site, or not a PDF / Word file | Not stored; listed at the end of the log (`file not stored`) |
+
+The upload time is the application's, older than the profile's save, so the normal run (`start`) does
+not take these profiles as new uploads. **Set up (once):** the AI login may add stored resumes:
+```sql
+GRANT INSERT ON dbo.CandidateResumes TO bonc_autofill;
+```
+Without it, `attach` stops with `DB_PERMISSION_DENIED`, and the `applications` run logs
+`Not storing resume files on profiles` once and goes on filling profiles.
+
 ## The API behind it
 
 The command is a convenience; the API can also be called directly (e.g. by the .NET backend on staging).
@@ -160,6 +189,7 @@ The command is a convenience; the API can also be called directly (e.g. by the .
 | POST | `/api/profile/stored-resumes/process` | Start a batch |
 | GET | `/api/profile/stored-resumes/batches/{batch_id}` | The batch's progress and each resume's result (poll) |
 | DELETE | `/api/profile/stored-resumes/batches/{batch_id}` | Cancel the batch |
+| POST | `/api/profile/stored-resumes/attach` | Store job application resumes on the profiles filled from them (below) |
 
 **Where it can be called:**
 
@@ -242,6 +272,29 @@ Batches are kept in the app's memory for 24 hours after they end, and **not acro
 
 The resume being processed is cancelled (nothing saved if it hadn't reached saving), and the rest aren't started. Finished items keep their results. Answers `202`.
 
+### POST `/attach`: store application resumes on filled profiles
+
+Synchronous: answers when the page is done (about a second per job seeker). Body fields, all optional:
+`limit` (default 25, max 100), `after_user_id` (send the last answer's `next_after_user_id` to go on),
+`user_ids` (only these), `dry_run` (download and check, store nothing).
+
+```json
+{
+  "checked": 25,
+  "counts": {"attached": 24, "would_attach": 0, "already": 0, "failed": 1},
+  "next_after_user_id": "0b3c…",
+  "done": false,
+  "items": [{"user_id": "…", "source": "job_applications", "file_name": "cv.pdf", "size_bytes": 182344,
+             "uploaded_at": "2026-09-01T10:00:00", "profile_saved_at": "2026-12-22T09:12:40",
+             "status": "attached", "error": null}]
+}
+```
+
+`items[].status`: `attached`, `would_attach` (dry run), `already` (a resume was stored meanwhile; kept) or
+`failed` with `error.code` `RESUME_NOT_FOUND`, `RESUME_DOWNLOAD_FAILED`, `NOT_A_DOCUMENT` (the site sent
+something other than a PDF / Word file), `UNSUPPORTED_FILE_TYPE` or `FILE_TOO_LARGE`. Call again until
+`done` is `true`.
+
 ### Calling it by hand (on the production server)
 
 One line each, so a terminal paste can't break them:
@@ -272,7 +325,8 @@ curl -s -X POST http://127.0.0.1:8601/api/profile/stored-resumes/process -H "Con
 | 422 | `TOO_MANY_TO_WAIT` | `wait: true` with more than 5 resumes: leave `wait` out and poll |
 | 422 | `REFILL_WINDOW_INCOMPLETE` | Only one of `refill_saved_after` / `refill_saved_before` sent: send both |
 | 503 | `DB_NOT_CONFIGURED` / `DB_UNREACHABLE` | No BONC database set up, or it can't be reached (also: the login may lack `SELECT` on `CandidateResumes`, or on `JobApplications` for `source: job_applications`) |
-| 503 | `FILES_URL_NOT_SET` | `source: job_applications` without `LEGAL_JOB_APPLICATION_FILES_URL` in `deploy/.env` |
+| 503 | `FILES_URL_NOT_SET` | `source: job_applications` (or `/attach`) without `LEGAL_JOB_APPLICATION_FILES_URL` in `deploy/.env` |
+| 503 | `DB_PERMISSION_DENIED` | `/attach`: the login may not add stored resumes. Run `GRANT INSERT ON dbo.CandidateResumes TO bonc_autofill;` as `sa` |
 
 **One resume failing** (`items[].error.code`; the rest of the batch carries on):
 
@@ -293,6 +347,7 @@ A failed resume stays pending. The one-command run leaves it out for the rest of
 |---|---|---|
 | The AI login may read stored resumes | `GRANT SELECT ON dbo.CandidateResumes TO bonc_autofill;` in `RN_BoncNetwork_Staging` | The same in `RN_BoncNetwork_Prod` |
 | Job application resumes (optional) | Grant and `LEGAL_JOB_APPLICATION_FILES_URL` with the staging site's address | See [Resumes from job applications](#resumes-from-job-applications) |
+| Store their files on the profiles (optional) | `GRANT INSERT ON dbo.CandidateResumes TO bonc_autofill;` | The same in `RN_BoncNetwork_Prod`. See [The resume file on the profile](#the-resume-file-on-the-profile) |
 | Turn it on (`deploy/.env`) | On by default | `LEGAL_STORED_RESUMES_ENABLED=true` |
 | Who may call it | Anyone (open) | `LEGAL_STORED_RESUMES_LOCAL_ONLY=true`: only calls made on the server |
 | Apply | `sudo bash deploy/update.sh` | `sudo bash deploy/update.sh` |
