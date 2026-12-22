@@ -48,7 +48,13 @@ from app.services.profile_extractor import (
     profile_output_schema,
 )
 from app.services.resume_jobs import ResumeJob, ResumeJobManager, SaveMode, Target
-from app.services.stored_resumes import MAX_BATCH_SIZE, BatchItem, ResumeBatchManager, StoredResumes
+from app.services.stored_resumes import (
+    MAX_BATCH_SIZE,
+    BatchItem,
+    JobApplicationResumes,
+    ResumeBatchManager,
+    StoredResumes,
+)
 from app.services.field_memory import (
     FieldMemory,
     FieldMemoryError,
@@ -1220,11 +1226,21 @@ _BATCH_ID_PARAM = ApiPath(..., pattern=r"^[0-9a-f]{32}$", description="The `batc
 _MAX_WAIT_RESUMES = 5
 
 
-def _stored_resumes(c: Container) -> StoredResumes:
-    source = StoredResumes(c.settings, _db_writer(c))
+ResumeSource = Literal["profile", "job_applications"]
+
+
+def _stored_resumes(c: Container, kind: ResumeSource = "profile") -> StoredResumes | JobApplicationResumes:
+    source = (JobApplicationResumes if kind == "job_applications" else StoredResumes)(c.settings, _db_writer(c))
     if not source.is_configured:
         raise SqlGatewayError(
             "Stored resumes are read from the BONC database; set LEGAL_PROFILE_DB_URL.", "DB_NOT_CONFIGURED", 503
+        )
+    if kind == "job_applications" and not c.settings.job_application_files_url:
+        raise SqlGatewayError(
+            "Job application resumes are downloaded from the BONC site; set LEGAL_JOB_APPLICATION_FILES_URL "
+            "(e.g. https://api.boncnetwork.com).",
+            "FILES_URL_NOT_SET",
+            503,
         )
     return source
 
@@ -1236,6 +1252,13 @@ def _resume_batches(c: Container) -> ResumeBatchManager:
 
 
 class StoredResumesRequest(BaseModel):
+    source: ResumeSource = Field(
+        default="profile",
+        description="Where the resumes come from. `profile`: uploaded on the profile page (`CandidateResumes`). "
+        "`job_applications`: attached when applying for a job (`JobApplications.ResumeUrl`, files under `/uploads/` "
+        "on the BONC site), for job seekers with no profile-page resume; each one's newest application counts, "
+        "newest first. Needs `LEGAL_JOB_APPLICATION_FILES_URL`.",
+    )
     user_ids: list[uuid.UUID] | None = Field(
         default=None,
         max_length=MAX_BATCH_SIZE,
@@ -1326,6 +1349,8 @@ _BATCH_EXAMPLE = {
         "`CandidateResumes`), runs resume autofill on each with **BONC Astra AI**, one at a time, oldest upload "
         "first, and saves each profile to that job seeker's BONC profile tables, the same save as the profile page's "
         "autofill. The live autofill on the profile page stays `POST /api/profile/resume-jobs`.\n\n"
+        "- **Source:** `source=profile` (default) takes the profile-page uploads; `source=job_applications` the "
+        "resumes attached to job applications by job seekers who never uploaded one on the profile page.\n"
         "- **All or some:** leave `user_ids` out for every stored resume, or list the job seekers to process "
         "(e.g. right after one uploads).\n"
         "- **Profiles already saved:** a profile saved after its resume was uploaded (already autofilled, or edited "
@@ -1344,13 +1369,14 @@ _BATCH_EXAMPLE = {
         202: {"description": "Accepted: the batch is running.", "content": {"application/json": {"example": _BATCH_EXAMPLE}}},
         404: _err("Unknown SQL schema (`SQL_SCHEMA_NOT_FOUND`)."),
         422: _err(f"Invalid request, or `wait=true` for more than {_MAX_WAIT_RESUMES} resumes (`TOO_MANY_TO_WAIT`)."),
-        503: _err("No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`)."),
+        503: _err("No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`), or "
+                 "`source=job_applications` without `LEGAL_JOB_APPLICATION_FILES_URL` (`FILES_URL_NOT_SET`)."),
     },
 )
 async def process_stored_resumes(
     body: StoredResumesRequest, request: Request, c: Container = Depends(get_container)
 ) -> JSONResponse:
-    source = _stored_resumes(c)
+    source = _stored_resumes(c, body.source)
     refill = body.refill_saved_after is not None or body.refill_saved_before is not None
     if refill and (body.refill_saved_after is None or body.refill_saved_before is None):
         raise SqlGatewayError(
@@ -1410,8 +1436,8 @@ async def process_stored_resumes(
     batches = _resume_batches(c)
     batch = batches.start(items, fetch=source.fetch, start_job=start_job, owner=owner, save_requested=body.save)
     logger.info(
-        "resume_batch %s started from %s: %d stored resumes, %d to process (save=%s overwrite=%s)",
-        batch.id, caller_ip or "?", len(items), to_run, body.save, overwrite,
+        "resume_batch %s started from %s: %d %s resumes, %d to process (save=%s overwrite=%s)",
+        batch.id, caller_ip or "?", len(items), body.source, to_run, body.save, overwrite,
     )
     if body.wait:
         await batches.wait(batch)
