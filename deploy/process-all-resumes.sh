@@ -20,7 +20,9 @@
 #
 # It processes the resumes one at a time (about 1.5 min each) in batches of 100, oldest upload first,
 # until none is left, skipping profiles users filled or edited themselves after uploading. Resumes
-# that fail are listed at the end of the log. Running it again later only does what is still left.
+# that fail are listed at the end of the log. If the BONC site, the database or the AI is down for a
+# while, it waits and tries those resumes again (5 min, then longer; it ends after 8 tries in a row).
+# Running it again later only does what is still left.
 # Don't run deploy/update.sh while it works: a restart ends the batch in progress (start it again after).
 set -euo pipefail
 
@@ -34,7 +36,7 @@ running_pid() { pgrep -f "python3 $RUNNER" | head -n1 || true; }
 show_status() {
   if [[ ! -f "$LOG" ]]; then echo "Not started yet. Start it with: sudo bash deploy/process-all-resumes.sh"; return; fi
   if [[ -n "$(running_pid)" ]]; then echo "Running (pid $(running_pid)). Latest:"; else echo "Not running. Last run:"; fi
-  grep -E "Batch .* (done|cancelled):|Finished|Nothing left|Stored [0-9]+ resume files" "$LOG" | tail -n 5 | sed 's/^/  /'
+  grep -E "Batch .* (done|cancelled):|failed by reason|Looks like an outage|Still unreachable|Finished|Stopped\.|Nothing left|Stored [0-9]+ resume files" "$LOG" | tail -n 5 | sed 's/^/  /'
   echo "  now: $(tail -n 1 "$LOG")"
   echo "Full log: $LOG   (follow it live: tail -f $LOG)"
 }

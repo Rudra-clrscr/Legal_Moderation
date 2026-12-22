@@ -334,12 +334,20 @@ curl -s -X POST http://127.0.0.1:8601/api/profile/stored-resumes/process -H "Con
 |---|---|
 | `USER_NOT_FOUND` | No BONC user with that id any more (deleted account): nothing written |
 | `RESUME_NOT_FOUND` | The stored file was removed while the batch ran; for job applications, the file is no longer on the BONC site (HTTP 404) |
-| `RESUME_DOWNLOAD_FAILED` | Job applications only: the BONC site couldn't be reached or answered with an error. A later run tries again |
+| `RESUME_DOWNLOAD_FAILED` | Job applications only: the BONC site couldn't be reached or answered with an error. Tried again (see below) |
 | `DOCUMENT_UNREADABLE` | The file is empty, damaged or not a resume the reader can open |
 | `FILE_TOO_LARGE` | Bigger than the upload limit (10 MB) |
 | `DB_WRITE_FAILED` | The database refused the save (the message says which column or rule) |
 
 A failed resume stays pending. The one-command run leaves it out for the rest of that run and lists it at the end of the log. A later run tries it once more.
+
+**Outages.** `RESUME_DOWNLOAD_FAILED`, `DB_UNREACHABLE`, `MODEL_UNAVAILABLE` and `SERVER_BUSY` mean
+something was unreachable, not that the resume is bad. After each batch the log shows
+`failed by reason: …`. When 10 or more resumes of a batch fail that way, more than it saved, the
+one-command run stops that batch, logs `Looks like an outage …`, waits (5 minutes, then 10, 15 … up
+to 30) and tries those resumes again. After 8 such tries in a row it ends; start it again later. A
+resume that fails that way 3 times is left out like any other. Calls to the app itself (e.g. while it
+restarts) are retried for about 10 minutes.
 
 ## Set up (once per server)
 
