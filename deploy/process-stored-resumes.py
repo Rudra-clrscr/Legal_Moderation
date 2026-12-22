@@ -145,7 +145,10 @@ def main() -> None:
         if args.max and totals["done"] + totals["failed"] >= args.max:
             say(f"Reached --max {args.max}.")
             break
-    say(f"Finished. Saved {totals['done']}, failed {totals['failed']}.")
+    if args.dry_run:
+        say(f"Finished (dry run: nothing saved). Read {totals['done']}, failed {totals['failed']}.")
+    else:
+        say(f"Finished. Saved {totals['done']}, failed {totals['failed']}.")
     for uid, why in failed.items():
         say(f"  failed  {uid}  {why}")
 
