@@ -17,12 +17,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import urllib.error
+import urllib.request
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
+from urllib.parse import quote, unquote
 
 from app.config import Settings
 from app.errors import FileTooLargeError, LegalBotError
@@ -33,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 RESUME_SUFFIXES = frozenset({".pdf", ".doc", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".bmp"})
 MAX_BATCH_SIZE = 500
+_DOWNLOAD_TIMEOUT_S = 60
 
 
 class StoredResumeError(LegalBotError):
@@ -56,6 +60,9 @@ class StoredResume:
     size_bytes: int | None
     uploaded_at: datetime | str | None
     profile_saved_at: datetime | str | None
+    source: str = "profile"
+    # job_applications only: the file's path on the BONC site (/uploads/...); not reported (it holds names).
+    resume_url: str | None = None
 
     @property
     def profile_saved_since_upload(self) -> bool:
@@ -71,6 +78,7 @@ class StoredResume:
 
         return {
             "user_id": self.user_id,
+            "source": self.source,
             "file_name": self.file_name,
             "size_bytes": self.size_bytes,
             "uploaded_at": iso(self.uploaded_at),
@@ -172,6 +180,123 @@ class StoredResumes:
         suffix = PurePosixPath(resume.file_name or "").suffix.lower()
         dest_dir.mkdir(parents=True, exist_ok=True)
         path = dest_dir / f"stored_{uuid.uuid4().hex}{suffix if suffix in RESUME_SUFFIXES else ''}"
+        path.write_bytes(data)
+        return path, resume.file_name
+
+
+_UPLOADS_PREFIX = "/uploads/"
+
+
+class JobApplicationResumes:
+    """Resumes job seekers attached when applying for a job (``JobApplications.ResumeUrl``), for those
+    who have no resume in ``CandidateResumes``: before the profile page stored uploads (8 Dec 2026),
+    this was the only place a resume was kept. The file itself is on the BONC site (``/uploads/...``)
+    and is downloaded from ``LEGAL_JOB_APPLICATION_FILES_URL``. Only each job seeker's newest
+    application counts. Read only; the autofill login needs SELECT on ``JobApplications``
+    (ApplicantUserId, ResumeUrl, CreatedOn, IsDeleted)."""
+
+    source = "job_applications"
+
+    def __init__(self, settings: Settings, writer: ProfileDbWriter) -> None:
+        self._settings = settings
+        self._writer = writer
+
+    @property
+    def is_configured(self) -> bool:
+        return self._writer.is_configured
+
+    def list(
+        self,
+        *,
+        user_ids: list[str] | None = None,
+        uploaded_after: datetime | None = None,
+        limit: int = 100,
+        pending_only: bool = False,
+        exclude_user_ids: set[str] | None = None,
+        saved_after: datetime | None = None,
+        saved_before: datetime | None = None,
+    ) -> list[StoredResume]:
+        """Each job seeker's newest application resume, newest first (recent applicants are the
+        likeliest to come back). Filters as ``StoredResumes.list``; ``uploaded_after`` is the
+        application time (``CreatedOn``)."""
+        conn, dialect = self._writer.connect_for_read()
+        try:
+            params: list[Any] = [_UPLOADS_PREFIX + "%"]
+            latest = (
+                "SELECT ApplicantUserId AS UserId, ResumeUrl, CreatedOn, ROW_NUMBER() OVER "
+                "(PARTITION BY ApplicantUserId ORDER BY CreatedOn DESC, ResumeUrl DESC) AS rn "
+                "FROM JobApplications WHERE ApplicantUserId IS NOT NULL AND ResumeUrl LIKE %s "
+                "AND COALESCE(IsDeleted, 0) = 0"
+            )
+            where = ["j.rn = 1", "NOT EXISTS (SELECT 1 FROM CandidateResumes r WHERE r.UserId = j.UserId)"]
+            if user_ids:
+                where.append(f"j.UserId IN ({', '.join(['%s'] * len(user_ids))})")
+                params += [u.lower() for u in user_ids]
+            if pending_only:
+                where.append("(p.UpdatedAt IS NULL OR p.UpdatedAt <= j.CreatedOn)")
+            if exclude_user_ids:
+                where.append(f"j.UserId NOT IN ({', '.join(['%s'] * len(exclude_user_ids))})")
+                params += sorted(u.lower() for u in exclude_user_ids)
+            for clause, moment in (("j.CreatedOn >= %s", uploaded_after), ("p.UpdatedAt >= %s", saved_after),
+                                   ("p.UpdatedAt < %s", saved_before)):
+                if moment is not None:
+                    where.append(clause)
+                    value = _naive_utc(moment)
+                    params.append(value.isoformat(sep=" ") if dialect == "sqlite" else value)
+            limit = max(1, min(int(limit), MAX_BATCH_SIZE))
+            sql = (
+                f"WITH j AS ({latest}) SELECT {'' if dialect == 'sqlite' else f'TOP ({limit}) '}"
+                "j.UserId, j.ResumeUrl, j.CreatedOn, p.UpdatedAt "
+                "FROM j LEFT JOIN CandidateProfiles p ON p.UserId = j.UserId "
+                f"WHERE {' AND '.join(where)} ORDER BY j.CreatedOn DESC, j.UserId"
+            )
+            if dialect == "sqlite":
+                sql = sql.replace("%s", "?") + f" LIMIT {limit}"
+            cur = conn.cursor()
+            cur.execute(sql, tuple(params))
+            rows = cur.fetchall()
+        finally:
+            conn.close()
+        return [
+            StoredResume(
+                user_id=str(row[0]).lower(),
+                file_name=unquote(PurePosixPath(str(row[1])).name) or None,
+                size_bytes=None,
+                uploaded_at=row[2],
+                profile_saved_at=row[3],
+                source=self.source,
+                resume_url=str(row[1]),
+            )
+            for row in rows
+        ]
+
+    def fetch(self, resume: StoredResume, dest_dir: Path) -> tuple[Path, str | None]:
+        """Download the application's resume from the BONC site to a new file in ``dest_dir``."""
+        base = (self._settings.job_application_files_url or "").rstrip("/")
+        path_part = resume.resume_url or ""
+        # Only files under /uploads/ on the configured site: never another host or folder.
+        if not base or not path_part.startswith(_UPLOADS_PREFIX) or ".." in path_part or "\\" in path_part:
+            raise StoredResumeError("RESUME_NOT_FOUND", "This application has no resume file under /uploads/.", 404)
+        url = base + quote(unquote(path_part), safe="/")
+        max_bytes = self._settings.max_resume_upload_bytes
+        req = urllib.request.Request(url, headers={"User-Agent": "bonc-astra-ai/bulk-resumes"})
+        try:
+            with urllib.request.urlopen(req, timeout=_DOWNLOAD_TIMEOUT_S) as res:
+                data = res.read(max_bytes + 1)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404, 410):
+                raise StoredResumeError("RESUME_NOT_FOUND", "The resume file is no longer on the BONC site.", 404) from None
+            raise StoredResumeError("RESUME_DOWNLOAD_FAILED", f"The BONC site answered HTTP {exc.code} for the resume file.", 502) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = getattr(exc, "reason", exc)
+            raise StoredResumeError("RESUME_DOWNLOAD_FAILED", f"The resume file could not be downloaded ({reason}).", 502) from None
+        if len(data) > max_bytes:
+            raise FileTooLargeError(f"Resumes must be {self._settings.max_resume_upload_mb} MB or smaller.")
+        if not data:
+            raise StoredResumeError("RESUME_NOT_FOUND", "The resume file on the BONC site is empty.", 404)
+        suffix = PurePosixPath(path_part).suffix.lower()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        path = dest_dir / f"applied_{uuid.uuid4().hex}{suffix if suffix in RESUME_SUFFIXES else ''}"
         path.write_bytes(data)
         return path, resume.file_name
 

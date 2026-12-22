@@ -61,6 +61,7 @@ Run it before a run to estimate the time (`pending × 1.5` minutes) and afterwar
 | `… start --batch 50` | Batches of 50 instead of 100 (at most 500) |
 | `… start --max 200` | Stop after about 200 resumes |
 | `… refill "2026-12-19 17:00" "2026-12-19 23:00"` | Fill **again** the profiles last saved in that window (UTC). See [Refill after an improvement](#refill-after-an-improvement) |
+| `… applications` | The resumes attached to **job applications**, for users who never uploaded one on the profile page. See [Resumes from job applications](#resumes-from-job-applications) |
 
 How it works: it calls the bulk API below on `http://127.0.0.1:<APP_PORT>`, using the copy's `APP_PORT` from `deploy/.env` (8601 on production):
 1. Start a batch.
@@ -101,6 +102,55 @@ refilled.
 
 **Don't deploy while it runs.** `deploy/update.sh` restarts the app, which ends the batch in progress. That resume is simply not saved. Start the command again after the deploy; it carries on with what's left.
 
+## Resumes from job applications
+
+The profile page only stores resumes since 8 Dec 2026 (`CandidateResumes`). Before that, and still
+today, a job seeker who applies for a job attaches a resume to the application: its link is in
+`JobApplications.ResumeUrl` (`/uploads/...`), and the file is on the BONC site
+(`https://api.boncnetwork.com/uploads/...`). In December 2026 that was about 3,850 job seekers, 3,400 of
+them with no profile yet.
+
+```bash
+cd /opt/bonc-legal-prod
+sudo bash deploy/process-all-resumes.sh applications   # then status / stop as usual
+```
+
+| Application resume | What happens |
+|---|---|
+| The job seeker's **newest** application with an `/uploads/` file | **Processed**: downloaded, read, profile filled and saved (created if there is none) |
+| Older applications of the same job seeker | Not taken: only the newest resume counts |
+| Job seeker who has a profile-page resume (`CandidateResumes`) | Left out: the normal run (`start`) covers them, with the newer resume |
+| Profile saved *after* the newest application (filled or edited by the user) | **Left alone**, as in the normal run |
+| Deleted application (`IsDeleted = 1`), or a link not under `/uploads/` | Left out |
+
+Newest application first: recent applicants are the likeliest to come back to the site. At about
+1.5 minutes per resume, 3,400 resumes take **about 3½–4 days**; `stop` pauses it and the next
+`applications` carries on with what is left. The same rules as the normal run apply: don't deploy
+while it runs, and resumes that fail are listed at the end of the log.
+
+How many are left:
+```sql
+WITH j AS (SELECT ApplicantUserId, CreatedOn,
+                  ROW_NUMBER() OVER (PARTITION BY ApplicantUserId ORDER BY CreatedOn DESC) AS rn
+           FROM dbo.JobApplications
+           WHERE ResumeUrl LIKE '/uploads/%' AND ISNULL(IsDeleted, 0) = 0 AND ApplicantUserId IS NOT NULL)
+SELECT COUNT(*) AS pending
+FROM j LEFT JOIN dbo.CandidateProfiles p ON p.UserId = j.ApplicantUserId
+WHERE j.rn = 1
+  AND NOT EXISTS (SELECT 1 FROM dbo.CandidateResumes r WHERE r.UserId = j.ApplicantUserId)
+  AND (p.UpdatedAt IS NULL OR p.UpdatedAt <= j.CreatedOn);
+```
+
+**Set up (once):** the AI login may read four columns of the applications (names, emails, phones and
+cover letters stay hidden), and the app needs the site address, in `deploy/.env`:
+```sql
+GRANT SELECT ON dbo.JobApplications (ApplicantUserId, ResumeUrl, CreatedOn, IsDeleted) TO bonc_autofill;
+```
+```bash
+LEGAL_JOB_APPLICATION_FILES_URL=https://api.boncnetwork.com
+```
+then `sudo bash deploy/update.sh`.
+
 ## The API behind it
 
 The command is a convenience; the API can also be called directly (e.g. by the .NET backend on staging).
@@ -126,6 +176,7 @@ JSON body; every field is optional. `{}` processes the next 100 pending resumes.
 
 | Field | Default | What it is |
 |---|---|---|
+| `source` | `profile` | `profile`: resumes uploaded on the profile page (`CandidateResumes`). `job_applications`: resumes attached to job applications, see [Resumes from job applications](#resumes-from-job-applications) |
 | `limit` | `100` | At most this many resumes (max 500). Counts **pending** resumes only: profiles already saved aren't taken |
 | `save` | `true` | `false` = only read the resumes and return the profiles, save nothing (a dry run; then the oldest resumes are taken, saved or not) |
 | `user_ids` | all | Only these users (`UserRowId` list). Their profiles saved since upload are listed as `skipped` |
@@ -220,14 +271,16 @@ curl -s -X POST http://127.0.0.1:8601/api/profile/stored-resumes/process -H "Con
 | 404 | `SQL_SCHEMA_NOT_FOUND` | Unknown `schema_id` |
 | 422 | `TOO_MANY_TO_WAIT` | `wait: true` with more than 5 resumes: leave `wait` out and poll |
 | 422 | `REFILL_WINDOW_INCOMPLETE` | Only one of `refill_saved_after` / `refill_saved_before` sent: send both |
-| 503 | `DB_NOT_CONFIGURED` / `DB_UNREACHABLE` | No BONC database set up, or it can't be reached (also: the login may lack `SELECT` on `CandidateResumes`) |
+| 503 | `DB_NOT_CONFIGURED` / `DB_UNREACHABLE` | No BONC database set up, or it can't be reached (also: the login may lack `SELECT` on `CandidateResumes`, or on `JobApplications` for `source: job_applications`) |
+| 503 | `FILES_URL_NOT_SET` | `source: job_applications` without `LEGAL_JOB_APPLICATION_FILES_URL` in `deploy/.env` |
 
 **One resume failing** (`items[].error.code`; the rest of the batch carries on):
 
 | `error.code` | Why |
 |---|---|
 | `USER_NOT_FOUND` | No BONC user with that id any more (deleted account): nothing written |
-| `RESUME_NOT_FOUND` | The stored file was removed while the batch ran |
+| `RESUME_NOT_FOUND` | The stored file was removed while the batch ran; for job applications, the file is no longer on the BONC site (HTTP 404) |
+| `RESUME_DOWNLOAD_FAILED` | Job applications only: the BONC site couldn't be reached or answered with an error. A later run tries again |
 | `DOCUMENT_UNREADABLE` | The file is empty, damaged or not a resume the reader can open |
 | `FILE_TOO_LARGE` | Bigger than the upload limit (10 MB) |
 | `DB_WRITE_FAILED` | The database refused the save (the message says which column or rule) |
@@ -239,6 +292,7 @@ A failed resume stays pending. The one-command run leaves it out for the rest of
 | Step | Staging copy | Production copy |
 |---|---|---|
 | The AI login may read stored resumes | `GRANT SELECT ON dbo.CandidateResumes TO bonc_autofill;` in `RN_BoncNetwork_Staging` | The same in `RN_BoncNetwork_Prod` |
+| Job application resumes (optional) | Grant and `LEGAL_JOB_APPLICATION_FILES_URL` with the staging site's address | See [Resumes from job applications](#resumes-from-job-applications) |
 | Turn it on (`deploy/.env`) | On by default | `LEGAL_STORED_RESUMES_ENABLED=true` |
 | Who may call it | Anyone (open) | `LEGAL_STORED_RESUMES_LOCAL_ONLY=true`: only calls made on the server |
 | Apply | `sudo bash deploy/update.sh` | `sudo bash deploy/update.sh` |

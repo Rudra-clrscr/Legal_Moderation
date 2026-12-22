@@ -121,6 +121,10 @@ class Settings(BaseSettings):
     # use the bulk endpoints; calls through the public address get 403 STORED_RESUMES_LOCAL_ONLY.
     # For production while they need no sign-in: one bulk call can overwrite many real profiles.
     stored_resumes_local_only: bool = False
+    # Where the resumes attached to job applications (JobApplications.ResumeUrl = /uploads/...) are
+    # downloaded from, e.g. https://api.boncnetwork.com for production. Unset = the bulk endpoints'
+    # source "job_applications" is off (503 FILES_URL_NOT_SET).
+    job_application_files_url: str | None = None
 
     # --- Web pages ------------------------------------------------------------
     # The demo / profile pages in app/static. The server deploy turns them off: it serves only the

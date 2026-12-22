@@ -2619,7 +2619,7 @@
           "Backend: process stored resumes"
         ],
         "summary": "Process the resumes job seekers uploaded on their BONC profile page and save them to the database",
-        "description": "For the backend team. Takes the resumes job seekers uploaded on the BONC profile page (stored in `CandidateResumes`), runs resume autofill on each with **BONC Astra AI**, one at a time, oldest upload first, and saves each profile to that job seeker's BONC profile tables, the same save as the profile page's autofill. The live autofill on the profile page stays `POST /api/profile/resume-jobs`.\n\n- **All or some:** leave `user_ids` out for every stored resume, or list the job seekers to process (e.g. right after one uploads).\n- **Profiles already saved:** a profile saved after its resume was uploaded (already autofilled, or edited by the job seeker) is `skipped`, because a save replaces its education and experience rows. `overwrite=true` processes it anyway.\n- **Answer:** at once (`202`) with a `batch_id`; poll `GET /api/profile/stored-resumes/batches/{batch_id}` until `status` is `done`. With `wait=true` (up to 5 resumes) the answer (`200`) comes when all are done.\n\nEach item has its `profile`, the save outcome `sql`, and `error` / `warnings`. Each resume is also an ordinary resume job (`resume_job_id`) that can be followed live. Uploads made on the profile page keep their turn between the batch's resumes. Batches are kept in memory for 24 hours after they end.",
+        "description": "For the backend team. Takes the resumes job seekers uploaded on the BONC profile page (stored in `CandidateResumes`), runs resume autofill on each with **BONC Astra AI**, one at a time, oldest upload first, and saves each profile to that job seeker's BONC profile tables, the same save as the profile page's autofill. The live autofill on the profile page stays `POST /api/profile/resume-jobs`.\n\n- **Source:** `source=profile` (default) takes the profile-page uploads; `source=job_applications` the resumes attached to job applications by job seekers who never uploaded one on the profile page.\n- **All or some:** leave `user_ids` out for every stored resume, or list the job seekers to process (e.g. right after one uploads).\n- **Profiles already saved:** a profile saved after its resume was uploaded (already autofilled, or edited by the job seeker) is `skipped`, because a save replaces its education and experience rows. `overwrite=true` processes it anyway.\n- **Answer:** at once (`202`) with a `batch_id`; poll `GET /api/profile/stored-resumes/batches/{batch_id}` until `status` is `done`. With `wait=true` (up to 5 resumes) the answer (`200`) comes when all are done.\n\nEach item has its `profile`, the save outcome `sql`, and `error` / `warnings`. Each resume is also an ordinary resume job (`resume_job_id`) that can be followed live. Uploads made on the profile page keep their turn between the batch's resumes. Batches are kept in memory for 24 hours after they end.",
         "operationId": "process_stored_resumes_api_profile_stored_resumes_process_post",
         "requestBody": {
           "content": {
@@ -2750,7 +2750,7 @@
             }
           },
           "503": {
-            "description": "No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`).",
+            "description": "No BONC database configured (`DB_NOT_CONFIGURED`) or it can't be reached (`DB_UNREACHABLE`), or `source=job_applications` without `LEGAL_JOB_APPLICATION_FILES_URL` (`FILES_URL_NOT_SET`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -6610,6 +6610,16 @@
       },
       "StoredResumesRequest": {
         "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "profile",
+              "job_applications"
+            ],
+            "title": "Source",
+            "description": "Where the resumes come from. `profile`: uploaded on the profile page (`CandidateResumes`). `job_applications`: attached when applying for a job (`JobApplications.ResumeUrl`, files under `/uploads/` on the BONC site), for job seekers with no profile-page resume; each one's newest application counts, newest first. Needs `LEGAL_JOB_APPLICATION_FILES_URL`.",
+            "default": "profile"
+          },
           "user_ids": {
             "anyOf": [
               {

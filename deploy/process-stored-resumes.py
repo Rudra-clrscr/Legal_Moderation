@@ -20,6 +20,10 @@ Options:
                     fill again the profiles last saved in this window (UTC, as CandidateProfiles.UpdatedAt
                     stores it, e.g. "2026-12-19 17:00"): an earlier run's profiles get the current
                     extraction; profiles edited by their users later are outside the window and left alone
+    --source job_applications
+                    take the resumes attached to job applications (JobApplications.ResumeUrl, files on
+                    the BONC site) of job seekers who never uploaded one on the profile page, newest
+                    application first; needs LEGAL_JOB_APPLICATION_FILES_URL in deploy/.env
 
 Stop it:  sudo pkill -f process-stored-resumes.py   (the batch running at that moment is cancelled;
 profiles already saved stay saved, and the next run carries on where this one stopped).
@@ -77,6 +81,7 @@ def main() -> None:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--refill-saved-after")
     ap.add_argument("--refill-saved-before")
+    ap.add_argument("--source", choices=("profile", "job_applications"), default="profile")
     args = ap.parse_args()
     size = max(1, min(args.batch, 500))
 
@@ -104,17 +109,18 @@ def main() -> None:
             "refill_saved_after": args.refill_saved_after.replace(" ", "T"),
             "refill_saved_before": args.refill_saved_before.replace(" ", "T"),
         }
-    say(f"Processing stored resumes via {API}, {size} per batch" + (" (dry run: nothing is saved)" if args.dry_run else "")
+    what = "job application resumes" if args.source == "job_applications" else "stored resumes"
+    say(f"Processing {what} via {API}, {size} per batch" + (" (dry run: nothing is saved)" if args.dry_run else "")
         + (f"; refilling profiles saved {args.refill_saved_after} to {args.refill_saved_before} UTC" if refill else ""))
     while True:
-        body: dict = {"limit": size, "save": not args.dry_run, **refill}
+        body: dict = {"source": args.source, "limit": size, "save": not args.dry_run, **refill}
         if failed:
             body["exclude_user_ids"] = list(failed)[:1500]
         batch = call("POST", "/process", body)
         queued = batch["counts"].get("queued", 0)
         if not queued:
             say("Nothing left to do: every profile in the window is refilled, or failed before." if refill else
-                "Nothing left to do: every stored resume is filled, edited by its user, or failed before.")
+                f"Nothing left to do: every {what[:-1]} is filled, edited by its user, or failed before.")
             break
         current["id"] = batch["batch_id"]
         say(f"Batch {batch['batch_id']}: {queued} resumes to do")

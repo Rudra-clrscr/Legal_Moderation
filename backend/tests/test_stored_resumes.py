@@ -235,3 +235,124 @@ def test_refill_redoes_only_profiles_saved_in_the_window_and_moves_through_it(tm
         half = client.post(URL, json={"limit": 1, "refill_saved_after": "2026-12-19T17:00:00"})
         assert half.status_code == 422 and half.json()["error"]["code"] == "REFILL_WINDOW_INCOMPLETE"
     assert set(_first_names(db_file)) == {NEW, NO_PROFILE}
+
+
+# --- source=job_applications: resumes attached to job applications, downloaded from the BONC site --
+APPLIED = "bbbbbbbb-0000-0000-0000-000000000001"  # applied twice, no profile-page resume, no profile
+APPLIED_EDITED = "bbbbbbbb-0000-0000-0000-000000000002"  # profile saved after applying
+APPLIED_GONE = "bbbbbbbb-0000-0000-0000-000000000003"  # file no longer on the site
+
+
+class _Site:
+    """A stand-in for the BONC site serving /uploads/ files."""
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        hits: list[str] = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                hits.append(self.path)
+                body = files.get(self.path)
+                self.send_response(200 if body else 404)
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        self.hits = hits
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+
+
+def _applications_setup(tmp_path):
+    container, db_file = _setup(tmp_path)
+    conn = sqlite3.connect(db_file)
+    conn.execute("CREATE TABLE JobApplications (ApplicantUserId TEXT, ResumeUrl TEXT, CreatedOn TEXT, IsDeleted INTEGER)")
+    conn.executemany(
+        "INSERT INTO JobApplications VALUES (?, ?, ?, ?)",
+        [
+            (APPLIED, "/uploads/resumes/old%20cv.pdf", "2026-08-01 10:00:00", 0),  # older one: not taken
+            (APPLIED, "/uploads/resumes/Aarav%20Resume.pdf", "2026-09-01 10:00:00", 0),
+            (APPLIED, "/uploads/resumes/deleted.pdf", "2026-10-01 10:00:00", 1),  # deleted application
+            (APPLIED, "/api/candidate-profile/x/resume", "2026-12-10 10:00:00", 0),  # not an /uploads/ file
+            (APPLIED_EDITED, "/uploads/resumes/edited.pdf", "2026-08-15 10:00:00", None),
+            (APPLIED_GONE, "/uploads/resumes/gone.pdf", "2026-07-15 10:00:00", 0),
+            (NEW, "/uploads/resumes/new.pdf", "2026-09-20 10:00:00", 0),  # has a profile-page resume: left out
+        ],
+    )
+    conn.execute("INSERT INTO CandidateProfiles (UserId, UpdatedAt) VALUES (?, '2026-12-12 09:00:00')", (APPLIED_EDITED,))
+    conn.commit()
+    conn.close()
+    site = _Site({"/uploads/resumes/Aarav%20Resume.pdf": PDF, "/uploads/resumes/edited.pdf": PDF, "/uploads/resumes/old%20cv.pdf": PDF})
+    container.settings.job_application_files_url = site.url + "/"
+    return container, db_file, site
+
+
+def test_job_application_resumes_are_downloaded_and_saved(tmp_path):
+    container, db_file, site = _applications_setup(tmp_path)
+    body = {"source": "job_applications", "wait": True, "layout": "canonical"}
+    try:
+        with TestClient(create_app(container=container)) as client:
+            done = client.post(URL, json=body).json()
+            # Newest application first; APPLIED_EDITED's profile is newer than its application, NEW has
+            # a profile-page resume (source=profile covers it).
+            assert [i["user_id"] for i in done["items"]] == [APPLIED, APPLIED_GONE]
+            items = {i["user_id"]: i for i in done["items"]}
+            ok = items[APPLIED]
+            assert ok["item_status"] == "done" and ok["sql"]["saved"] is True and ok["source"] == "job_applications"
+            assert ok["file_name"] == "Aarav Resume.pdf" and ok["uploaded_at"] == "2026-09-01 10:00:00"
+            assert "resume_url" not in ok
+            assert ok["profile"]["basic_details"]["first_name"] == "Aarav"
+            gone = items[APPLIED_GONE]
+            assert gone["item_status"] == "failed" and gone["error"]["code"] == "RESUME_NOT_FOUND"
+            assert site.hits == ["/uploads/resumes/Aarav%20Resume.pdf", "/uploads/resumes/gone.pdf"]
+
+            # Saved now, so the next run leaves APPLIED alone (only the failed one comes back).
+            again = client.post(URL, json={**body, "exclude_user_ids": [APPLIED_GONE]}).json()
+            assert again["total"] == 0
+            # Asked for by id, the edited one is reported as skipped; overwrite takes it.
+            edited = client.post(URL, json={**body, "user_ids": [APPLIED_EDITED]}).json()["items"][0]
+            assert edited["item_status"] == "skipped"
+            redo = client.post(URL, json={**body, "user_ids": [APPLIED_EDITED], "overwrite": True}).json()["items"][0]
+            assert redo["item_status"] == "done" and redo["sql"]["saved"] is True
+    finally:
+        site.close()
+    assert set(_first_names(db_file)) == {APPLIED, APPLIED_EDITED}
+    assert list(container.settings.tmp_dir.iterdir()) == []
+
+
+def test_job_application_source_needs_the_files_url(tmp_path):
+    container, _db, site = _applications_setup(tmp_path)
+    site.close()
+    container.settings.job_application_files_url = None
+    with TestClient(create_app(container=container)) as client:
+        res = client.post(URL, json={"source": "job_applications"})
+    assert res.status_code == 503 and res.json()["error"]["code"] == "FILES_URL_NOT_SET"
+
+
+def test_job_application_files_only_come_from_uploads_on_the_configured_site(tmp_path):
+    from app.services.stored_resumes import JobApplicationResumes, StoredResume, StoredResumeError
+
+    container, _db, site = _applications_setup(tmp_path)
+    source = JobApplicationResumes(container.settings, None)  # fetch needs no database
+    try:
+        for bad in ("/uploads/../secrets.env", "https://evil.example/uploads/x.pdf", "/api/candidate-profile/x/resume", None):
+            resume = StoredResume(APPLIED, "x.pdf", None, None, None, source="job_applications", resume_url=bad)
+            try:
+                source.fetch(resume, tmp_path / "dl")
+            except StoredResumeError as exc:
+                assert exc.code == "RESUME_NOT_FOUND"
+            else:
+                raise AssertionError(f"fetched {bad!r}")
+        assert site.hits == []
+    finally:
+        site.close()
