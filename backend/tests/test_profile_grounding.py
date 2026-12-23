@@ -66,6 +66,31 @@ def test_name_left_alone_without_matching_evidence():
     assert (p.basic_details.first_name, p.basic_details.middle_name, p.basic_details.last_name) == ("Priya", None, "Nair")
 
 
+def test_a_first_name_the_model_misspelt_is_taken_from_the_heading():
+    """"Meeraz" for "MEERAJ" kept grounding from finding the heading, so its doubled last name
+    ("Meeraz Valde Valde") was saved as the middle name."""
+    text = "MEERAJ VALDE\nPune, Maharashtra | meeraj.v@example.com\nEDUCATION\nB.Com, Lakeview College"
+    p = ground_profile(_profile(basic_details={"first_name": "Meeraz", "middle_name": "Valde", "last_name": "Valde"}), text)
+    b = p.basic_details
+    assert (b.first_name, b.middle_name, b.last_name) == ("Meeraj", None, "Valde")
+    # Not close enough, or a different last name: not the same person's heading, left alone.
+    p = ground_profile(_profile(basic_details={"first_name": "Mohit", "last_name": "Valde"}), text)
+    assert p.basic_details.first_name == "Mohit"
+    p = ground_profile(_profile(basic_details={"first_name": "Meeraz", "last_name": "Kale"}), text)
+    assert p.basic_details.first_name == "Meeraz"
+
+
+def test_a_middle_name_equal_to_the_last_name_is_dropped_unless_the_resume_repeats_it():
+    two_cols = "Data Analyst | Tanvi Rao | tanvi.rao@example.com\nSKILLS\nSQL, Excel"  # no heading line
+    p = ground_profile(_profile(basic_details={"first_name": "Tanvi", "middle_name": "Rao", "last_name": "Rao"}), two_cols)
+    assert (p.basic_details.middle_name, p.basic_details.last_name) == (None, "Rao")
+    # Initials written twice on the resume are the person's name.
+    p = ground_profile(_profile(basic_details={"first_name": "Anvi", "middle_name": "K", "last_name": "K"}), "ANVI K K\nNurse")
+    assert (p.basic_details.first_name, p.basic_details.middle_name, p.basic_details.last_name) == ("Anvi", "K", "K")
+    p = ground_profile(_profile(basic_details={"first_name": "Anvi", "middle_name": "K.", "last_name": "K."}), "Name: Anvi K. K.\nNurse")
+    assert p.basic_details.middle_name == "K."
+
+
 def test_placeholder_link_repaired_and_missing_profiles_added():
     text = ROHAN_TEXT + "Portfolio: dribbble.com/rohan-designs\nlinkedin.com\n"
     p = ground_profile(
