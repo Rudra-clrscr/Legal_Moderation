@@ -452,6 +452,66 @@ def test_unreachable_database_gives_a_clear_error(tmp_path, monkeypatch):
         raise AssertionError("expected DB_UNREACHABLE")
 
 
+def test_a_connection_lost_midway_is_unreachable_not_an_internal_error(tmp_path, monkeypatch):
+    """The database stops answering after the connection opened (a query times out): the bulk runner
+    must see DB_UNREACHABLE, which it tries again, not INTERNAL_ERROR or DB_WRITE_FAILED."""
+    from app.services.sql_gateway import SqlGatewayError
+
+    class _Lost(Exception):  # what pymssql raises for it
+        pass
+
+    lost = _Lost(20047, b"DB-Lib error message 20003, severity 6:\nTDS server connection timed out\n"
+                        b"DB-Lib error message 20047, severity 9:\nDBPROCESS is dead or not enabled\n")
+    uid = "11111111-2222-3333-4444-555555555555"
+
+    def fail_on(prefix, conn):
+        real = _FakeCursor.execute
+
+        def execute(self, sql, params=()):
+            if sql.startswith(prefix):
+                raise lost
+            return real(self, sql, params)
+
+        monkeypatch.setattr(_FakeCursor, "execute", execute)
+
+        def dead_rollback():
+            raise _Lost(20047, b"DBPROCESS is dead or not enabled")
+
+        conn.rollback = dead_rollback  # a dead connection can't roll back either
+
+    for prefix, call in (("SELECT TOP 1", "preflight"), ("UPDATE", "write")):
+        writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=True)
+        fail_on(prefix, conn)
+        try:
+            if call == "preflight":
+                writer.preflight(spec, user_id=uid)
+            else:
+                writer.write(_full_canonical_profile(), {}, spec, user_id=uid)
+        except SqlGatewayError as exc:
+            assert (exc.code, exc.status_code) == ("DB_UNREACHABLE", 503), call
+        else:
+            raise AssertionError(f"expected DB_UNREACHABLE from {call}")
+        assert not conn.committed
+        monkeypatch.undo()
+
+    # Any other database error stays what it was.
+    writer, spec, conn = _mssql_writer(tmp_path, monkeypatch, user_exists=True)
+    real = _FakeCursor.execute
+
+    def bad_column(self, sql, params=()):
+        if sql.startswith("UPDATE"):
+            raise _Lost(207, b"Invalid column name 'Nope'.")
+        return real(self, sql, params)
+
+    monkeypatch.setattr(_FakeCursor, "execute", bad_column)
+    try:
+        writer.write(_full_canonical_profile(), {}, spec, user_id=uid)
+    except SqlGatewayError as exc:
+        assert exc.code == "DB_WRITE_FAILED" and conn.rolled_back
+    else:
+        raise AssertionError("expected DB_WRITE_FAILED")
+
+
 def test_sandbox_errors_are_reported_not_hidden(tmp_path):
     from app.services.sql_gateway import SqlGatewayError, SqliteSandboxRunner, build_bonc_mssql_preset
 
