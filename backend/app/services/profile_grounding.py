@@ -66,9 +66,9 @@ def _display_case(word: str) -> str:
     return word.capitalize() if word.isupper() and len(word) > 1 else word
 
 
-def _find_name_line(text: str, first_name: str) -> list[str] | None:
-    """Words of the first short heading-like line that starts with ``first_name``."""
-    target = first_name.strip().lower()
+def _name_lines(text: str) -> list[list[str]]:
+    """Words of the short heading-like lines (2-4 name words) among the resume's first lines."""
+    out: list[list[str]] = []
     seen = 0
     for raw in text.splitlines():
         line = raw.strip().strip("#*").strip()
@@ -78,12 +78,32 @@ def _find_name_line(text: str, first_name: str) -> list[str] | None:
         if seen > _NAME_SCAN_LINES:
             break
         words = line.split()
-        if not 2 <= len(words) <= 4 or len(line) > 40:
-            continue
-        if not all(_NAME_WORD_RE.match(w) for w in words):
-            continue
+        if 2 <= len(words) <= 4 and len(line) <= 40 and all(_NAME_WORD_RE.match(w) for w in words):
+            out.append(words)
+    return out
+
+
+def _close_spelling(a: str, b: str) -> bool:
+    """A letter or so apart ("Meeraz" for "Meeraj"): same first letter, similar length and letters."""
+    return (len(a) >= 4 and len(b) >= 4 and a[0] == b[0] and abs(len(a) - len(b)) <= 2
+            and SequenceMatcher(None, a, b).ratio() >= 0.8)
+
+
+def _find_name_line(text: str, first_name: str, last_name: str | None = None) -> list[str] | None:
+    """Words of the first short heading-like line that starts with ``first_name``. Else, with
+    ``last_name``, the line ending in it whose first word is a close spelling of ``first_name``:
+    the model sometimes changes a letter of the name ("Meeraz Valde" for "MEERAJ VALDE")."""
+    target = first_name.strip().lower()
+    lines = _name_lines(text)
+    for words in lines:
         if words[0].rstrip(".").lower() == target:
             return words
+    last = (last_name or "").split()
+    if last:
+        for words in lines:
+            if (words[-1].rstrip(".").lower() == last[-1].lower()
+                    and _close_spelling(words[0].rstrip(".").lower(), target)):
+                return words
     return None
 
 
@@ -91,7 +111,7 @@ def _ground_name(profile: BONCProfileExtraction, text: str) -> None:
     b = profile.basic_details
     if not b.first_name or " " in b.first_name.strip():
         return
-    words = _find_name_line(text, b.first_name)
+    words = _find_name_line(text, b.first_name, b.last_name)
     if not words:
         return
     lowered = [w.lower().rstrip(".") for w in words]
@@ -2684,6 +2704,18 @@ def _fix_repeated_name(profile: BONCProfileExtraction) -> None:
             b.first_name = " ".join(rest)
 
 
+def _drop_doubled_middle_name(profile: BONCProfileExtraction, text: str) -> None:
+    """Middle name = last name ("Tanvi Rao Rao" for "TANVI RAO"): drop the middle one, unless the
+    resume itself writes it twice ("ANVI K K", initials)."""
+    b = profile.basic_details
+    middle, last = (b.middle_name or "").strip(), (b.last_name or "").strip()
+    if not text.strip() or not middle or middle.lower() != last.lower():  # no text yet: a partial
+        return
+    m = re.escape(middle.rstrip("."))
+    if not re.search(rf"(?i)(?<![\w]){m}\.?[\s.]+{m}\.?(?![\w])", text):
+        b.middle_name = None
+
+
 def ground_profile(
     profile: BONCProfileExtraction,
     resume_text: str,
@@ -2703,6 +2735,7 @@ def ground_profile(
     _complete_cut_names(profile, resume_text)
     _ground_name(profile, resume_text)
     _fix_repeated_name(profile)
+    _drop_doubled_middle_name(profile, resume_text)
     _clean_alternate_phone(profile)
     _ground_phone_format(profile, resume_text)
     _ground_links(profile, resume_text)
