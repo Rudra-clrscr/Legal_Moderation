@@ -2716,6 +2716,20 @@ def _drop_doubled_middle_name(profile: BONCProfileExtraction, text: str) -> None
         b.middle_name = None
 
 
+def _drop_last_name_copied_from_first(profile: BONCProfileExtraction, text: str) -> None:
+    """Last name = first name ("Kavya Kavya" from a resume headed just "KAVYA"): the model copies
+    the first name when the resume gives no surname. Leave the last name empty (the one from
+    sign-up stays), unless the resume itself writes the name twice."""
+    b = profile.basic_details
+    first, last = (b.first_name or "").strip(), (b.last_name or "").strip()
+    if not text.strip() or not last or first.lower() != last.lower():  # no text yet: a partial
+        return
+    f = re.escape(first.rstrip("."))
+    # Twice on one line, as words: not the name line followed by "kavya.dev@..." below it.
+    if not re.search(rf"(?i)(?<![\w.@-]){f}\.?[ \t.]+{f}\.?(?![\w.@-])", text):
+        b.last_name = None
+
+
 def ground_profile(
     profile: BONCProfileExtraction,
     resume_text: str,
@@ -2736,6 +2750,7 @@ def ground_profile(
     _ground_name(profile, resume_text)
     _fix_repeated_name(profile)
     _drop_doubled_middle_name(profile, resume_text)
+    _drop_last_name_copied_from_first(profile, resume_text)
     _clean_alternate_phone(profile)
     _ground_phone_format(profile, resume_text)
     _ground_links(profile, resume_text)
