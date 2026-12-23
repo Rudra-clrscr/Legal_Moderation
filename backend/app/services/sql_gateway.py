@@ -1246,6 +1246,47 @@ def _update_cols(table: SqlTableSpec, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _repeated_middle_name_set(
+    table: SqlTableSpec, row: dict[str, Any], dialect: Dialect
+) -> tuple[str, list[Any]] | None:
+    """An extra SET item for an UPDATE that writes the resume's name without a middle name:
+    clear the stored middle name when it only repeats a word of the new first or last name.
+    Sign-up's Middle "Sood", Last "Sood" with the resume's "Riya Sood" would otherwise show
+    "Riya Sood Sood". A real middle name the resume leaves out is kept."""
+    by_source = {c.source: c.name for c in table.columns if c.source}
+    first = by_source.get("basic_details.first_name")
+    middle = by_source.get("basic_details.middle_name")
+    last = by_source.get("basic_details.last_name")
+    if not (first and middle and last) or row.get(middle) is not None:
+        return None
+    if row.get(first) is None and row.get(last) is None:
+        return None
+    f, m, l = (_quote_ident(c, dialect) for c in (first, middle, last))
+    ph = _placeholder(dialect)
+    # SET expressions read the row's old values, so COALESCE falls back to the stored part the
+    # resume did not give. pymssql formats the query with %, so its LIKE wildcards are %%.
+    if dialect == "mssql":
+        words = f"' ' + LOWER(COALESCE({ph}, {f}, '')) + ' ' + LOWER(COALESCE({ph}, {l}, '')) + ' '"
+        pattern = f"'%% ' + LOWER({m}) + ' %%'"
+    else:
+        words = f"' ' || LOWER(COALESCE({ph}, {f}, '')) || ' ' || LOWER(COALESCE({ph}, {l}, '')) || ' '"
+        pattern = f"'% ' || LOWER({m}) || ' %'"
+    return f"{m} = CASE WHEN {words} LIKE {pattern} THEN NULL ELSE {m} END", [row.get(first), row.get(last)]
+
+
+def _update_set(
+    table: SqlTableSpec, row: dict[str, Any], dialect: Dialect
+) -> tuple[str, list[Any]] | None:
+    """SET clause and its parameters for updating an existing single-row table (see _update_cols)."""
+    upd = _update_cols(table, row)
+    items = [f"{_quote_ident(k, dialect)} = {_placeholder(dialect)}" for k in upd]
+    params = list(upd.values())
+    if extra := _repeated_middle_name_set(table, row, dialect):
+        items.append(extra[0])
+        params += extra[1]
+    return (", ".join(items), params) if items else None
+
+
 def _resolve_collection(canonical: dict[str, Any], source: str) -> list[dict[str, Any]]:
     if source == "basic_details._addresses":
         return _extract_addresses(canonical)
@@ -1407,15 +1448,16 @@ def map_profile_to_tables(
             # For UPDATE on existing user row, only set non-null mapped columns (never wipe user's email/bio with NULL),
             # and NULL for the resume's own fields it no longer has (clear_when_empty).
             update_cols = _update_cols(table, row_all)
-            if update_cols and table.user_fk_column:
-                set_sql = ", ".join(f"{_quote_ident(k, spec.dialect)} = {_placeholder(spec.dialect)}" for k in update_cols)
+            update_set = _update_set(table, row_all, spec.dialect)
+            if update_set and table.user_fk_column:
+                set_sql, set_params = update_set
                 where_col = _quote_ident(table.user_fk_column, spec.dialect)
                 statements.append(
                     SqlStatementPreview(
                         table=f"{table.schema_name}.{table.table_name}",
                         operation="upsert_user",
                         sql=f"UPDATE {q_table} SET {set_sql} WHERE {where_col} = {_placeholder(spec.dialect)};",
-                        params=[*update_cols.values(), uid],
+                        params=[*set_params, uid],
                     )
                 )
             summaries.append(
@@ -1538,10 +1580,9 @@ def _execute_sqlite(
                     cur.execute(f"SELECT 1 FROM {tq} WHERE {wq} = ? LIMIT 1;", (user_id,))
                     exists = cur.fetchone() is not None
                     if exists:
-                        upd = _update_cols(table, row)
-                        if upd:
-                            set_sql = ", ".join(f"{_quote_ident(k, 'sqlite')} = ?" for k in upd)
-                            cur.execute(f"UPDATE {tq} SET {set_sql} WHERE {wq} = ?;", [*upd.values(), user_id])
+                        if update_set := _update_set(table, row, "sqlite"):
+                            set_sql, set_params = update_set
+                            cur.execute(f"UPDATE {tq} SET {set_sql} WHERE {wq} = ?;", [*set_params, user_id])
                     else:
                         cols_sql = ", ".join(_quote_ident(k, "sqlite") for k in row)
                         phs = ", ".join("?" for _ in row)
@@ -1897,7 +1938,11 @@ class ProfileDbWriter:
                     if bonc_verified and table.table_name == "BoncUser":
                         if upd:
                             set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)
-                            cur.execute(f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s", (*params(upd), user_id))
+                            set_params = list(params(upd))
+                            if extra := _repeated_middle_name_set(table, row, "mssql"):
+                                set_sql += ", " + extra[0]
+                                set_params += [_mssql_param(v, "nvarchar") for v in extra[1]]
+                            cur.execute(f"UPDATE {qt} SET {set_sql} WHERE {wq} = %s", (*set_params, user_id))
                     elif upd and table.table_name != "BoncUser":
                         # Atomic single-round-trip upsert: avoids a separate SELECT TOP 1 RTT per table.
                         set_sql = ", ".join(f"{_quote_ident(k, 'mssql')} = %s" for k in upd)

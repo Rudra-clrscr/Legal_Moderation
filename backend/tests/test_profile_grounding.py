@@ -1312,3 +1312,50 @@ def test_a_title_in_another_language_on_the_company_line_is_left_alone():
         {"company_name": "Công ty TNHH Vính Tiến Long", "designation": "Thực tập Sinh", "from_date": "09.2023", "to_date": "12.2023"}]}}
     job = ground_profile(_profile(**model), text).education_and_experience.experience[0]
     assert (job.company_name, job.designation) == ("Công ty TNHH Vính Tiến Long", "Thực tập Sinh")
+
+
+def test_the_institute_hosting_a_role_does_not_end_its_text():
+    # A training or internship at the job seeker's own college: the institute is on the line under the
+    # role's title, and also in their education. It is the role's place, not the education section.
+    text = """EXPERIENCE
+Machine Learning Training (Northgate Skills) June 2026 – Present
+Riverside Institute of Technology Lakeview, Delhi
+• Working with Python, NumPy and Pandas through hands-on exercises.
+• Learning feature engineering and model evaluation on real datasets.
+Backend Intern June 2025 - July 2025
+Ardent Systems New Delhi
+• Built API endpoints and handled database interactions.
+EDUCATION
+B.Tech, Riverside Institute of Technology 2023 – 2027
+"""
+    model = {"education_and_experience": {
+        "experience": [
+            {"company_name": "Machine Learning Training (Northgate Skills)", "designation": "Training Program"},
+            {"company_name": "Ardent Systems", "designation": "Backend Intern"},
+        ],
+        "education": [{"institute_name": "Riverside Institute of Technology", "degree": "B.Tech"}],
+    }}
+    exp = ground_profile(_profile(**model), text).education_and_experience.experience
+    assert exp[0].description == (
+        "Working with Python, NumPy and Pandas through hands-on exercises.\n"
+        "Learning feature engineering and model evaluation on real datasets."
+    )
+    assert exp[1].description == "Built API endpoints and handled database interactions."
+
+
+def test_short_bullets_that_lost_their_marks_are_not_taken_for_the_next_header():
+    # The next role (one autofill left out) has its title and dates on one line, so there is no
+    # separate company line before it to drop: the role's last short points are sentences.
+    text = """EXPERIENCE
+Virtual Intern – Cloud Basics (SkillBridge) July 2024 – September 2024
+Explored foundational cloud computing concepts.
+Studied practical applications of AI and ML.
+
+Virtual Intern – Network Security (SkillBridge) September 2023 - November 2023
+Learned basic threats and security best practices.
+ACHIEVEMENTS
+Best Project Award 2024
+"""
+    model = {"education_and_experience": {"experience": [{"company_name": "Cloud Basics", "designation": "Virtual Intern"}]}}
+    exp = ground_profile(_profile(**model), text).education_and_experience.experience
+    assert exp[0].description == "Explored foundational cloud computing concepts.\nStudied practical applications of AI and ML."

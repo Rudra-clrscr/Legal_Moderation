@@ -621,6 +621,49 @@ def test_a_new_resume_replaces_resume_sections_but_never_wipes_identity(tmp_path
         conn.close()
 
 
+def test_a_middle_name_that_only_repeats_the_new_name_is_cleared(tmp_path):
+    """Sign-up's Middle "SOOD", Last "Sood" and the resume's "Riya Sood" would show "Riya Sood Sood":
+    the stored middle name goes. A real middle name the resume leaves out stays."""
+    from app.config import Settings
+    from app.services.sql_gateway import ProfileDbWriter, build_bonc_mssql_preset, map_profile_to_tables
+
+    db_file = tmp_path / "bonc.db"
+    writer = ProfileDbWriter(Settings(data_dir=tmp_path, profile_db_url=f"sqlite:///{db_file.as_posix()}"))
+    spec = build_bonc_mssql_preset()
+
+    def save(uid, first, middle, last):
+        profile = _full_canonical_profile()
+        profile["basic_details"].update(first_name=first, middle_name=middle, last_name=last)
+        assert writer.write(profile, {}, spec, user_id=uid).saved
+
+    def name(uid):
+        conn = sqlite3.connect(db_file)
+        try:
+            return conn.execute("SELECT FirstName, MiddleName, LastName FROM BoncUser WHERE UserRowId = ?", (uid,)).fetchone()
+        finally:
+            conn.close()
+
+    repeat, real, missed = ("11111111-2222-3333-4444-55555555555" + d for d in "567")
+    save(repeat, "Riya", "SOOD", "Sood")  # as entered at sign-up
+    save(repeat, "Riya", None, "Sood")  # the resume
+    assert name(repeat) == ("Riya", None, "Sood")
+
+    save(real, "Kabir", "Dev", "Malhotra")
+    save(real, "Kabir", None, "Malhotra")
+    assert name(real) == ("Kabir", "Dev", "Malhotra")  # not in the resume, but not a repeat: kept
+
+    save(missed, "Tara", "Nair", "Nair")
+    save(missed, None, None, "Nair")  # the model missed the first name: the stored one is compared
+    assert name(missed) == ("Tara", None, "Nair")
+
+    # SQL Server: pymssql formats the query with %, so the LIKE wildcards must be doubled
+    profile = _full_canonical_profile()
+    profile["basic_details"]["middle_name"] = None
+    _, statements, _ = map_profile_to_tables(profile, {}, spec, user_id=repeat)
+    sql = next(s.sql for s in statements if s.table == "dbo.BoncUser")
+    assert "LIKE '%% ' + LOWER([MiddleName]) + ' %%' THEN NULL ELSE [MiddleName] END" in sql
+
+
 def test_the_built_in_layout_always_comes_from_the_code(tmp_path):
     """A copy of the BONC layout saved in sql_schemas.json must not hide later fixes to it."""
     from app.services.sql_gateway import SqlSchemaStore, build_bonc_mssql_preset
