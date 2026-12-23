@@ -91,6 +91,19 @@ def test_a_middle_name_equal_to_the_last_name_is_dropped_unless_the_resume_repea
     assert p.basic_details.middle_name == "K."
 
 
+def test_a_last_name_copied_from_the_first_name_is_left_empty():
+    # A resume headed by one name only: the model repeats it as the surname.
+    text = "KAVYA\nkavya.dev@example.com | +91 98000 00000\nSKILLS\nPython, SQL"
+    p = ground_profile(_profile(basic_details={"first_name": "Kavya", "last_name": "Kavya"}), text)
+    assert (p.basic_details.first_name, p.basic_details.middle_name, p.basic_details.last_name) == ("Kavya", None, None)
+    # A sign-up middle name the model kept is untouched; only the copy goes.
+    p = ground_profile(_profile(basic_details={"first_name": "Kavya", "middle_name": "Devi", "last_name": "KAVYA"}), text)
+    assert (p.basic_details.middle_name, p.basic_details.last_name) == ("Devi", None)
+    # A name the resume itself writes twice is the person's name.
+    p = ground_profile(_profile(basic_details={"first_name": "Lalit", "last_name": "Lalit"}), "LALIT LALIT\nDriver")
+    assert p.basic_details.last_name == "Lalit"
+
+
 def test_placeholder_link_repaired_and_missing_profiles_added():
     text = ROHAN_TEXT + "Portfolio: dribbble.com/rohan-designs\nlinkedin.com\n"
     p = ground_profile(
