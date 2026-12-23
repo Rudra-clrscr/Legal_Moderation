@@ -40,10 +40,25 @@ logger = logging.getLogger(__name__)
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _SLUG_RE = re.compile(r"^[a-z][a-z0-9_-]{0,47}$")
 _NORM_RE = re.compile(r"[^a-z0-9]")
+# FreeTDS/DB-Lib errors (pymssql) for a connection lost after it opened: 20003 timed out,
+# 20004 read failed, 20006 write failed, 20017 unexpected EOF, 20047 DBPROCESS is dead.
+_MSSQL_CONNECTION_LOST_CODES = frozenset({20003, 20004, 20006, 20017, 20047})
+_MSSQL_CONNECTION_LOST_TEXT = (
+    "server connection timed out", "dbprocess is dead", "read from the server failed",
+    "write to the server failed", "unexpected eof from the server",
+)
 
 Dialect = Literal["mssql", "sqlite", "postgres", "mysql"]
 TableMode = Literal["upsert_user", "replace_children", "insert_rows"]
 ReplaceStrategy = Literal["soft_delete", "delete"]
+
+
+def _close_quietly(conn: Any) -> None:
+    """Close a DB connection; one the server already dropped may fail to close, which changes nothing."""
+    try:
+        conn.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -1755,6 +1770,22 @@ class ProfileDbWriter:
                 503,
             ) from exc
 
+    @staticmethod
+    def _unreachable_midway(exc: Exception) -> SqlGatewayError | None:
+        """The DB_UNREACHABLE error for a connection lost after it opened (a query timing out, the
+        server dropping it); None for anything else. Such a failure is the network's, not the profile's:
+        a caller may try again (whatever was not committed is rolled back)."""
+        code = exc.args[0] if exc.args and isinstance(exc.args[0], int) else None
+        text = str(exc).lower()
+        if code not in _MSSQL_CONNECTION_LOST_CODES and not any(m in text for m in _MSSQL_CONNECTION_LOST_TEXT):
+            return None
+        logger.warning("Lost the connection to the profile database: %s", exc)  # host details: log only
+        return SqlGatewayError(
+            "Lost the connection to the database (it stopped answering). Nothing was written; try again.",
+            "DB_UNREACHABLE",
+            503,
+        )
+
     def connect_for_read(self) -> tuple[Any, Literal["mssql", "sqlite"]]:
         """A connection to ``LEGAL_PROFILE_DB_URL`` for reads (e.g. careers job applications), and its dialect.
         The caller closes it and only reads: nothing is committed."""
@@ -1801,8 +1832,15 @@ class ProfileDbWriter:
                     raise SqlGatewayError(
                         f"No BONC user with UserRowId {uid!r}. Nothing was written.", "USER_NOT_FOUND", 404
                     )
+        except SqlGatewayError:
+            raise
+        except Exception as exc:
+            lost = self._unreachable_midway(exc)
+            if lost is None:
+                raise
+            raise lost from exc
         finally:
-            conn.close()
+            _close_quietly(conn)
 
     def write(
         self,
@@ -1979,12 +2017,16 @@ class ProfileDbWriter:
             conn.rollback()
             raise
         except Exception as exc:
+            lost = self._unreachable_midway(exc)
+            if lost is not None:  # the server rolls back what was not committed; a rollback here would fail too
+                _close_quietly(conn)
+                raise lost from exc
             conn.rollback()
             self._invalidate_table_cache(url)
             logger.exception("MSSQL profile write failed")
             raise SqlGatewayError(f"Database write failed: {exc}", "DB_WRITE_FAILED", 502) from exc
         finally:
-            conn.close()
+            _close_quietly(conn)
 
         return SqlExecutionResult(
             schema_id=spec.id,
