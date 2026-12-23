@@ -346,8 +346,10 @@ something was unreachable, not that the resume is bad. After each batch the log 
 `failed by reason: …`. When 10 or more resumes of a batch fail that way, more than it saved, the
 one-command run stops that batch, logs `Looks like an outage …`, waits (5 minutes, then 10, 15 … up
 to 30) and tries those resumes again. After 8 such tries in a row it ends; start it again later. A
-resume that fails that way 3 times is left out like any other. Calls to the app itself (e.g. while it
-restarts) are retried for about 10 minutes.
+resume that fails that way 3 times is left out like any other. `RESUME_NOT_FOUND` counts the same way:
+one missing file is that resume's fault, but most of a batch missing means the site serving the files
+is down (a stopped IIS site answers 404 for every file), so those resumes are tried again too. Calls
+to the app itself (e.g. while it restarts) are retried for about 10 minutes.
 
 ## Set up (once per server)
 

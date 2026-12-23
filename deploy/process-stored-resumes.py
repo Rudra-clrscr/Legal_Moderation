@@ -59,6 +59,10 @@ POLL_S = 30
 ATTACH_PAGE = 20
 # Failures that say something was unreachable for a while, not that the resume is bad: tried again.
 TRANSIENT = frozenset({"RESUME_DOWNLOAD_FAILED", "DB_UNREACHABLE", "MODEL_UNAVAILABLE", "SERVER_BUSY"})
+# One missing file is the resume's fault; most of a batch missing means the site serving the files is
+# down (a stopped IIS site answers 404 for every file). Counted for outages, tried again only then.
+SITE_DOWN = frozenset({"RESUME_NOT_FOUND"})
+OUTAGE_CODES = TRANSIENT | SITE_DOWN
 OUTAGE_MIN_FAILS = 10  # a batch with this many of them, more than it saved, means an outage
 OUTAGE_WAIT_S = 300  # first wait; then 2x, 3x ... up to OUTAGE_MAX_WAIT_S
 OUTAGE_MAX_WAIT_S = 1800
@@ -238,13 +242,17 @@ def main() -> None:
                 break
             c = batch["counts"]
             say(f"  {c['done']} done, {c['failed']} failed, {c['processing']} in progress, {c['queued']} waiting  ({batch['seconds'] / 60:.0f} min)")
-            down = sum(1 for i in batch["items"] if i["item_status"] == "failed" and error_code(i) in TRANSIENT)
+            down = sum(1 for i in batch["items"] if i["item_status"] == "failed" and error_code(i) in OUTAGE_CODES)
             if not outage and not args.dry_run and down >= OUTAGE_MIN_FAILS and down > c["done"]:
                 outage = True
                 say(f"  {down} resumes failed because something was unreachable: stopping this batch")
                 call("DELETE", f"/batches/{batch['batch_id']}")
                 batch = call("GET", f"/batches/{batch['batch_id']}")
         current.pop("id", None)
+        codes = Counter(error_code(i) for i in batch["items"] if i["item_status"] == "failed")
+        down = sum(n for code, n in codes.items() if code in OUTAGE_CODES)
+        is_outage = not args.dry_run and (outage or (down >= OUTAGE_MIN_FAILS and down > batch["counts"].get("done", 0)))
+        retryable = TRANSIENT | SITE_DOWN if is_outage else TRANSIENT
         reasons: Counter[str] = Counter()
         for item in batch["items"]:
             status = item["item_status"]
@@ -256,7 +264,7 @@ def main() -> None:
                 continue
             code = error_code(item)
             reasons[code] += 1
-            if code in TRANSIENT:
+            if code in retryable:
                 transient_tries[item["user_id"]] += 1
                 if transient_tries[item["user_id"]] < TRANSIENT_MAX_TRIES:
                     continue  # tried again in a later batch
@@ -266,15 +274,14 @@ def main() -> None:
         say(f"Batch {batch['batch_id']} {batch['status']}: {batch['counts']}")
         if reasons:
             say("  failed by reason: " + ", ".join(f"{code} {n}" for code, n in reasons.most_common())
-                + (" (unreachable ones are tried again)" if any(code in TRANSIENT for code in reasons) else ""))
-        down = sum(n for code, n in reasons.items() if code in TRANSIENT)
-        if not args.dry_run and (outage or (down >= OUTAGE_MIN_FAILS and down > batch["counts"].get("done", 0))):
+                + (" (unreachable ones are tried again)" if any(code in retryable for code in reasons) else ""))
+        if is_outage:
             outages += 1
             if outages >= OUTAGE_MAX_TRIES:
                 say(f"Still unreachable after {outages} tries: ending the run. Start it again later; it carries on.")
                 break
             wait = min(OUTAGE_WAIT_S * outages, OUTAGE_MAX_WAIT_S)
-            say(f"Looks like an outage (the BONC site, the database or the AI): waiting {wait // 60} min, then trying again")
+            say(f"Looks like an outage (the BONC site or its resume files, the database or the AI): waiting {wait // 60} min, then trying again")
             time.sleep(wait)
             continue
         outages = 0
