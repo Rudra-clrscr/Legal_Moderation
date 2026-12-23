@@ -1274,6 +1274,21 @@ def _role_start(lines: list[str], key: str, designation: str | None) -> int | No
     return hits[0]
 
 
+_SENTENCE_MIN_WORDS = 4
+
+
+def _is_sentence(line: str) -> bool:
+    """A point written as a sentence ("Studied practical applications of AI and ML."): a full stop
+    after a few words, some of them in lower case. Not a heading in capitals with a stop
+    ("Acme Technology, Surat, Gujarat.", "Brightsoft Pvt Ltd.")."""
+    words = line.split()
+    lower = sum(1 for w in words[1:] if w[:1].islower())
+    return (
+        line.endswith(".") and len(words) >= _SENTENCE_MIN_WORDS and lower >= 2
+        and not _COMPANY_SUFFIX_RE.match(words[-1])
+    )
+
+
 def _drop_next_header(body: list[str]) -> None:
     """Remove the next entry's company and title lines ("1ne Click Online Pvt Ltd.") read just
     before its dates: short lines that start with a capital. A line starting in lower case is the
@@ -1285,6 +1300,8 @@ def _drop_next_header(body: list[str]) -> None:
         starts_entry = bool(last) and (last[0].isupper() or last[0].isdigit())
         if not starts_entry or len(last.split()) > _HEADER_MAX_WORDS or _HAS_BULLET_RE.match(last):
             return
+        if _is_sentence(last):
+            return  # the role's last point, its bullet mark lost ("Studied practical applications of AI.")
         body.pop()
         while body and not body[-1].strip():
             body.pop()
@@ -1301,6 +1318,10 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
     # Another role's title ends this role only where a line starts with it: titles like
     # "Software Developer" also appear inside bullets ("Designation – Consultant (Software Developer)").
     titles = [e.designation.lower() for e in ee.experience if e.designation and len(e.designation) >= 6]
+    # Institutes that are only education: under a role's title, one is where the role was done (a
+    # training or internship at the job seeker's college), not the start of the education section.
+    companies = {e.company_name.lower() for e in ee.experience if e.company_name}
+    institutes = {e.institute_name.lower() for e in ee.education if e.institute_name} - companies
     # A "place" that is a skill or tool ("MVC, SQL Server") or the job title is not one.
     listed = {_squash(n) for n in [*ee.tools, *(s.name for s in [*ee.skills.primary, *ee.skills.secondary])] if n}
 
@@ -1329,9 +1350,14 @@ def _fill_role_text(profile: BONCProfileExtraction, text: str, all_names: list[s
         for i in range(start + 1, min(len(raw), start + 1 + _ROLE_MAX_LINES)):
             low, line = lines[i].strip(), raw[i].strip()
             bare = low.lstrip(" •-*–·")
-            other = any(n in low for n in names if n not in own) or any(
-                bare.startswith(t) for t in titles if t not in own
-            )
+            named = [n for n in names if n not in own and n in low]
+            other = bool(named) or any(bare.startswith(t) for t in titles if t not in own)
+            if (
+                named and set(named) <= institutes and not any(bare.startswith(t) for t in titles if t not in own)
+                and i - start <= _HEADER_MAX_LINES and not any(len(b.strip()) >= _SENTENCE_MIN_CHARS for b in body)
+                and not _YEAR_RE.search(line)
+            ):
+                continue  # "Riverside Institute of Technology, Delhi" under the title: the role's host
             cleaned = _LIST_BULLET_RE.sub("", line).strip()
             heading = (
                 line and _ends_section(cleaned)
