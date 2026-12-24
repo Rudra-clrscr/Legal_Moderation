@@ -57,6 +57,7 @@ from pathlib import Path
 
 POLL_S = 30
 ATTACH_PAGE = 20
+ATTACH_MAX_MISSES = 3  # attach passes failing in a row before the run stops attaching
 # Failures that say something was unreachable for a while, not that the resume is bad: tried again.
 TRANSIENT = frozenset({"RESUME_DOWNLOAD_FAILED", "DB_UNREACHABLE", "MODEL_UNAVAILABLE", "SERVER_BUSY"})
 # One missing file is the resume's fault; most of a batch missing means the site serving the files is
@@ -159,17 +160,27 @@ def main() -> None:
     attach_failed: dict[str, str] = {}
     stored = {"n": 0}
 
+    attach_misses = 0  # attach passes in a row that failed
+
     def attach_pass() -> None:
-        """Store the resumes on the profiles filled so far; a failure here never stops the run."""
-        nonlocal attaching
+        """Store the resumes on the profiles filled so far; a failure here never stops the run. A failed
+        pass (the database or the site briefly down) is tried again after the next batch; only after
+        ATTACH_MAX_MISSES in a row does the run stop attaching (run "attach" later for the rest)."""
+        nonlocal attaching, attach_misses
         if not attaching:
             return
         try:
             t = attach_all(False, attach_failed)
         except SystemExit as exc:
-            say(f"Not storing resume files on profiles ({exc}); filling profiles goes on.")
-            attaching = False
+            attach_misses += 1
+            if attach_misses >= ATTACH_MAX_MISSES:
+                attaching = False
+                say(f"Not storing resume files on profiles ({exc}): failed {attach_misses} times in a row, so this run "
+                    "stops trying; filling profiles goes on. Store them later: sudo bash deploy/process-all-resumes.sh attach")
+            else:
+                say(f"Could not store resume files on profiles this time ({exc}); trying again after the next batch.")
             return
+        attach_misses = 0
         stored["n"] += t["attached"]
         if t["attached"] or t["failed"]:
             say(f"Stored {t['attached']} resume files on filled profiles ({t['failed']} could not be stored)")

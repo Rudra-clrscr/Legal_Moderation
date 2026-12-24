@@ -2726,8 +2726,13 @@ def _drop_last_name_copied_from_first(profile: BONCProfileExtraction, text: str)
         return
     f = re.escape(first.rstrip("."))
     # Twice on one line, as words: not the name line followed by "kavya.dev@..." below it.
-    if not re.search(rf"(?i)(?<![\w.@-]){f}\.?[ \t.]+{f}\.?(?![\w.@-])", text):
-        b.last_name = None
+    if re.search(rf"(?i)(?<![\w.@-]){f}\.?[ \t.]+{f}\.?(?![\w.@-])", text):
+        return
+    # The surname it found went to the middle name ("Kavya | Rao | Kavya"): its last word is the
+    # last name. Left as a middle name, it would show twice next to the same surname from sign-up.
+    middle = (b.middle_name or "").split()
+    b.last_name = middle[-1] if middle else None
+    b.middle_name = " ".join(middle[:-1]) or None
 
 
 def ground_profile(
