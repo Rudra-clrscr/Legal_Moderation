@@ -177,8 +177,11 @@ not take these profiles as new uploads. **Set up (once):** the AI login may add 
 ```sql
 GRANT INSERT ON dbo.CandidateResumes TO bonc_autofill;
 ```
-Without it, `attach` stops with `DB_PERMISSION_DENIED`, and the `applications` run logs
-`Not storing resume files on profiles` once and goes on filling profiles.
+Without it, `attach` stops with `DB_PERMISSION_DENIED`, and the `applications` run goes on filling
+profiles without storing files. A storing pass that fails (the database or the site briefly down) is
+tried again after the next batch (log line `Could not store resume files on profiles this time`); only
+after 3 failures in a row does the run stop storing files (`Not storing resume files on profiles`).
+The next `applications` run, or `attach`, stores the ones left.
 
 ## The API behind it
 

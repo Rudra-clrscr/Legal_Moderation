@@ -96,9 +96,11 @@ def test_a_last_name_copied_from_the_first_name_is_left_empty():
     text = "KAVYA\nkavya.dev@example.com | +91 98000 00000\nSKILLS\nPython, SQL"
     p = ground_profile(_profile(basic_details={"first_name": "Kavya", "last_name": "Kavya"}), text)
     assert (p.basic_details.first_name, p.basic_details.middle_name, p.basic_details.last_name) == ("Kavya", None, None)
-    # A sign-up middle name the model kept is untouched; only the copy goes.
-    p = ground_profile(_profile(basic_details={"first_name": "Kavya", "middle_name": "Devi", "last_name": "KAVYA"}), text)
-    assert (p.basic_details.middle_name, p.basic_details.last_name) == ("Devi", None)
+    # The surname the model put in the middle name becomes the last name.
+    p = ground_profile(_profile(basic_details={"first_name": "Kavya", "middle_name": "Rao", "last_name": "KAVYA"}), text)
+    assert (p.basic_details.middle_name, p.basic_details.last_name) == (None, "Rao")
+    p = ground_profile(_profile(basic_details={"first_name": "Kavya", "middle_name": "Devi Rao", "last_name": "Kavya"}), text)
+    assert (p.basic_details.middle_name, p.basic_details.last_name) == ("Devi", "Rao")
     # A name the resume itself writes twice is the person's name.
     p = ground_profile(_profile(basic_details={"first_name": "Lalit", "last_name": "Lalit"}), "LALIT LALIT\nDriver")
     assert p.basic_details.last_name == "Lalit"
