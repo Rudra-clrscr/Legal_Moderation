@@ -134,6 +134,15 @@ def _ground_name(profile: BONCProfileExtraction, text: str) -> None:
 # ---------------------------------------------------------------------------
 # Social links
 # ---------------------------------------------------------------------------
+def _parses_as_url(url: str) -> bool:
+    """False for text urlparse rejects, e.g. a template's "[Add Link]" ("https://[Add Link]")."""
+    try:
+        urlparse(url if "://" in url else f"https://{url}")
+    except ValueError:
+        return False
+    return True
+
+
 def _link_key(url: str) -> str:
     parsed = urlparse(url if "://" in url else f"https://{url}")
     host = (parsed.hostname or "").lower().removeprefix("www.")
@@ -156,6 +165,8 @@ def _urls_in_text(text: str) -> list[str]:
     seen: set[str] = set()
     for _, url in sorted(found):
         url = url.rstrip(".:")
+        if not _parses_as_url(url):
+            continue
         key = _link_key(url)
         if _is_real_host(url) and key not in seen:
             seen.add(key)
@@ -164,6 +175,8 @@ def _urls_in_text(text: str) -> list[str]:
 
 
 def _ground_links(profile: BONCProfileExtraction, text: str) -> None:
+    # A placeholder the model copied as a link ("[Add Link]") is no link, and urlparse rejects it.
+    profile.networking.social_links = [l for l in profile.networking.social_links if _parses_as_url(l.url)]
     text_urls = _urls_in_text(text)
     by_key = {_link_key(u): u for u in text_urls}
     squashed_text = _squash(text)
@@ -361,7 +374,9 @@ def _merge_split_names(names: list[str], text_lower: str) -> list[str]:
     for name in names:
         if out:
             joined = f"{out[-1]} {name}"
-            pattern = r"(?<![a-z0-9])" + r"[ \t]*\n?[ \t]*".join(map(re.escape, joined.lower().split())) + r"(?![a-z0-9])"
+            # One way to match each gap: "[ \t]*\n?[ \t]*" let a long run of spaces (PDF tables) split
+            # between its two halves in every way, and a failed match tried them all (it froze the app).
+            pattern = r"(?<![a-z0-9])" + r"[ \t]*(?:\n[ \t]*)?".join(map(re.escape, joined.lower().split())) + r"(?![a-z0-9])"
             for m in re.finditer(pattern, text_lower):
                 if ("\n" not in m.group(0) or _is_wrapped_list_line(text_lower, m.start())
                         or _is_wrapped_bullet(text_lower, m)):
