@@ -1,7 +1,9 @@
 """Corrections applied to LLM profile output using evidence from the resume text."""
 
+import time
+
 from app.profile_schemas import BONCProfileExtraction
-from app.services.profile_grounding import ground_profile, same_phone_number
+from app.services.profile_grounding import _merge_split_names, ground_profile, same_phone_number
 
 ROHAN_TEXT = """ROHAN KUMAR SHARMA
 Backend Engineer
@@ -634,6 +636,27 @@ def test_company_name_rejoined_across_wrapped_ocr_table_cells():
 def test_email_written_as_link_is_dropped():
     p = ground_profile(_profile(networking={"social_links": [{"platform": "Website", "url": "https://roscoe.h@example.com"}]}), "Roscoe\nroscoe.h@example.com")
     assert p.networking.social_links == []
+
+
+def test_merging_split_skills_is_fast_on_words_spaced_out_like_a_pdf_table():
+    # Twelve words 30 spaces apart, then not the next skill: the old gap pattern backtracked 31^12 ways.
+    words = [f"word{i}" for i in range(12)]
+    text = (" " * 30).join(words) + " " * 30 + "end\n"
+    t0 = time.perf_counter()
+    assert _merge_split_names([" ".join(words), "zzz"], text) == [" ".join(words), "zzz"]
+    assert _merge_split_names(["word0", "word1"], text) == ["word0 word1"]  # still joined across spaces
+    assert time.perf_counter() - t0 < 1.0
+
+
+def test_a_template_placeholder_link_is_dropped_not_a_crash():
+    # urlparse rejects "https://[Add Link]" (ValueError): the whole resume failed as INTERNAL_ERROR.
+    text = "Corwin Ashdale\nLinkedIn: [Add Link]\ngithub.com/cashdale\n"
+    p = ground_profile(_profile(networking={"social_links": [
+        {"platform": "LinkedIn", "url": "[Add Link]"},
+        {"platform": "Website", "url": "https://[Add Link]"},
+        {"platform": "GitHub", "url": "https://github.com/cashdale"},
+    ]}), text)
+    assert [l.url for l in p.networking.social_links] == ["https://github.com/cashdale"]
 
 
 def test_links_not_in_the_resume_are_dropped():

@@ -571,7 +571,10 @@ def _clean_hyperlink(uri: str) -> str | None:
     uri = uri.strip()
     if not uri.lower().startswith(("http://", "https://")):
         return None
-    parsed = urlparse(uri)
+    try:
+        parsed = urlparse(uri)
+    except ValueError:  # "http://[Add Link]" from a template: no link
+        return None
     host = (parsed.hostname or "").lower()
     if not host or host in _IGNORED_LINK_HOSTS:
         return None
