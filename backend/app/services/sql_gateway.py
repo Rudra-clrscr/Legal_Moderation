@@ -1119,6 +1119,13 @@ _MONTHS = {
 }
 
 
+def _iso_date(y: int, mo: int, d: int) -> str | None:
+    try:
+        return date(y, mo, d).isoformat()
+    except ValueError:
+        return None
+
+
 def coerce_sql_date(value: Any) -> str | None:
     """Convert resume date text ('Oct 2022', '2021', '15/03/1998', '2020-05-01') to ISO YYYY-MM-DD."""
     if value is None:
@@ -1126,16 +1133,13 @@ def coerce_sql_date(value: Any) -> str | None:
     s = str(value).strip()
     if not s:
         return None
+    # A day the month doesn't have ("2002-02-30", "31/04/1999") is no date: SQL Server refuses it
+    # and the whole profile save fails, so it becomes None (the column keeps its value).
     if m := re.fullmatch(r"((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})", s):
-        y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}"
+        return _iso_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
     if m := re.fullmatch(r"(\d{1,2})[/-](\d{1,2})[/-]((?:19|20)\d{2})", s):
         d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}"
-        if 1 <= d <= 12 and 1 <= mo <= 31:
-            return f"{y:04d}-{d:02d}-{mo:02d}"
+        return _iso_date(y, mo, d) or _iso_date(y, d, mo)
     if m := re.fullmatch(r"((?:19|20)\d{2})-(\d{1,2})", s):
         y, mo = int(m.group(1)), int(m.group(2))
         if 1 <= mo <= 12:
@@ -1199,7 +1203,12 @@ def _coerce_sql_value(value: Any, col: SqlColumnSpec) -> Any:
         if isinstance(value, datetime):
             return value.strftime("%Y-%m-%d %H:%M:%S")
         if isinstance(value, str) and _TIMESTAMP_RE.match(value.strip()):
-            return value.strip()[:19].replace("T", " ")
+            stamp = value.strip()[:19].replace("T", " ")
+            try:  # "2024-02-30 10:00" is no time either
+                datetime.strptime(stamp[:16], "%Y-%m-%d %H:%M")
+            except ValueError:
+                return None
+            return stamp
         return coerce_sql_date(value)
     text = ("\n" if col.name == "KeyOutcomes" else ", ").join(str(x) for x in value) if isinstance(value, list) else str(value)
     if col.max_chars and len(text) > col.max_chars:

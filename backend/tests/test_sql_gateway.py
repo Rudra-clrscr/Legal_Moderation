@@ -35,6 +35,21 @@ def test_date_coercion_handles_resume_formats():
     assert coerce_sql_date("Dec 05 2022") == "2022-12-05"
     assert coerce_sql_date("June 29th, 2021") == "2021-06-29"
     assert coerce_sql_date("31 Feb 2020") is None  # not a real date
+    # A made-up date of birth like "2002-02-30" was sent on and SQL Server refused the whole save.
+    assert coerce_sql_date("2002-02-30") is None
+    assert coerce_sql_date("31/04/1999") is None
+    assert coerce_sql_date("2000-02-29") == "2000-02-29"  # a leap day is fine
+    assert coerce_sql_date("13/02/1999") == "1999-02-13"  # day first
+    assert coerce_sql_date("02/13/1999") == "1999-02-13"  # month first
+
+
+def test_an_impossible_date_is_written_as_empty_not_sent_to_the_database():
+    from app.services.sql_gateway import SqlColumnSpec, _coerce_sql_value
+
+    col = SqlColumnSpec(name="DateOfBirth", data_type="datetime2")
+    assert _coerce_sql_value("2002-02-30", col) is None
+    assert _coerce_sql_value("2002-02-30T10:00:00", col) is None
+    assert _coerce_sql_value("2002-02-28T10:00:00", col) == "2002-02-28 10:00:00"
 
 
 def test_bonc_preset_is_preloaded_and_maps_end_to_end(tmp_path):
