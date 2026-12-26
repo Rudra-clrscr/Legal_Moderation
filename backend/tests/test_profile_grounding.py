@@ -108,6 +108,30 @@ def test_a_last_name_copied_from_the_first_name_is_left_empty():
     assert p.basic_details.last_name == "Lalit"
 
 
+def test_a_surname_taken_for_the_first_name_is_put_back_from_a_two_word_heading():
+    # Heading "BRENNICK OSWIN": the model gave "Oswin | Oswin"; the heading has both names, first name first.
+    text = "BRENNICK OSWIN\nbrennick.oswin@example.com | +91 98000 00000\nSKILLS\nPython, SQL"
+    p = ground_profile(_profile(basic_details={"first_name": "Oswin", "last_name": "Oswin"}), text)
+    assert (p.basic_details.first_name, p.basic_details.middle_name, p.basic_details.last_name) == ("Brennick", None, "Oswin")
+    # Copied while the heading had the surname: the heading's second word is the last name.
+    p = ground_profile(_profile(basic_details={"first_name": "Brennick", "last_name": "Brennick"}), text)
+    assert (p.basic_details.first_name, p.basic_details.last_name) == ("Brennick", "Oswin")
+    # An initial in the heading is no surname: left empty as before.
+    p = ground_profile(_profile(basic_details={"first_name": "Oswin", "last_name": "Oswin"}), "B. OSWIN\nDriver")
+    assert (p.basic_details.first_name, p.basic_details.last_name) == ("Oswin", None)
+
+
+def test_a_letter_spaced_heading_is_joined_into_words():
+    text = "R O W A N  E  T A L L I S\nrowan.tallis@example.com\nSKILLS\nPython"
+    p = ground_profile(_profile(basic_details={"first_name": "R O W A N", "middle_name": "E", "last_name": "T A L L I S"}), text)
+    assert (p.basic_details.first_name, p.basic_details.middle_name, p.basic_details.last_name) == ("Rowan", "E", "Tallis")
+    # Initials stay initials: not the whole name is single letters, or too few of them.
+    p = ground_profile(_profile(basic_details={"first_name": "K V S", "last_name": "Ramanath"}), "K V S RAMANATH\nDriver")
+    assert (p.basic_details.first_name, p.basic_details.last_name) == ("K V S", "Ramanath")
+    p = ground_profile(_profile(basic_details={"first_name": "A B", "middle_name": "C", "last_name": "D"}), "A B C D\nDriver")
+    assert (p.basic_details.first_name, p.basic_details.last_name) == ("A B", "D")
+
+
 def test_placeholder_link_repaired_and_missing_profiles_added():
     text = ROHAN_TEXT + "Portfolio: dribbble.com/rohan-designs\nlinkedin.com\n"
     p = ground_profile(
