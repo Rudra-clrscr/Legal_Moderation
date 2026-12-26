@@ -107,6 +107,27 @@ def _find_name_line(text: str, first_name: str, last_name: str | None = None) ->
     return None
 
 
+def _join_letter_spaced_name(profile: BONCProfileExtraction, text: str) -> None:
+    """A heading written with spaced letters ("R O W A N  E  T A L L I S") can come back letter by
+    letter: "R O W A N" | "E" | "T A L L I S". Join each part into its word, but only when the whole
+    name is single letters (6 or more) and the resume writes it so: initials ("K V S Raman") stay."""
+    b = profile.basic_details
+    parts = [(b.first_name or "").split(), (b.middle_name or "").split(), (b.last_name or "").split()]
+    letters = [w for part in parts for w in part]
+    if (len(letters) < 6 or not all(len(w) == 1 and w.isalpha() for w in letters)
+            or max(len(part) for part in parts) < 3):
+        return
+    longest = max(parts, key=len)
+    if not re.search(r"(?i)(?<![\w])" + r"[ \t]+".join(map(re.escape, longest)) + r"(?![\w])", text):
+        return
+
+    def joined(part: list[str]) -> str | None:
+        word = "".join(part)
+        return (word.capitalize() if word.isupper() or word.islower() else word) or None
+
+    b.first_name, b.middle_name, b.last_name = (joined(part) for part in parts)
+
+
 def _ground_name(profile: BONCProfileExtraction, text: str) -> None:
     b = profile.basic_details
     if not b.first_name or " " in b.first_name.strip():
@@ -2746,8 +2767,18 @@ def _drop_last_name_copied_from_first(profile: BONCProfileExtraction, text: str)
     # The surname it found went to the middle name ("Kavya | Rao | Kavya"): its last word is the
     # last name. Left as a middle name, it would show twice next to the same surname from sign-up.
     middle = (b.middle_name or "").split()
-    b.last_name = middle[-1] if middle else None
-    b.middle_name = " ".join(middle[:-1]) or None
+    if middle:
+        b.last_name, b.middle_name = middle[-1], " ".join(middle[:-1]) or None
+        return
+    # A two-word heading with the name in it ("RAO KAVYA" given as "Kavya | Kavya"): the model
+    # took the surname for the first name. The heading has both, first name first.
+    for words in _name_lines(text):
+        if (len(words) == 2 and all(len(w.rstrip(".")) > 1 for w in words)
+                and first.rstrip(".").lower() in (w.rstrip(".").lower() for w in words)
+                and words[0].rstrip(".").lower() != words[1].rstrip(".").lower()):
+            b.first_name, b.last_name = _display_case(words[0]), _display_case(words[1])
+            return
+    b.last_name = None
 
 
 def ground_profile(
@@ -2766,6 +2797,7 @@ def ground_profile(
     earlier_starts = [d for d in (_full_year(x) for x in earlier_starts or []) if d]
     if not resume_text:
         return profile
+    _join_letter_spaced_name(profile, resume_text)
     _complete_cut_names(profile, resume_text)
     _ground_name(profile, resume_text)
     _fix_repeated_name(profile)
